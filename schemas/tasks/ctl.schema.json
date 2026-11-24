@@ -1,0 +1,20 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://ai-host-os.local/schemas/tasks/ctl.schema.json",
+  "title": "/ai/tasks/<task_id>/ctl (写)",
+  "description": "任务控制（WO, L1）。RFC §4.1：pause / resume / cancel / approve:<req_id>。approve 在 JSON 里拆成 op+req_id，落盘时再合成 approve:<req_id>。",
+  "type": "object",
+  "required": ["op"],
+  "additionalProperties": false,
+  "properties": {
+    "op": {"type": "string", "enum": ["pause", "resume", "cancel", "approve"]},
+    "req_id": {"$ref": "../ai-common.schema.json#/$defs/req_id"},
+    "reason": {"type": "string", "maxLength": 500}
+  },
+  "allOf": [
+    {
+      "if": {"properties": {"op": {"const": "approve"}}, "required": ["op"]},
+      "then": {"required": ["req_id"]}
+    }
+  ]
+}

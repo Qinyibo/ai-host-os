@@ -1,0 +1,28 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://ai-host-os.local/schemas/tasks/new.schema.json",
+  "title": "/ai/tasks/new (写)",
+  "description": "写任务 JSON 创建新任务（WO, L1）。RFC §4.1。写入的 JSON 落盘后由 ai-fused 分配 task_id。",
+  "type": "object",
+  "required": ["label", "prompt"],
+  "additionalProperties": false,
+  "properties": {
+    "label": {
+      "type": "string",
+      "pattern": "^[A-Z0-9_]{1,32}$",
+      "description": "点阵看板用的大写短标签"
+    },
+    "prompt": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 20000,
+      "description": "交给 dsh 的完整任务指令"
+    },
+    "model": {"type": "string", "description": "可选：覆盖默认模型，如 deepseek/deepseek-chat"},
+    "space_id": {"$ref": "../ai-common.schema.json#/$defs/space_id"},
+    "priority": {"type": "integer", "minimum": 0, "maximum": 9, "default": 5},
+    "max_steps": {"type": "integer", "minimum": 1, "maximum": 200, "default": 30},
+    "deadline_s": {"type": "integer", "minimum": 0},
+    "tags": {"type": "array", "items": {"type": "string", "maxLength": 32}, "maxItems": 8}
+  }
+}

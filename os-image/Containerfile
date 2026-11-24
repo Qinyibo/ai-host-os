@@ -1,0 +1,54 @@
+# AI Host OS — L0 测试镜像（Phase 1 / QEMU-CI）
+#
+# 从 debootstrap 产出的最小 rootfs 叠加 os-image 裁剪项，得到 OCI 镜像。
+# 现在从 scratch 起步是为了绕开 registry 不可达；以后切 Fedora bootc 时，
+# 本文件替换为 `FROM quay.io/fedora/fedora-bootc:...`，下层不变。
+FROM scratch
+
+ADD rootfs-base.tar /
+
+LABEL org.ai-host-os.layer="L0" \
+      org.ai-host-os.stage="phase1-ci" \
+      org.opencontainers.image.licenses="Apache-2.0"
+
+# 内存/网络调优
+COPY sysctl.d/ /etc/sysctl.d/
+
+# cgroups v2 资源树 + 合盖不断网 + DHCP 网卡
+COPY systemd/slices/ /etc/systemd/system/
+COPY systemd/logind.conf.d/ /etc/systemd/logind.conf.d/
+COPY systemd/network/ /etc/systemd/network/
+
+# QEMU-CI 采集探针（只在 CI 镜像里，产品镜像不装）
+COPY guest/ai-ci-collect.service /etc/systemd/system/ai-ci-collect.service
+COPY guest/ai-ci-collect.timer /etc/systemd/system/ai-ci-collect.timer
+COPY guest/collect.sh /usr/local/lib/ai-ci/collect.sh
+
+RUN set -eux; \
+    chmod 0755 /usr/local/lib/ai-ci/collect.sh; \
+    mkdir -p /etc/systemd/system/multi-user.target.wants; \
+    mkdir -p /etc/systemd/system/timers.target.wants; \
+    mkdir -p /etc/systemd/system/sockets.target.wants; \
+    mkdir -p /ai /var/lib/ai-host/ci; \
+    # 采集探针由 timer 在开机完成后触发，绝不挂进开机事务
+    ln -sf /etc/systemd/system/ai-ci-collect.timer \
+           /etc/systemd/system/timers.target.wants/ai-ci-collect.timer; \
+    # 三棵 cgroups v2 资源树开机即建，才能定量看内存
+    ln -sf /etc/systemd/system/ai-core.slice /etc/systemd/system/multi-user.target.wants/ai-core.slice; \
+    ln -sf /etc/systemd/system/ai-ui.slice /etc/systemd/system/multi-user.target.wants/ai-ui.slice; \
+    ln -sf /etc/systemd/system/ai-browser.slice /etc/systemd/system/multi-user.target.wants/ai-browser.slice; \
+    # 网络与 DNS
+    ln -sf /lib/systemd/system/systemd-networkd.service /etc/systemd/system/multi-user.target.wants/systemd-networkd.service; \
+    ln -sf /lib/systemd/system/systemd-networkd.socket /etc/systemd/system/sockets.target.wants/systemd-networkd.socket; \
+    ln -sf /lib/systemd/system/systemd-resolved.service /etc/systemd/system/multi-user.target.wants/systemd-resolved.service; \
+    # /etc/resolv.conf 在 chroot 阶段设为 resolved 的 stub 链接（podman build 里它是 bind mount）
+    # CI 镜像里不要 tty1 上的 login 提示，画面留给采集横幅
+    ln -sf /dev/null /etc/systemd/system/getty@tty1.service; \
+    # 裁剪：文档、man、多余区域设置
+    find /usr/share/doc -mindepth 1 -maxdepth 1 -exec rm -rf {} +; \
+    find /usr/share/man -mindepth 1 -maxdepth 1 -exec rm -rf {} + 2>/dev/null || true; \
+    find /usr/share/locale -mindepth 1 -maxdepth 1 ! -name 'en*' ! -name 'zh*' -exec rm -rf {} +; \
+    rm -f /var/cache/apt/archives/*.deb; \
+    : > /etc/machine-id
+
+CMD ["/usr/lib/systemd/systemd"]

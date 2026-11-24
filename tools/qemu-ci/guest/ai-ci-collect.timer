@@ -1,0 +1,11 @@
+[Unit]
+Description=AI Host OS CI collector trigger (开机完成后 3s)
+
+[Timer]
+OnBootSec=3s
+Unit=ai-ci-collect.service
+AccuracySec=100ms
+RemainAfterElapse=no
+
+[Install]
+WantedBy=timers.target

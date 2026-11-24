@@ -1,0 +1,82 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://ai-host-os.local/schemas/system/info.schema.json",
+  "title": "/ai/system/info",
+  "description": "主机硬件与资源快照（RO, L0）。RFC §4.1。AI 通过它了解当前机器状态。",
+  "type": "object",
+  "required": ["ts", "host", "cpu", "memory", "kernel"],
+  "additionalProperties": false,
+  "properties": {
+    "ts": {"$ref": "../ai-common.schema.json#/$defs/epoch_seconds"},
+    "kernel": {"type": "string", "minLength": 1},
+    "host": {
+      "type": "object",
+      "required": ["hostname", "arch"],
+      "additionalProperties": false,
+      "properties": {
+        "hostname": {"type": "string", "minLength": 1},
+        "vendor": {"type": "string"},
+        "model": {"type": "string"},
+        "arch": {"type": "string", "examples": ["x86_64", "aarch64"]}
+      }
+    },
+    "cpu": {
+      "type": "object",
+      "required": ["model", "cores"],
+      "additionalProperties": false,
+      "properties": {
+        "model": {"type": "string"},
+        "cores": {"type": "integer", "minimum": 1},
+        "load_1m": {"type": "number", "minimum": 0}
+      }
+    },
+    "memory": {
+      "type": "object",
+      "required": ["total_mb", "available_mb"],
+      "additionalProperties": false,
+      "properties": {
+        "total_mb": {"type": "integer", "minimum": 1},
+        "available_mb": {"type": "integer", "minimum": 0},
+        "used_mb": {"type": "integer", "minimum": 0},
+        "zram": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "dev": {"type": "string", "examples": ["/dev/zram0"]},
+            "size_mb": {"type": "integer", "minimum": 0},
+            "used_mb": {"type": "integer", "minimum": 0},
+            "comp_ratio": {"type": "number", "minimum": 0}
+          }
+        }
+      }
+    },
+    "thermal": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "temp_c": {"type": "number"},
+        "zones": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["name", "temp_c"],
+            "additionalProperties": false,
+            "properties": {
+              "name": {"type": "string"},
+              "temp_c": {"type": "number"}
+            }
+          }
+        }
+      }
+    },
+    "battery": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "present": {"type": "boolean"},
+        "percent": {"type": "number", "minimum": 0, "maximum": 100},
+        "charging": {"type": "boolean"}
+      }
+    }
+  }
+}

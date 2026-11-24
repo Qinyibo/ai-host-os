@@ -1,0 +1,50 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://ai-host-os.local/schemas/system/network.schema.json",
+  "title": "/ai/system/network",
+  "description": "网络与远程通道状态（RO, L0）。RFC §4.1、§8。",
+  "type": "object",
+  "required": ["ts", "links", "im_gateway", "tailscale"],
+  "additionalProperties": false,
+  "properties": {
+    "ts": {"$ref": "../ai-common.schema.json#/$defs/epoch_seconds"},
+    "hostname": {"type": "string"},
+    "links": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["name", "up"],
+        "additionalProperties": false,
+        "properties": {
+          "name": {"type": "string", "examples": ["wlan0", "eth0"]},
+          "kind": {"type": "string", "enum": ["wifi", "ethernet", "other"], "default": "other"},
+          "up": {"type": "boolean"},
+          "ssid": {"type": "string"},
+          "ipv4": {"type": "string"},
+          "ipv6": {"type": "array", "items": {"type": "string"}},
+          "signal_dbm": {"type": "integer", "minimum": -120, "maximum": 0}
+        }
+      }
+    },
+    "im_gateway": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "provider": {"type": "string", "enum": ["feishu", "dingtalk", "telegram", "discord", "none"]},
+        "online": {"type": "boolean"},
+        "last_heartbeat_at": {"$ref": "../ai-common.schema.json#/$defs/epoch_seconds"},
+        "reconnect_backoff_s": {"type": "integer", "minimum": 0, "description": "指数退避 1→2→5→30 封顶（RFC §8）"}
+      }
+    },
+    "tailscale": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "enabled": {"type": "boolean"},
+        "online": {"type": "boolean"},
+        "ipv4": {"type": "string"},
+        "hostname": {"type": "string"}
+      }
+    }
+  }
+}

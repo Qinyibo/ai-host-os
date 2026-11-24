@@ -1,0 +1,15 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://ai-host-os.local/schemas/tasks/new.reply.schema.json",
+  "title": "/ai/tasks/new 的返回",
+  "description": "写入任务后读回的回执（write(2) 语义扩展：写入返回 task_id）。RFC §4.1。",
+  "type": "object",
+  "required": ["task_id", "created_at"],
+  "additionalProperties": false,
+  "properties": {
+    "task_id": {"$ref": "../ai-common.schema.json#/$defs/task_id"},
+    "created_at": {"$ref": "../ai-common.schema.json#/$defs/epoch_seconds"},
+    "approved": {"type": "boolean", "description": "L1 写入默认直接放行；预留 L2 场景"},
+    "req_id": {"$ref": "../ai-common.schema.json#/$defs/req_id"}
+  }
+}

@@ -1,0 +1,88 @@
+[
+  {
+    "name": "summary 缺 updated_at",
+    "path": "/ai/tasks/summary",
+    "side": "read",
+    "expect": "updated_at",
+    "doc": {
+      "power_mode": "ambient",
+      "active_tasks": 1,
+      "waiting_approval": 0,
+      "browser_spaces": {"active": 1, "frozen": 0, "ram_mb": 100},
+      "headline": []
+    }
+  },
+  {
+    "name": "summary 非法 power_mode",
+    "path": "/ai/tasks/summary",
+    "side": "read",
+    "expect": "deep_sleep",
+    "doc": {
+      "power_mode": "deep_sleep",
+      "active_tasks": 0,
+      "waiting_approval": 0,
+      "browser_spaces": {"active": 0, "frozen": 0, "ram_mb": 0},
+      "headline": [],
+      "updated_at": 1795400200
+    }
+  },
+  {
+    "name": "summary 多出未定义字段",
+    "path": "/ai/tasks/summary",
+    "side": "read",
+    "expect": "Additional properties",
+    "doc": {
+      "power_mode": "active",
+      "active_tasks": 0,
+      "waiting_approval": 0,
+      "browser_spaces": {"active": 0, "frozen": 0, "ram_mb": 0},
+      "headline": [],
+      "updated_at": 1795400200,
+      "gpu_load": 1
+    }
+  },
+  {
+    "name": "headline label 必须大写短标签",
+    "path": "/ai/tasks/summary",
+    "side": "read",
+    "expect": "label",
+    "doc": {
+      "power_mode": "active",
+      "active_tasks": 1,
+      "waiting_approval": 0,
+      "browser_spaces": {"active": 1, "frozen": 0, "ram_mb": 90},
+      "headline": [
+        {"id": "t01", "label": "competitor price scan", "step": "1/5", "elapsed_s": 3, "state": "running"}
+      ],
+      "updated_at": 1795400200
+    }
+  },
+  {
+    "name": "action 的 navigate 步骤缺 url",
+    "path": "/ai/browser/spaces/sp_01/action",
+    "side": "write",
+    "expect": "url",
+    "doc": {"lease_id": "lease_9f2a", "steps": [{"op": "navigate"}]}
+  },
+  {
+    "name": "action 引用非法 ref 格式",
+    "path": "/ai/browser/spaces/sp_01/action",
+    "side": "write",
+    "expect": "valid under any",
+    "doc": {"lease_id": "lease_9f2a", "steps": [{"op": "click", "ref": "element-14"}]}
+  },
+  {
+    "name": "ctl 的 approve 缺 req_id",
+    "path": "/ai/tasks/t01/ctl",
+    "side": "write",
+    "expect": "req_id",
+    "doc": {"op": "approve"}
+  },
+  {
+    "name": "power set_mode 缺 mode",
+    "path": "/ai/system/power",
+    "side": "write",
+    "expect": "mode",
+    "doc": {"op": "set_mode"}
+  }
+]

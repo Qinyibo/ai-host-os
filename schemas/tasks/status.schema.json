@@ -1,0 +1,23 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://ai-host-os.local/schemas/tasks/status.schema.json",
+  "title": "/ai/tasks/<task_id>/status",
+  "description": "单个任务状态（RO, L0）。RFC §4.1：state/step/elapsed_sec。",
+  "type": "object",
+  "required": ["task_id", "state", "step", "elapsed_sec"],
+  "additionalProperties": false,
+  "properties": {
+    "task_id": {"$ref": "../ai-common.schema.json#/$defs/task_id"},
+    "label": {"type": "string", "pattern": "^[A-Z0-9_]{1,32}$"},
+    "state": {"$ref": "../ai-common.schema.json#/$defs/task_state"},
+    "step": {"$ref": "../ai-common.schema.json#/$defs/progress"},
+    "elapsed_sec": {"type": "integer", "minimum": 0},
+    "space_id": {"$ref": "../ai-common.schema.json#/$defs/space_id"},
+    "req_id": {
+      "$ref": "../ai-common.schema.json#/$defs/req_id",
+      "description": "state=waiting_approval 时，等待审批的请求号"
+    },
+    "error": {"type": "string", "description": "state=failed 时的错误摘要"},
+    "updated_at": {"$ref": "../ai-common.schema.json#/$defs/epoch_seconds"}
+  }
+}

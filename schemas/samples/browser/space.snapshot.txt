@@ -1,0 +1,6 @@
+# snapshot space=sp_01 url=https://example.com/dashboard title="Dashboard - Example" nodes=5 tokens=612 truncated=false
+e1 link "Home"
+e2 button "Recent Orders"
+e14 input "Month" value="2026-11"
+e18 button "Export"
+e21 text "Last updated 2 minutes ago"

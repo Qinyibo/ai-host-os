@@ -1,0 +1,14 @@
+{
+  "space_id": "sp_01",
+  "url": "https://example.com/dashboard",
+  "title": "Dashboard - Example",
+  "mode": "headless",
+  "owner_task_id": "t01",
+  "lease_id": "lease_9f2a",
+  "lease_expires_at": 1795400160,
+  "state": "warm-headless",
+  "ram_mb": 48.5,
+  "cgroup": "/ai-browser.slice/sp_01.scope",
+  "created_at": 1795400100,
+  "last_active_at": 1795400195
+}

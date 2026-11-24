@@ -1,0 +1,29 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://ai-host-os.local/schemas/system/power.write.schema.json",
+  "title": "/ai/system/power (写)",
+  "description": "切换电源态或合盖策略（RW, L2 审批）。RFC §4.1、§4.3。写入后由 ai-powerd 执行；L2 请求会被挂起返回 req_id。",
+  "type": "object",
+  "required": ["op"],
+  "additionalProperties": false,
+  "properties": {
+    "op": {
+      "type": "string",
+      "enum": ["set_mode", "set_lid_policy"],
+      "description": "set_mode 切换 active/ambient/deep_idle；set_lid_policy 修改合盖策略"
+    },
+    "mode": {"$ref": "../ai-common.schema.json#/$defs/power_mode"},
+    "lid_policy": {"type": "string", "enum": ["ignore", "suspend", "off"]},
+    "req_id": {"$ref": "../ai-common.schema.json#/$defs/req_id"}
+  },
+  "allOf": [
+    {
+      "if": {"properties": {"op": {"const": "set_mode"}}, "required": ["op"]},
+      "then": {"required": ["mode"]}
+    },
+    {
+      "if": {"properties": {"op": {"const": "set_lid_policy"}}, "required": ["op"]},
+      "then": {"required": ["lid_policy"]}
+    }
+  ]
+}

@@ -1,0 +1,10 @@
+{
+  "lease_id": "lease_9f2a",
+  "steps": [
+    {"op": "navigate", "url": "https://example.com/dashboard"},
+    {"op": "wait", "selector_or_text": "Recent Orders", "timeout_ms": 5000},
+    {"op": "fill", "ref": "e14", "value": "2026-11"},
+    {"op": "click", "ref": "e18"},
+    {"op": "snapshot", "max_tokens": 1200}
+  ]
+}

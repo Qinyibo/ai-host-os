@@ -1,0 +1,4 @@
+{
+  "op": "set_mode",
+  "mode": "deep_idle"
+}

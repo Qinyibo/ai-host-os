@@ -1,0 +1,43 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://ai-host-os.local/schemas/audit/event.schema.json",
+  "title": "/ai/audit/events.jsonl 的单行",
+  "description": "只追加的系统级操作审计事件（RO, append-only）。文件本身是 JSONL：每行必须通过本 schema。RFC §4.1、§9.3、§10.1。",
+  "type": "object",
+  "required": ["ts", "seq", "actor", "action", "level", "result"],
+  "additionalProperties": false,
+  "properties": {
+    "ts": {"$ref": "../ai-common.schema.json#/$defs/epoch_seconds"},
+    "seq": {"type": "integer", "minimum": 1, "description": "单调递增，用于流式追尾"},
+    "actor": {
+      "type": "object",
+      "required": ["kind", "id"],
+      "additionalProperties": false,
+      "properties": {
+        "kind": {"type": "string", "enum": ["agent", "human", "system", "im"]},
+        "id": {"type": "string", "maxLength": 128, "examples": ["dsh", "task:t01", "user:owner"]}
+      }
+    },
+    "action": {
+      "type": "string",
+      "maxLength": 128,
+      "examples": ["write:/ai/tasks/new", "browser.click", "power.set_mode"]
+    },
+    "path": {"type": "string", "maxLength": 512, "examples": ["/ai/tasks/new"]},
+    "level": {"$ref": "../ai-common.schema.json#/$defs/approval_level"},
+    "result": {
+      "type": "string",
+      "enum": ["allow", "deny", "pending", "error"],
+      "description": "pending = L2 请求已挂起等审批"
+    },
+    "req_id": {"$ref": "../ai-common.schema.json#/$defs/req_id"},
+    "task_id": {"$ref": "../ai-common.schema.json#/$defs/task_id"},
+    "space_id": {"$ref": "../ai-common.schema.json#/$defs/space_id"},
+    "detail": {"type": "string", "maxLength": 2000},
+    "prev_hash": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{16}$",
+      "description": "前一条事件的短哈希，用于发现篡改/丢行"
+    }
+  }
+}

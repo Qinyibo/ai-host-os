@@ -1,0 +1,7 @@
+{
+  "label": "COMPETITOR_PRICE_SCAN",
+  "prompt": "扫描 3 家竞品站点 11 月套餐价格，生成对比表并保存到 /var/lib/ai-host/workspaces/prices.md",
+  "priority": 5,
+  "max_steps": 30,
+  "tags": ["research", "price"]
+}

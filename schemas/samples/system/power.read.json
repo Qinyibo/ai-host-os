@@ -1,0 +1,8 @@
+{
+  "mode": "ambient",
+  "since": 1795400180,
+  "lid_policy": "ignore",
+  "dpms": "on",
+  "power_source": "ac",
+  "display_output": "eDP-1"
+}

@@ -1,0 +1,21 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://ai-host-os.local/schemas/ui/notify.schema.json",
+  "title": "/ai/ui/notify (写)",
+  "description": "系统通知（WO, L1）：同时推桌面浮层与 IM 机器人。RFC §4.1。",
+  "type": "object",
+  "required": ["title", "body"],
+  "additionalProperties": false,
+  "properties": {
+    "title": {"type": "string", "minLength": 1, "maxLength": 120},
+    "body": {"type": "string", "minLength": 1, "maxLength": 4000},
+    "level": {"type": "string", "enum": ["info", "warn", "alert"], "default": "info"},
+    "task_id": {"$ref": "../ai-common.schema.json#/$defs/task_id"},
+    "space_id": {"$ref": "../ai-common.schema.json#/$defs/space_id"},
+    "req_id": {
+      "$ref": "../ai-common.schema.json#/$defs/req_id",
+      "description": "存在时表示这是一张待审批卡片（L2）"
+    },
+    "ttl_s": {"type": "integer", "minimum": 1, "maximum": 86400, "default": 3600}
+  }
+}

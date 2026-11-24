@@ -1,0 +1,48 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://ai-host-os.local/schemas/browser/pool.schema.json",
+  "title": "/ai/browser/pool",
+  "description": "浏览器池当前容量与内存占用（RO, L0）。RFC §4.1。",
+  "type": "object",
+  "required": ["ts", "active_spaces", "frozen_spaces", "ram_mb", "quota"],
+  "additionalProperties": false,
+  "properties": {
+    "ts": {"$ref": "../ai-common.schema.json#/$defs/epoch_seconds"},
+    "active_spaces": {"type": "integer", "minimum": 0},
+    "frozen_spaces": {"type": "integer", "minimum": 0},
+    "evicted_spaces": {"type": "integer", "minimum": 0},
+    "ram_mb": {"type": "integer", "minimum": 0},
+    "quota": {
+      "type": "object",
+      "required": ["active_max", "frozen_max"],
+      "additionalProperties": false,
+      "properties": {
+        "active_max": {"type": "integer", "minimum": 1},
+        "frozen_max": {"type": "integer", "minimum": 0}
+      }
+    },
+    "cdn": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "port": {"type": "integer", "minimum": 0, "maximum": 65535},
+        "endpoint": {"type": "string", "examples": ["unix:///run/ai-host/browserd.sock"]},
+        "pid": {"type": "integer", "minimum": 1}
+      }
+    },
+    "domains": {
+      "type": "array",
+      "description": "同域并发限流队列（RFC §5.3）",
+      "items": {
+        "type": "object",
+        "required": ["domain", "inflight"],
+        "additionalProperties": false,
+        "properties": {
+          "domain": {"type": "string"},
+          "inflight": {"type": "integer", "minimum": 0},
+          "queued": {"type": "integer", "minimum": 0}
+        }
+      }
+    }
+  }
+}

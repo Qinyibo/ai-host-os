@@ -1,0 +1,41 @@
+# 构建产物与大文件（不进仓库）
+out/
+*.img
+*.raw
+*.qcow2
+*.vhdx
+*.tar
+*.tar.gz
+*.tar.zst
+*.iso
+*.ppm
+*.png
+!docs/**/*.png
+
+# 依赖与中间产物
+node_modules/
+target/
+dist/
+build/
+.cache/
+*.o
+*.a
+
+# 运行时
+*.pid
+*.sock
+logs/
+*.log
+
+# 编辑器 / 系统
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+
+# 密钥（永不入库）
+*.pem
+*.key
+*.p12
+.env
+secrets/

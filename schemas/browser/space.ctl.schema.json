@@ -1,0 +1,26 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://ai-host-os.local/schemas/browser/space.ctl.schema.json",
+  "title": "/ai/browser/spaces/<space_id>/ctl (写)",
+  "description": "空间生命周期控制（WO, L1；show 涉及前台接管，仍走 L1 + 审计）。RFC §4.1。",
+  "type": "object",
+  "required": ["op"],
+  "additionalProperties": false,
+  "properties": {
+    "op": {
+      "type": "string",
+      "enum": ["show", "hide", "freeze", "close"],
+      "description": "show=拉到前台人工接管；hide/freeze/close 分别对应四态降级与销毁"
+    },
+    "reason": {"type": "string", "maxLength": 500},
+    "handoff": {
+      "type": "object",
+      "description": "op=show 时推给手机 IM 的接管信息（RFC §5.3）",
+      "additionalProperties": false,
+      "properties": {
+        "notify_im": {"type": "boolean", "default": true},
+        "one_tap_url": {"type": "string", "maxLength": 2048}
+      }
+    }
+  }
+}

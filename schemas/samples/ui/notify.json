@@ -1,0 +1,9 @@
+{
+  "title": "需要审批：提交付款信息",
+  "body": "任务 t01 即将在 example.com 提交订单，金额 199 元。同意后执行。",
+  "level": "alert",
+  "task_id": "t01",
+  "space_id": "sp_01",
+  "req_id": "req_a1b2",
+  "ttl_s": 900
+}

@@ -1,0 +1,21 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://ai-host-os.local/schemas/system/power.read.schema.json",
+  "title": "/ai/system/power (读)",
+  "description": "当前电源态与合盖策略（RO 侧）。RFC §4.1、§7.1。",
+  "type": "object",
+  "required": ["mode", "since", "lid_policy", "dpms"],
+  "additionalProperties": false,
+  "properties": {
+    "mode": {"$ref": "../ai-common.schema.json#/$defs/power_mode"},
+    "since": {"$ref": "../ai-common.schema.json#/$defs/epoch_seconds"},
+    "lid_policy": {
+      "type": "string",
+      "enum": ["ignore", "suspend", "off"],
+      "description": "默认 ignore：合盖不断网（RFC §7.1）"
+    },
+    "dpms": {"type": "string", "enum": ["on", "off"]},
+    "power_source": {"type": "string", "enum": ["ac", "battery", "unknown"]},
+    "display_output": {"type": "string", "description": "active 时使用的 DRM 输出名，如 eDP-1"}
+  }
+}

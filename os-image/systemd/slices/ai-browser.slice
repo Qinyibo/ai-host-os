@@ -1,0 +1,14 @@
+# L2 浏览器池：共享 Chromium 主进程 + 各 BrowserContext 子组
+# RFC §3.2：128MB / 2400MB / 3000MB，CPUWeight 80（后台让路）
+[Unit]
+Description=AI Host OS - browser pool slice
+
+[Slice]
+MemoryMin=128M
+MemoryHigh=2400M
+MemoryMax=3000M
+CPUWeight=80
+IOWeight=50
+
+[Install]
+WantedBy=multi-user.target

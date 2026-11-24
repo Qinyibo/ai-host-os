@@ -1,0 +1,9 @@
+{
+  "task_id": "t01",
+  "label": "COMPETITOR_PRICE_SCAN",
+  "state": "running",
+  "step": "3/5",
+  "elapsed_sec": 42,
+  "space_id": "sp_01",
+  "updated_at": 1795400200
+}

@@ -1,0 +1,10 @@
+# QEMU-CI 里的虚拟网卡走 DHCP（真实机器由 iwd / systemd-networkd 接管）
+[Match]
+Name=en*
+
+[Network]
+DHCP=yes
+IPv6AcceptRA=yes
+
+[DHCPv4]
+UseDomains=yes

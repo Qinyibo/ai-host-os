@@ -1,0 +1,9 @@
+{
+  "mode": "headless",
+  "url": "https://example.com/dashboard",
+  "owner_task_id": "t01",
+  "profile": "main-clone",
+  "domain_allowlist": ["example.com"],
+  "lease_ttl_s": 60,
+  "viewport": {"width": 1280, "height": 800}
+}

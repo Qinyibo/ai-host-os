@@ -1,0 +1,19 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://ai-host-os.local/schemas/ui/cursor_state.schema.json",
+  "title": "/ai/ui/cursor_state (写)",
+  "description": "驱动液态鼠标颜色与脉动（WO, L1）。RFC §4.1、§7.3：idle/thinking/working/alert。",
+  "type": "object",
+  "required": ["state"],
+  "additionalProperties": false,
+  "properties": {
+    "state": {"$ref": "../ai-common.schema.json#/$defs/cursor_state"},
+    "ttl_s": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 3600,
+      "description": "超时自动回落到 idle，避免 AI 崩溃后光标卡在 thinking"
+    },
+    "label": {"type": "string", "maxLength": 64}
+  }
+}

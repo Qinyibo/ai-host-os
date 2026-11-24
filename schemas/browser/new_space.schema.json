@@ -1,0 +1,41 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://ai-host-os.local/schemas/browser/new_space.schema.json",
+  "title": "/ai/browser/new_space (写)",
+  "description": "申请一个浏览器空间（WO, L1）。RFC §4.1：写入 profile/模式，返回 space_id 与 lease_id。",
+  "type": "object",
+  "required": ["mode"],
+  "additionalProperties": false,
+  "properties": {
+    "mode": {"$ref": "../ai-common.schema.json#/$defs/space_mode"},
+    "url": {"type": "string", "format": "uri", "maxLength": 2048},
+    "owner_task_id": {"$ref": "../ai-common.schema.json#/$defs/task_id"},
+    "profile": {
+      "type": "string",
+      "enum": ["isolated", "main-clone"],
+      "default": "isolated",
+      "description": "isolated=全新沙箱；main-clone=按域名白名单从主 Profile 克隆登录态（RFC §5.1/§10.1）"
+    },
+    "domain_allowlist": {
+      "type": "array",
+      "maxItems": 16,
+      "description": "profile=main-clone 时必填：只注入这些域名（eTLD+1）的 Cookie",
+      "items": {"type": "string", "minLength": 3, "maxLength": 253}
+    },
+    "lease_ttl_s": {"type": "integer", "minimum": 5, "maximum": 3600, "default": 60},
+    "viewport": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "width": {"type": "integer", "minimum": 320, "maximum": 3840, "default": 1280},
+        "height": {"type": "integer", "minimum": 240, "maximum": 2160, "default": 800}
+      }
+    }
+  },
+  "allOf": [
+    {
+      "if": {"properties": {"profile": {"const": "main-clone"}}, "required": ["profile"]},
+      "then": {"required": ["domain_allowlist"], "properties": {"domain_allowlist": {"minItems": 1}}}
+    }
+  ]
+}

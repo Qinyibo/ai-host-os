@@ -1,0 +1,25 @@
+{
+  "ts": 1795400200,
+  "hostname": "ai-host-ci",
+  "links": [
+    {
+      "name": "enp0s3",
+      "kind": "ethernet",
+      "up": true,
+      "ipv4": "10.0.2.15",
+      "ipv6": ["fe80::5054:ff:fe12:3456/64"]
+    }
+  ],
+  "im_gateway": {
+    "provider": "telegram",
+    "online": true,
+    "last_heartbeat_at": 1795400198,
+    "reconnect_backoff_s": 0
+  },
+  "tailscale": {
+    "enabled": true,
+    "online": true,
+    "ipv4": "100.101.102.103",
+    "hostname": "ai-host-ci"
+  }
+}

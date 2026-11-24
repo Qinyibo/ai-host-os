@@ -1,0 +1,8 @@
+{
+  "space_id": "sp_01",
+  "lease_id": "lease_9f2a",
+  "mode": "headless",
+  "created_at": 1795400100,
+  "lease_expires_at": 1795400160,
+  "state": "warm-headless"
+}

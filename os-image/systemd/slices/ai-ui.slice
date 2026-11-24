@@ -1,0 +1,14 @@
+# L3 视觉层：ai-compositor（液态鼠标 / 点阵看板）+ desktop-shell
+# RFC §3.2：64MB / 300MB / 512MB，CPUWeight 150
+[Unit]
+Description=AI Host OS - UI slice (compositor + desktop shell)
+
+[Slice]
+MemoryMin=64M
+MemoryHigh=300M
+MemoryMax=512M
+CPUWeight=150
+IOWeight=100
+
+[Install]
+WantedBy=multi-user.target

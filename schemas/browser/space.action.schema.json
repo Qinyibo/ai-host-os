@@ -1,0 +1,93 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://ai-host-os.local/schemas/browser/space.action.schema.json",
+  "title": "/ai/browser/spaces/<space_id>/action (写)",
+  "description": "单轮多步网页动作（WO, L1）。RFC §4.1/§4.2 样例必须通过本 schema。写入后阻塞/轮询拿到 result。",
+  "type": "object",
+  "required": ["lease_id", "steps"],
+  "additionalProperties": false,
+  "properties": {
+    "lease_id": {"$ref": "../ai-common.schema.json#/$defs/lease_id"},
+    "stop_on_error": {"type": "boolean", "default": true},
+    "steps": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 30,
+      "items": {
+        "oneOf": [
+          {
+            "type": "object",
+            "required": ["op", "url"],
+            "additionalProperties": false,
+            "properties": {
+              "op": {"const": "navigate"},
+              "url": {"type": "string", "format": "uri", "maxLength": 2048},
+              "wait_until": {"type": "string", "enum": ["load", "domcontentloaded", "networkidle"], "default": "domcontentloaded"},
+              "timeout_ms": {"type": "integer", "minimum": 100, "maximum": 120000}
+            }
+          },
+          {
+            "type": "object",
+            "required": ["op", "selector_or_text"],
+            "additionalProperties": false,
+            "properties": {
+              "op": {"const": "wait"},
+              "selector_or_text": {"$ref": "../ai-common.schema.json#/$defs/selector_or_text"},
+              "timeout_ms": {"type": "integer", "minimum": 100, "maximum": 120000, "default": 5000}
+            }
+          },
+          {
+            "type": "object",
+            "required": ["op", "ref", "value"],
+            "additionalProperties": false,
+            "properties": {
+              "op": {"const": "fill"},
+              "ref": {"$ref": "../ai-common.schema.json#/$defs/ref_id"},
+              "value": {"type": "string", "maxLength": 4096},
+              "clear_first": {"type": "boolean", "default": true}
+            }
+          },
+          {
+            "type": "object",
+            "required": ["op", "ref"],
+            "additionalProperties": false,
+            "properties": {
+              "op": {"const": "click"},
+              "ref": {"$ref": "../ai-common.schema.json#/$defs/ref_id"},
+              "button": {"type": "string", "enum": ["left", "right", "middle"], "default": "left"}
+            }
+          },
+          {
+            "type": "object",
+            "required": ["op", "key"],
+            "additionalProperties": false,
+            "properties": {
+              "op": {"const": "press"},
+              "key": {"type": "string", "maxLength": 32, "examples": ["Enter", "Escape", "Tab"]},
+              "ref": {"$ref": "../ai-common.schema.json#/$defs/ref_id"}
+            }
+          },
+          {
+            "type": "object",
+            "required": ["op"],
+            "additionalProperties": false,
+            "properties": {
+              "op": {"const": "snapshot"},
+              "max_tokens": {"type": "integer", "minimum": 100, "maximum": 8000, "default": 1200}
+            }
+          },
+          {
+            "type": "object",
+            "required": ["op", "direction"],
+            "additionalProperties": false,
+            "properties": {
+              "op": {"const": "scroll"},
+              "direction": {"type": "string", "enum": ["up", "down", "top", "bottom"]},
+              "amount": {"type": "integer", "minimum": 1, "maximum": 20000}
+            }
+          }
+        ]
+      }
+    }
+  }
+}

@@ -1,0 +1,151 @@
+{
+  "$comment": "AI Host OS /ai/* 契约注册表。路径、读写方向、审批级别、Schema 与样例都在这里，实现必须对齐本表。RFC v1.1 §4.1/§4.3。",
+  "version": "1.0.0",
+  "rfc": "RFC-v1.1 §4.1 / §4.2 / §4.3 / §10.1",
+  "contracts": [
+    {
+      "path": "/ai/system/info",
+      "mode": "ro",
+      "level": "L0",
+      "desc": "CPU/RAM/zram/温度/电池/硬件型号",
+      "read": {"kind": "json", "schema": "system/info.schema.json", "samples": ["system/info.json"]}
+    },
+    {
+      "path": "/ai/system/power",
+      "mode": "rw",
+      "level": "L2",
+      "desc": "读当前电源态；写切换状态或合盖策略（挂起审批）",
+      "read": {"kind": "json", "schema": "system/power.read.schema.json", "samples": ["system/power.read.json"]},
+      "write": {"kind": "json", "schema": "system/power.write.schema.json", "samples": ["system/power.write.json"]}
+    },
+    {
+      "path": "/ai/system/network",
+      "mode": "ro",
+      "level": "L0",
+      "desc": "Wi-Fi / IPv6 / Tailscale IP / IM 网关在线状态",
+      "read": {"kind": "json", "schema": "system/network.schema.json", "samples": ["system/network.json"]}
+    },
+    {
+      "path": "/ai/system/clipboard",
+      "mode": "rw",
+      "level": "L1",
+      "desc": "系统剪贴板纯文本读写",
+      "read": {"kind": "text", "contract": "clipboard", "samples": ["system/clipboard.txt"]},
+      "write": {"kind": "text", "contract": "clipboard", "samples": ["system/clipboard.write.txt"]}
+    },
+    {
+      "path": "/ai/tasks/summary",
+      "mode": "ro",
+      "level": "L0",
+      "desc": "聚合摘要，点阵看板直读（inotify 推送）",
+      "read": {"kind": "json", "schema": "tasks/summary.schema.json", "samples": ["tasks/summary.json"]}
+    },
+    {
+      "path": "/ai/tasks/new",
+      "mode": "wo",
+      "level": "L1",
+      "desc": "写入任务 JSON 创建新任务，返回 task_id",
+      "write": {"kind": "json", "schema": "tasks/new.schema.json", "samples": ["tasks/new.json"]},
+      "reply": {"kind": "json", "schema": "tasks/new.reply.schema.json", "samples": ["tasks/new.reply.json"]}
+    },
+    {
+      "path": "/ai/tasks/{task_id}/status",
+      "mode": "ro",
+      "level": "L0",
+      "desc": "state / step / elapsed_sec",
+      "read": {"kind": "json", "schema": "tasks/status.schema.json", "samples": ["tasks/status.json"]}
+    },
+    {
+      "path": "/ai/tasks/{task_id}/log",
+      "mode": "ro",
+      "level": "L0",
+      "desc": "流式追尾日志（tail -f）",
+      "read": {"kind": "text", "contract": "task_log", "samples": ["tasks/log.txt"]}
+    },
+    {
+      "path": "/ai/tasks/{task_id}/ctl",
+      "mode": "wo",
+      "level": "L1",
+      "desc": "pause / resume / cancel / approve:<req_id>",
+      "write": {"kind": "json", "schema": "tasks/ctl.schema.json", "samples": ["tasks/ctl.json"]}
+    },
+    {
+      "path": "/ai/browser/pool",
+      "mode": "ro",
+      "level": "L0",
+      "desc": "活跃空间数、总内存占用、可用配额",
+      "read": {"kind": "json", "schema": "browser/pool.schema.json", "samples": ["browser/pool.json"]}
+    },
+    {
+      "path": "/ai/browser/new_space",
+      "mode": "wo",
+      "level": "L1",
+      "desc": "写 profile/模式，返回 space_id 与 lease_id",
+      "write": {"kind": "json", "schema": "browser/new_space.schema.json", "samples": ["browser/new_space.json"]},
+      "reply": {"kind": "json", "schema": "browser/new_space.reply.schema.json", "samples": ["browser/new_space.reply.json"]}
+    },
+    {
+      "path": "/ai/browser/spaces/{space_id}/meta",
+      "mode": "ro",
+      "level": "L0",
+      "desc": "url / title / mode / owner_task_id",
+      "read": {"kind": "json", "schema": "browser/space.meta.schema.json", "samples": ["browser/space.meta.json"]}
+    },
+    {
+      "path": "/ai/browser/spaces/{space_id}/snapshot",
+      "mode": "ro",
+      "level": "L0",
+      "desc": "高密度文本 DOM 快照（带短 Ref ID，500–1500 tokens）",
+      "read": {"kind": "text", "contract": "snapshot", "samples": ["browser/space.snapshot.txt"]}
+    },
+    {
+      "path": "/ai/browser/spaces/{space_id}/action",
+      "mode": "wo",
+      "level": "L1",
+      "desc": "单轮多步 JSON 指令，阻塞/轮询返回执行结果",
+      "write": {"kind": "json", "schema": "browser/space.action.schema.json", "samples": ["browser/space.action.json"]}
+    },
+    {
+      "path": "/ai/browser/spaces/{space_id}/result",
+      "mode": "ro",
+      "level": "L0",
+      "desc": "最近一次 action 的结构化结果与报错",
+      "read": {"kind": "json", "schema": "browser/space.result.schema.json", "samples": ["browser/space.result.json"]}
+    },
+    {
+      "path": "/ai/browser/spaces/{space_id}/ctl",
+      "mode": "wo",
+      "level": "L1",
+      "desc": "show / hide / freeze / close",
+      "write": {"kind": "json", "schema": "browser/space.ctl.schema.json", "samples": ["browser/space.ctl.json"]}
+    },
+    {
+      "path": "/ai/ui/cursor_state",
+      "mode": "wo",
+      "level": "L1",
+      "desc": "idle/thinking/working/alert，驱动液态鼠标",
+      "write": {"kind": "json", "schema": "ui/cursor_state.schema.json", "samples": ["ui/cursor_state.json"]}
+    },
+    {
+      "path": "/ai/ui/notify",
+      "mode": "wo",
+      "level": "L1",
+      "desc": "通知 JSON，桌面浮层 + IM 机器人",
+      "write": {"kind": "json", "schema": "ui/notify.schema.json", "samples": ["ui/notify.json"]}
+    },
+    {
+      "path": "/ai/ui/ambient_message",
+      "mode": "wo",
+      "level": "L1",
+      "desc": "一行点阵看板自定义提示语",
+      "write": {"kind": "text", "contract": "ambient_message", "samples": ["ui/ambient_message.txt"]}
+    },
+    {
+      "path": "/ai/audit/events.jsonl",
+      "mode": "append",
+      "level": "L0",
+      "desc": "只追加审计日志，每行一个 JSON 事件",
+      "append": {"kind": "jsonl", "schema": "audit/event.schema.json", "samples": ["audit/events.jsonl"]}
+    }
+  ]
+}
