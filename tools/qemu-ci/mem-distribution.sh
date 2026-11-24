@@ -1,0 +1,64 @@
+#!/usr/bin/env bash
+# 冷启动内存分布：连跑 N 次（默认 5），每次都是全新冷启动，取 idle used 的 p50/p95/min/max。
+#
+# 门槛（Phase 2）: p50 <= 260MB, p95 <= 275MB
+# 用法: bash mem-distribution.sh [次数] [out-dir]
+set -uo pipefail
+source "$(dirname "$0")/lib.sh"
+
+N="${1:-5}"
+OUT="${2:-$OUT_DIR/memdist-$(new_run_id)}"
+mkdir -p "$OUT"
+
+VALUES=()
+for i in $(seq 1 "$N"); do
+  d="$OUT/boot-$i"
+  mkdir -p "$d"
+  log "第 $i/$N 次冷启动"
+  if ! bash "$QCI/run-qemu.sh" "$d" 4096 >"$d/run.log" 2>&1; then
+    log "第 $i 次启动失败，见 $d/run.log"
+    continue
+  fi
+  python3 "$QCI/parse-report.py" "$d" >/dev/null 2>&1 || true
+  v=$(python3 -c "
+import json,sys
+try:
+    m=json.load(open(sys.argv[1]))
+    print(m.get('memory',{}).get('used_mb',''))
+except Exception:
+    print('')
+" "$d/metrics.json" 2>/dev/null)
+  if [ -n "$v" ]; then VALUES+=("$v"); log "  used=${v}MB"; else log "  第 $i 次没有解析到 used"; fi
+done
+
+if [ "${#VALUES[@]}" -eq 0 ]; then die "一次都没采到，见 $OUT"; fi
+
+STATS=$(printf '%s\n' "${VALUES[@]}" | python3 -c '
+import sys, statistics as st, json
+vals = sorted(int(x) for x in sys.stdin.read().split())
+def pct(p):
+    if len(vals) == 1: return vals[0]
+    k = (len(vals) - 1) * p
+    lo, hi = int(k), min(int(k) + 1, len(vals) - 1)
+    return vals[lo] + (vals[hi] - vals[lo]) * (k - lo)
+print(json.dumps({
+    "n": len(vals),
+    "values": vals,
+    "min": min(vals),
+    "max": max(vals),
+    "p50": round(pct(0.50), 1),
+    "p95": round(pct(0.95), 1),
+    "mean": round(st.mean(vals), 1),
+}, ensure_ascii=False))
+')
+
+echo "$STATS" >"$OUT/distribution.json"
+echo "分布: $STATS"
+
+P50=$(echo "$STATS" | python3 -c 'import json,sys;print(json.load(sys.stdin)["p50"])')
+P95=$(echo "$STATS" | python3 -c 'import json,sys;print(json.load(sys.stdin)["p95"])')
+FAIL=0
+python3 -c "import sys; sys.exit(0 if $P50 <= 260 else 1)" || { echo "FAIL p50=$P50 > 260"; FAIL=1; }
+python3 -c "import sys; sys.exit(0 if $P95 <= 275 else 1)" || { echo "FAIL p95=$P95 > 275"; FAIL=1; }
+[ "$FAIL" = "0" ] && echo "MEM_DISTRIBUTION=PASS" || echo "MEM_DISTRIBUTION=FAIL"
+exit "$FAIL"

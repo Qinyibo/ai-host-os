@@ -11,10 +11,16 @@ source "$(dirname "$0")/lib.sh"
 
 SKIP_BUILD=0
 MEM_MB=4096
+WITH_ROLLBACK=0
+WITH_DISTRIBUTION=0
+DIST_N=5
 while [ $# -gt 0 ]; do
   case "$1" in
     --skip-build) SKIP_BUILD=1 ;;
     --mem) MEM_MB="$2"; shift ;;
+    --with-rollback) WITH_ROLLBACK=1 ;;
+    --with-distribution) WITH_DISTRIBUTION=1 ;;
+    --dist-n) DIST_N="$2"; shift ;;
     *) die "未知参数: $1" ;;
   esac
   shift
@@ -53,6 +59,30 @@ BOOT_RC=$?
 set -e
 [ "$BOOT_RC" = "0" ] || log "启动/采集返回 $BOOT_RC（继续尝试解析已有日志）"
 
+# 3b) 可选：GRUB 回滚演练（独立镜像，不影响本次 CI 启动）
+if [ "$WITH_ROLLBACK" = "1" ]; then
+  log "[3b/5] GRUB 回滚演练（坏槽回滚 + 成功路径不回退）"
+  set +e
+  bash "$QCI/rollback-drill.sh" "$OUTDIR/rollback" >"$OUTDIR/rollback-drill.txt" 2>&1
+  RB_RC=$?
+  set -e
+  if [ -f "$OUTDIR/rollback/rollback.json" ]; then
+    cp -f "$OUTDIR/rollback/rollback.json" "$OUTDIR/rollback.json"
+  fi
+  echo "rollback_drill_rc=$RB_RC" | tee -a "$OUTDIR/rollback-drill.txt"
+fi
+
+# 3c) 可选：冷启内存分布（5 次），门槛 p50<=260 / p95<=275
+if [ "$WITH_DISTRIBUTION" = "1" ]; then
+  log "[3c/5] 冷启内存分布（$DIST_N 次）"
+  set +e
+  bash "$QCI/mem-distribution.sh" "$DIST_N" "$OUTDIR/memdist" >"$OUTDIR/memdist.txt" 2>&1
+  DIST_RC=$?
+  set -e
+  [ -f "$OUTDIR/memdist/distribution.json" ] && cp -f "$OUTDIR/memdist/distribution.json" "$OUTDIR/distribution.json"
+  echo "mem_distribution_rc=$DIST_RC" | tee -a "$OUTDIR/memdist.txt"
+fi
+
 # 4) 解析
 log "[4/5] 解析指标"
 python3 "$QCI/parse-report.py" "$OUTDIR" | tee "$OUTDIR/parse.json"
@@ -89,13 +119,22 @@ else
   AI_OK=0
 fi
 
-# 结构化断言：全部读 metrics.json，不 grep 日志
-assert_json() { # $1=python 表达式（m 是 metrics dict）  $2=说明
+# 结构化断言：全部读 metrics.json（以及同目录 distribution.json / rollback.json），不 grep 日志
+assert_json() { # $1=python 表达式（可用 m / m_dist / m_rb）  $2=说明
   local expr="$1" desc="$2"
   local out
   out=$(python3 -c "
-import json,sys
-m=json.load(open(sys.argv[1]))
+import json,sys,os
+path=sys.argv[1]
+m=json.load(open(path))
+base=os.path.dirname(path)
+def load(name):
+    p=os.path.join(base,name)
+    return json.load(open(p)) if os.path.exists(p) else {}
+m_dist=load('distribution.json')
+m_rb=load('rollback.json')
+if m_rb and 'rollback' not in m:
+    m['rollback']=m_rb
 print('PASS' if ($expr) else 'FAIL')
 " "$OUTDIR/metrics.json" 2>/dev/null || echo FAIL)
   echo "$out  $desc" | tee -a "$CHECK"
@@ -112,6 +151,24 @@ assert_json "m['ai_fused']['mount_present'] is True" "ai-fused 挂载点存在"
 
 # 内存红线（p50/p95 由 5 次冷启分布提供，单次值只做参考）
 assert_json "m['kpi']['idle_ram_le_280mb']['pass'] is True" "单次空载 used ≤ 280MB"
+
+# 引导状态（GRUB + grubenv）
+assert_json "m.get('boot_slot') in ('A','B')" "guest 报告了引导槽（boot_slot）"
+assert_json "'boot_success' in m.get('grubenv_vars', {})" "grubenv 被正确读出"
+
+# 回滚演练（可选）：读 rollback.json，不 grep 日志
+if [ -f "$OUTDIR/rollback.json" ]; then
+  assert_json "m['rollback']['fell_back'] is True" "坏槽演练：第 3 次回落到好槽"
+  assert_json "m['rollback']['drill_boots'] <= 3" "坏槽演练：总启动次数 ≤3"
+  assert_json "m['rollback']['boot_success'] == '1' and m['rollback']['boot_counter'] == '-1'" "回滚后 grubenv 标记成功"
+  assert_json "m['rollback']['success_path']['slot'] == 'B' and m['rollback']['success_path']['boot_success'] == '1'" "成功路径停在 B 且不误回滚"
+fi
+
+# 内存分布（可选）：p50<=260、p95<=275
+if [ -f "$OUTDIR/distribution.json" ]; then
+  assert_json "m_dist['p50'] <= 260" "冷启 p50 ≤ 260MB"
+  assert_json "m_dist['p95'] <= 275" "冷启 p95 ≤ 275MB"
+fi
 
 # 内存红线
 TOTAL_PSS=$(python3 -c "import json,sys;print(json.load(open(sys.argv[1])).get('total_pss_mb','MISSING'))" "$OUTDIR/metrics.json" 2>/dev/null || echo MISSING)

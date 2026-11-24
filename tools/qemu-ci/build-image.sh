@@ -24,9 +24,12 @@ for arg in "$@"; do
 done
 
 ensure_dirs
-# demo 变体落成单独文件，绝不覆盖 CI 用的镜像
+# demo / 回滚演练都落成单独文件，绝不覆盖 CI 用的镜像
 if [ "$DEMO" = "1" ] && [ "${DISK_IMG##*/}" = "ai-host-os-ci.img" ]; then
   DISK_IMG="$IMAGES/ai-host-os-demo.img"
+fi
+if [ -n "${ROLLBACK_DRILL:-}" ] && [ "${DISK_IMG##*/}" = "ai-host-os-ci.img" ]; then
+  DISK_IMG="$IMAGES/ai-host-os-drill.img"
 fi
 need debootstrap
 need podman
@@ -43,7 +46,7 @@ EXPORT_TAR="$WORK/build/rootfs-export.tar"
 # 两级缓存：
 #   $BASE_TAR   debootstrap 出来的纯 minbase（联网一次）
 #   $PROV_TAR   装好内核 / systemd-boot / zram 配置后的成品 rootfs
-PROVISION_VER="${PROVISION_VER:-3}"
+PROVISION_VER="${PROVISION_VER:-5}"
 BASE_TAR="$CACHE/rootfs-${SUITE}-minbase.tar"
 PROV_TAR="$CACHE/rootfs-${SUITE}-provisioned-v${PROVISION_VER}.tar"
 
@@ -328,7 +331,8 @@ if [ "${ROLLBACK_DRILL:-0}" = "1" ] || [ "${ROLLBACK_DRILL:-0}" = "2" ]; then
   #   boot_counter=2 → 第 1 次试 B；=1 → 第 2 次试 B；其余（0）→ 落 A
   cat >"$ME/boot/grub/grub.cfg" <<EOF
 set timeout=1
-load_env -f (\$root)/boot/grub/grubenv
+# prefix 已在 early.cfg 里设成 (\$root)/boot/grub，所以 load_env 默认就读这里的 grubenv
+load_env
 if [ "\$boot_success" != "1" ]; then
   if [ "\$boot_counter" = "2" ]; then
     set boot_counter=1
@@ -355,7 +359,9 @@ menuentry 'AI Host OS slot B' --id=B {
   initrd /initrd.img
 }
 EOF
-  printf 'boot_success=0\nboot_counter=2\n' >"$ME/boot/grub/grubenv"
+  # grubenv 必须是 1024 字节的合法环境块，手写文本 GRUB 会当无效块（load_env 失败→永远走 A）
+  grub-editenv "$ME/boot/grub/grubenv" create
+  grub-editenv "$ME/boot/grub/grubenv" set boot_success=0 boot_counter=2
   log "回滚演练布局：B root=$B_ROOT，grubenv boot_success=0 boot_counter=2"
 else
   cat >"$ME/boot/grub/grub.cfg" <<EOF
@@ -367,8 +373,9 @@ menuentry 'AI Host OS CI' --id=A {
   initrd /initrd.img
 }
 EOF
-  # 正常运行不写 grubenv 计数：健康单元会写 boot_success=1
-  printf 'boot_success=1\nboot_counter=-1\n' >"$ME/boot/grub/grubenv"
+  # 正常运行：标记为已成功，引导器不再消耗任何计数
+  grub-editenv "$ME/boot/grub/grubenv" create
+  grub-editenv "$ME/boot/grub/grubenv" set boot_success=1 boot_counter=-1
 fi
 
 cat >"$MR/etc/fstab" <<EOF

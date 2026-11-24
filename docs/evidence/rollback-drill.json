@@ -1,0 +1,14 @@
+{
+  "drill_boots": 3,
+  "slots": ["B","B","A"],
+  "userspace_reached": ["no", "no", "yes"],
+  "fell_back": true,
+  "final_entry": "A",
+  "boot_success": "1",
+  "boot_counter": "-1",
+  "success_path": {
+    "slot": "B",
+    "userspace_reached": "yes",
+    "boot_success": "1"
+  }
+}

@@ -269,6 +269,23 @@ def main() -> int:
         except json.JSONDecodeError:
             metrics["rollback"] = {"error": "rollback.json 解析失败"}
 
+    # ---- boot slot / grubenv（引导器状态，给回滚断言用）----
+    preamble = sec.get("_preamble", [])
+    def pre(key: str):
+        for ln in preamble:
+            if ln.startswith(key + "="):
+                return ln.split("=", 1)[1].strip()
+        return None
+
+    metrics["boot_slot"] = pre("boot_slot") or None
+    metrics["grubenv"] = pre("grubenv") or None
+    grub = {}
+    for part in (metrics["grubenv"] or "").split():
+        if "=" in part:
+            k, v = part.split("=", 1)
+            grub[k] = v
+    metrics["grubenv_vars"] = grub
+
     # ---- uptime ----
     for line in sec.get("boot time (kernel)", []):
         if line.startswith("uptime_sec="):

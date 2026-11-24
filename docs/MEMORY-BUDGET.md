@@ -7,7 +7,7 @@
 
 | 组件 | 常驻内存 | 说明 |
 | --- | --- | --- |
-| 底座（内核 + systemd + 网络 + journald + ai-fused） | **268–287MB**（多次启动波动） | 见下方拆解 |
+| 底座（内核 + systemd + 网络 + journald + ai-fused） | **257–287MB**（5 次冷启读数：257/261/271/273/287，p50=271，p95=284） | 见下方拆解 |
 | `dsh-daemon` supervisor（bash） | **3MB** | 实测，任务前后都是 3MB |
 | 每个任务的 dsh 进程 | **309–338MB 峰值**，任务结束即释放 | 冷启 **3.5s**（mock provider，本机 QEMU） |
 
