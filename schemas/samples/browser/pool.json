@@ -1,12 +1,11 @@
 {
   "ts": 1795400200,
   "active_spaces": 4,
-  "frozen_spaces": 8,
   "evicted_spaces": 2,
   "ram_mb": 412,
   "quota": {
     "active_max": 4,
-    "frozen_max": 15
+    "evictable_max": 15
   },
   "cdn": {
     "port": 0,
@@ -14,6 +13,11 @@
     "pid": 512
   },
   "domains": [
-    {"domain": "example.com", "inflight": 1, "queued": 2}
-  ]
+    {
+      "domain": "example.com",
+      "inflight": 1,
+      "queued": 2
+    }
+  ],
+  "evictable_spaces": 8
 }

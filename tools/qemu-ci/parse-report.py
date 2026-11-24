@@ -304,6 +304,17 @@ def main() -> int:
         if "contexts_requested" in doc:
             spike = doc
     metrics["egress"] = egress or {}
+    # 兼容别名：Chief 要求 net_probe 也作为结构化字段
+    if egress:
+        metrics["net_probe"] = {
+            "egress_ok": egress.get("egress_ok"),
+            "curl_ip": egress.get("curl_ip"),
+            "curl_domain": egress.get("curl_domain"),
+            "dns_getent": egress.get("dns_getent"),
+            "dns_nslookup": egress.get("dns_nslookup"),
+            "resolv": egress.get("resolv"),
+            "route": egress.get("route"),
+        }
     if spike:
         metrics["browser_spike"] = {
             "contexts": spike.get("contexts_created"),

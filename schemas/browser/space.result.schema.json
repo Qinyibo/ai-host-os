@@ -4,45 +4,104 @@
   "title": "/ai/browser/spaces/<space_id>/result",
   "description": "最近一次 action 的结构化执行结果（RO, L0）。RFC §4.1：执行结果与报错详情。",
   "type": "object",
-  "required": ["ok", "finished_at", "steps"],
+  "required": [
+    "ok",
+    "finished_at",
+    "steps"
+  ],
   "additionalProperties": false,
   "properties": {
-    "ok": {"type": "boolean"},
-    "lease_id": {"$ref": "../ai-common.schema.json#/$defs/lease_id"},
-    "started_at": {"$ref": "../ai-common.schema.json#/$defs/epoch_seconds"},
-    "finished_at": {"$ref": "../ai-common.schema.json#/$defs/epoch_seconds"},
-    "duration_ms": {"type": "integer", "minimum": 0},
+    "ok": {
+      "type": "boolean"
+    },
+    "lease_id": {
+      "$ref": "../ai-common.schema.json#/$defs/lease_id"
+    },
+    "started_at": {
+      "$ref": "../ai-common.schema.json#/$defs/epoch_seconds"
+    },
+    "finished_at": {
+      "$ref": "../ai-common.schema.json#/$defs/epoch_seconds"
+    },
+    "duration_ms": {
+      "type": "integer",
+      "minimum": 0
+    },
     "error": {
       "type": "object",
       "additionalProperties": false,
       "properties": {
-        "code": {"type": "string", "examples": ["TIMEOUT", "NAV_FAILED", "REF_NOT_FOUND", "LEASE_EXPIRED"]},
-        "step": {"type": "integer", "minimum": 0},
-        "message": {"type": "string", "maxLength": 2000}
+        "code": {
+          "type": "string",
+          "examples": [
+            "TIMEOUT",
+            "NAV_FAILED",
+            "REF_NOT_FOUND",
+            "LEASE_EXPIRED"
+          ]
+        },
+        "step": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "message": {
+          "type": "string",
+          "maxLength": 2000
+        }
       }
     },
     "steps": {
       "type": "array",
       "items": {
         "type": "object",
-        "required": ["index", "op", "ok"],
+        "required": [
+          "index",
+          "op",
+          "ok"
+        ],
         "additionalProperties": false,
         "properties": {
-          "index": {"type": "integer", "minimum": 0},
+          "index": {
+            "type": "integer",
+            "minimum": 0
+          },
           "op": {
             "type": "string",
-            "enum": ["navigate", "wait", "fill", "click", "press", "snapshot", "scroll"]
+            "enum": [
+              "navigate",
+              "wait",
+              "fill",
+              "click",
+              "press",
+              "snapshot",
+              "scroll"
+            ]
           },
-          "ok": {"type": "boolean"},
-          "duration_ms": {"type": "integer", "minimum": 0},
-          "detail": {"type": "string", "maxLength": 2000},
-          "snapshot_tokens": {"type": "integer", "minimum": 0}
+          "ok": {
+            "type": "boolean"
+          },
+          "duration_ms": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "detail": {
+            "type": "string",
+            "maxLength": 2000
+          },
+          "snapshot_tokens": {
+            "type": "integer",
+            "minimum": 0
+          }
         }
       }
     },
     "state": {
       "type": "string",
-      "enum": ["active-visible", "warm-headless", "frozen-throttled", "evicted"]
+      "enum": [
+        "active-visible",
+        "warm-headless",
+        "evicted"
+      ]
     }
   }
 }

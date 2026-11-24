@@ -6,10 +6,40 @@
   "duration_ms": 7120,
   "state": "warm-headless",
   "steps": [
-    {"index": 0, "op": "navigate", "ok": true, "duration_ms": 1180, "detail": "https://example.com/dashboard"},
-    {"index": 1, "op": "wait", "ok": true, "duration_ms": 640, "detail": "found \"Recent Orders\""},
-    {"index": 2, "op": "fill", "ok": true, "duration_ms": 85, "detail": "e14 = 2026-11"},
-    {"index": 3, "op": "click", "ok": true, "duration_ms": 120, "detail": "e18 clicked"},
-    {"index": 4, "op": "snapshot", "ok": true, "duration_ms": 210, "snapshot_tokens": 612}
+    {
+      "index": 0,
+      "op": "navigate",
+      "ok": true,
+      "duration_ms": 1180,
+      "detail": "https://example.com/dashboard"
+    },
+    {
+      "index": 1,
+      "op": "wait",
+      "ok": true,
+      "duration_ms": 640,
+      "detail": "found \"Recent Orders\""
+    },
+    {
+      "index": 2,
+      "op": "fill",
+      "ok": true,
+      "duration_ms": 85,
+      "detail": "e14 = 2026-11"
+    },
+    {
+      "index": 3,
+      "op": "click",
+      "ok": true,
+      "duration_ms": 120,
+      "detail": "e18 clicked"
+    },
+    {
+      "index": 4,
+      "op": "snapshot",
+      "ok": true,
+      "duration_ms": 210,
+      "snapshot_tokens": 612
+    }
   ]
 }

@@ -1,8 +1,4 @@
 {
-  "op": "show",
-  "reason": "检测到 2FA 弹窗，需要人工接管",
-  "handoff": {
-    "notify_im": true,
-    "one_tap_url": "https://ai-host.example.ts.net/space/sp_01"
-  }
+  "op": "evict",
+  "reason": "闲置超阈值，驱逐到磁盘（重建约 3s）"
 }

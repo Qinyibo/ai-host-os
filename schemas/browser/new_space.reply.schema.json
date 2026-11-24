@@ -4,17 +4,37 @@
   "title": "/ai/browser/new_space 的返回",
   "description": "申请空间的回执：space_id + 租约。RFC §4.1/§4.3（租约锁 TTL 60s，心跳续期）。",
   "type": "object",
-  "required": ["space_id", "lease_id", "mode", "created_at", "lease_expires_at"],
+  "required": [
+    "space_id",
+    "lease_id",
+    "mode",
+    "created_at",
+    "lease_expires_at"
+  ],
   "additionalProperties": false,
   "properties": {
-    "space_id": {"$ref": "../ai-common.schema.json#/$defs/space_id"},
-    "lease_id": {"$ref": "../ai-common.schema.json#/$defs/lease_id"},
-    "mode": {"$ref": "../ai-common.schema.json#/$defs/space_mode"},
-    "created_at": {"$ref": "../ai-common.schema.json#/$defs/epoch_seconds"},
-    "lease_expires_at": {"$ref": "../ai-common.schema.json#/$defs/epoch_seconds"},
+    "space_id": {
+      "$ref": "../ai-common.schema.json#/$defs/space_id"
+    },
+    "lease_id": {
+      "$ref": "../ai-common.schema.json#/$defs/lease_id"
+    },
+    "mode": {
+      "$ref": "../ai-common.schema.json#/$defs/space_mode"
+    },
+    "created_at": {
+      "$ref": "../ai-common.schema.json#/$defs/epoch_seconds"
+    },
+    "lease_expires_at": {
+      "$ref": "../ai-common.schema.json#/$defs/epoch_seconds"
+    },
     "state": {
       "type": "string",
-      "enum": ["active-visible", "warm-headless", "frozen-throttled", "evicted"],
+      "enum": [
+        "active-visible",
+        "warm-headless",
+        "evicted"
+      ],
       "description": "RFC §5.2 的四态生命周期"
     }
   }

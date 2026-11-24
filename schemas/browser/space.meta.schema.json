@@ -4,23 +4,62 @@
   "title": "/ai/browser/spaces/<space_id>/meta",
   "description": "浏览器空间元数据（RO, L0）。RFC §4.1：url / title / mode / owner_task_id。",
   "type": "object",
-  "required": ["space_id", "url", "title", "mode", "owner_task_id"],
+  "required": [
+    "space_id",
+    "url",
+    "title",
+    "mode",
+    "owner_task_id"
+  ],
   "additionalProperties": false,
   "properties": {
-    "space_id": {"$ref": "../ai-common.schema.json#/$defs/space_id"},
-    "url": {"type": "string", "format": "uri", "maxLength": 2048},
-    "title": {"type": "string", "maxLength": 300},
-    "mode": {"$ref": "../ai-common.schema.json#/$defs/space_mode"},
-    "owner_task_id": {"$ref": "../ai-common.schema.json#/$defs/task_id"},
-    "lease_id": {"$ref": "../ai-common.schema.json#/$defs/lease_id"},
-    "lease_expires_at": {"$ref": "../ai-common.schema.json#/$defs/epoch_seconds"},
+    "space_id": {
+      "$ref": "../ai-common.schema.json#/$defs/space_id"
+    },
+    "url": {
+      "type": "string",
+      "format": "uri",
+      "maxLength": 2048
+    },
+    "title": {
+      "type": "string",
+      "maxLength": 300
+    },
+    "mode": {
+      "$ref": "../ai-common.schema.json#/$defs/space_mode"
+    },
+    "owner_task_id": {
+      "$ref": "../ai-common.schema.json#/$defs/task_id"
+    },
+    "lease_id": {
+      "$ref": "../ai-common.schema.json#/$defs/lease_id"
+    },
+    "lease_expires_at": {
+      "$ref": "../ai-common.schema.json#/$defs/epoch_seconds"
+    },
     "state": {
       "type": "string",
-      "enum": ["active-visible", "warm-headless", "frozen-throttled", "evicted"]
+      "enum": [
+        "active-visible",
+        "warm-headless",
+        "evicted"
+      ]
     },
-    "ram_mb": {"type": "number", "minimum": 0},
-    "cgroup": {"type": "string", "examples": ["/ai-browser.slice/sp_01.scope"]},
-    "created_at": {"$ref": "../ai-common.schema.json#/$defs/epoch_seconds"},
-    "last_active_at": {"$ref": "../ai-common.schema.json#/$defs/epoch_seconds"}
+    "ram_mb": {
+      "type": "number",
+      "minimum": 0
+    },
+    "cgroup": {
+      "type": "string",
+      "examples": [
+        "/ai-browser.slice/sp_01.scope"
+      ]
+    },
+    "created_at": {
+      "$ref": "../ai-common.schema.json#/$defs/epoch_seconds"
+    },
+    "last_active_at": {
+      "$ref": "../ai-common.schema.json#/$defs/epoch_seconds"
+    }
   }
 }

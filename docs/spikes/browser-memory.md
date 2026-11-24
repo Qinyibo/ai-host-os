@@ -1,72 +1,65 @@
-# Spike：共享 Chromium 的空间内存账（结论）
+# Spike：共享 Chromium 的空间内存账（结论 v2）
 
-状态：**已完成**（3 次有效样本 + 一次网络修复）。原始数据在 `out/<run-id>/serial.log` 与
+状态：**完成**（三层样本 × 20 context，PSS 记账）。原始数据在 `out/<run-id>/serial.log` 与
 guest 内 `/var/lib/ai-host/browser-spike/result.json`；指标已进 `metrics.json.browser_spike`。
 
-## 一、结论表（真实站点，20 个隔离 BrowserContext）
+## 一、三层取样结果（run `20261125T060518`）
 
-| 项 | 实测 | 判据/说明 |
-| --- | --- | --- |
-| 共享底座（Chromium 启动后） | **+9 ~ +37MB**（系统 used 增量） | 单 Chromium 底座很轻 |
-| 每空间增量（20 context 同时打开） | **21.7 / 23.6 / 31.9MB**（三次运行） | RFC 写 35–60MB，**实测低于假设**；但样本页面 DOM 偏小（见"注意"） |
-| 20 spaces 总占用 | used 359 → **1039MB**（+680MB） | 4GB 机没 OOM |
-| CDP 冻结（`Page.setWebLifecycleState frozen`） | **-99 ~ +5MB（没有收益）** | **架构级发现：CDP 冻结不省内存** |
-| cgroup `freeze=1` | 未测（需把 Chromium 放进独立 scope） | 下一步补 |
-| 驱逐（`disposeBrowserContext`） | **释放 435–709MB**（几乎全部归还） | 有效 |
-| 重建（新 context 打开同页到可用） | **3.0s**（三次一致） | 可接受 |
-| 峰值 | 1039MB used（4GB 机） | **未 OOM** |
+| 样本 | 类型 | 页面规模 | per-context（PSS） | 20 空间增量 | 驱逐释放 | 重建 | valid |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| excalidraw.com | 公开重型（画布/JS） | 324 nodes / 9 resources | **16.7MB** | +409MB | 396MB | 3.03s | ✅ |
+| app.diagrams.net | 公开重型（JS） | 35 nodes / 4 resources | **15.6MB** | +735MB | 705MB | 3.02s | ✅ |
+| 本地合成压力页 | 上限样本 | **5022 nodes** / 8 imgs | **15.4MB** | +430MB | 415MB | 3.11s | ⚠️ 见下 |
 
-### 注意（样本局限，必须写清）
+**记账口径**：Chromium 进程 **PSS 之和**（不是 RSS）。同一批测试里 RSS 之和 758–1348MB，
+而系统 used 增量只有 409–735MB —— **RSS 会骗人，这条以后所有内存断言的默认口径都是 PSS/cgroup**。
 
-采样页面是 `https://play.grafana.org/dashboards`：`title=Grafana`、`resources=5`、`nodes=9`。
-说明是**公开未登录页面、渲染很浅**，所以 21.7–31.9MB 是**下界**，不能据此宣布"RFC 的 35–60MB 偏高"。
-要下最终结论，需要一个登录态的重型 SPA（邮箱/后台类），或至少一个 DOM/资源量更大的公开页面。
-**这条需要你拍板后再补一次测量**（不自行降标准，也不自行改写 RFC）。
+## 二、结论写法（按 Chief 要求）
 
-## 二、已确认（可以直接进架构的两条）
+- **公开站点下界：15.6–16.7MB / 空间**（PSS，20 空间并发加载）。
+- **合成压力页上限：15.4MB / 空间**（5022 DOM 节点；但本页 `resources=0`，外链大图未计入，
+  所以它目前更接近"DOM 重"而非"资源重"的上限，不能当作真正最坏情况）。
+- **RFC §1.3 的 "35–60MB/空间" 假设：在已测样本里没有被打破**（实测明显更低），
+  但因为我们还没拿到"资源重 + 登录态"的上限样本，**不写"RFC 偏高"**，只写"低于假设的下界"。
 
-1. **RSS 不能用来做内存预算**：所有 chrome 进程 RSS 之和 866–1698MB，而系统 used 只涨 466–680MB，
-   共享页占大头。所有内存断言必须用 **PSS 或 cgroup `memory.current`**。
-2. **驱逐确实归还内存**：20 个 context 销毁后 used 回到 359–407MB（-435~-709MB），
-   重建一个 context 到可用约 **3.0s**。
+> 有效性规则：公开样本必须 `http(s)` 且 `resources>0`；合成样本按 `nodes>5000` 判定
+> （它故意不带外链资源，用 DOM/canvas 造压力）。
 
-## 三、架构级发现（必须早报）
+## 三、架构决定（已拍板，写进设计）
 
-**CDP 的 `Page.setWebLifecycleState("frozen")` 不省内存**（20/20 调用成功，但内存没降，甚至更高）。
-这意味着 RFC §5.2 里"冻结空间 ~15–25MB"的假设**目前不成立**，冻结要真正省内存只能靠：
-- `cgroup.freeze=1`（内核冻结整个 renderer 进程组，页可被 zram 压缩）——**尚未实测，下一步**；
-- 或直接驱逐（实测有效，代价是重建 3s）。
+1. **冻结不承担内存回收**。CDP `Page.setWebLifecycleState(frozen)` 实测 **无收益**（-99 ~ +5MB）；
+   `cgroup.freeze` 也不采用 —— Chromium 渲染进程按 **site-instance** 分配，同站点多 context 共用 renderer，
+   无法只冻结某个空间的进程；要做到就是"每空间一个 Chromium 实例"（+50–80MB/实例），
+   与"单共享底座"冲突，4GB 机扛不住。
+2. **内存回收只用驱逐**：实测 -396~-705MB、重建 3.0s。
+3. RFC §5.2 的 `Frozen-Throttled 15–25MB` **作废**；内存态从四态改**三态**：
+   - `Active-Visible`（前台可见）
+   - `Warm-Headless`（后台执行）
+   - `Evicted`（驱逐到磁盘，重建 3s）
+   `Frozen` 若保留，只表示 **CPU/timer 节流**（降发热/功耗），**不承诺省内存**。
+4. "4GB 机 2–4 活跃 + 10–15 冻结" 改写为：**2–4 活跃 + 10–15 个可驱逐空间**（不是冻结）。
+5. 未来极端隔离场景（需要单空间独立冻结）才考虑"每空间独立 Chromium 实例"，仅记录为备选，不实现。
 
-## 四、网络问题的根因（已修）
+## 四、网络问题根因（已修，固定进 CI）
 
-guest 之前 `chrome-error://`，根因不是 DNS 服务器，而是 **`/etc/resolv.conf` 是个悬空符号链接**：
-provisioned rootfs 里它指向 `/run/systemd/resolve/stub-resolv.conf`，构建时 `printf` 写进了 `/run`（tmpfs），
-开机就没了 → 运行时 resolv.conf 为空 → DNS 全断。
+`/etc/resolv.conf` 是悬空符号链接（指向 `/run/systemd/resolve/stub-resolv.conf`），
+构建时写入落在 tmpfs，开机为空 → DNS 全断、页面全 `chrome-error`。
+修法：先删链接再落真实文件（`nameserver 10.0.2.3/10.0.2.2`）。
+`tools/qemu-ci/net-probe.sh` 四层探针固定进 CI 前置断言；`metrics.json.net_probe` 有结构化字段
+（`egress_ok / curl_ip / curl_domain / dns_getent / resolv / route`），出网不通直接 fail。
 
-修法：先 `rm -f` 链接，再落真实文件（`nameserver 10.0.2.3/10.0.2.2`）。
-验证（`net-probe.sh` 四层）：`getent hosts` 有结果、`nslookup 10.0.2.3` 有应答、
-`curl http://1.1.1.1` → **301**、`curl https://example.com` → **200**，`egress_ok=true`。
-这个探针已固定进 CI 前置断言：**出网不通直接 fail，不再静默产出错误页样本**。
+## 五、两个实现选择
 
-## 五、两个实现选择（写进文档，未实现）
+- **控制层：裸 CDP（采用）**。本次 spike 全程裸 CDP（Node 内置 WebSocket），
+  `createBrowserContext` / `disposeBrowserContext` / `attachToTarget` / `Runtime.evaluate` 足够；
+  Playwright 只做测试对照，不进运行时（少一层 Node 依赖）。
+- **快照：先量再决定**。下一步用 `Accessibility.getFullAXTree` 与 Playwright `ariaSnapshot`
+  对同一页面出体积，与 RFC §5.3 的"500–1500 tokens/页"对比；只有明显超预算才自研裁剪，
+  不先手写 DOM 遍历。状态：待做。
 
-### 控制层：裸 CDP（采用）vs Playwright（仅测试对照）
+## 六、仍未验证（下一步）
 
-- 采用**裸 CDP**：少一层 Node 运行时依赖、内存更省、生命周期/冻结控制更直接；
-  本次 spike 就是裸 CDP（Node 24 内置 WebSocket），已验证 `createBrowserContext` / `disposeBrowserContext` /
-  `setWebLifecycleState` / `attachToTarget` 全部可用。
-- Playwright 只用于**测试对照**（生成快照、ariaSnapshot 体积评估），不进产品运行时。
-
-### 快照：先评估 AX 树体积，再决定是否自研裁剪
-
-- 先用 `Accessibility.getFullAXTree` 与 Playwright `ariaSnapshot` 对同一页面出体积（tokens/bytes），
-  对比 RFC §5.3 的"500–1500 tokens/页"目标；
-- 只有 AX 树明显超预算时，才考虑自研裁剪（按 role/可见性/可交互性过滤），**不先手写 DOM 遍历**。
-- 状态：待评估（本 spike 未做，属实现阶段前置）。
-
-## 六、对 RFC §1.3 的初步判断（待补测）
-
-- "单空间增量 35–60MB"：**实测 21.7–31.9MB，低于假设**，但样本渲染浅，需登录态重型 SPA 复核；
-- "4GB 机 2–4 活跃"：按 32MB/空间算，4 个活跃 ≈ 128MB + 底座，**成立**；
-- "10–15 冻结"：**目前不成立**——CDP 冻结不省内存，必须先证明 cgroup freeze 有效；
-- 若 cgroup freeze 也无效，则冻结方案要么改成驱逐（重建 3s），要么改 KPI 承诺（需你拍）。
+1. **资源重型上限样本**：合成页目前 `resources=0`，需要真外链大图/字体/长列表数据，
+   才能给"最坏情况 X MB"。
+2. 真实登录态 SPA：按决定不做（不找用户要账号），用"公开重型 + 合成压力"两组近似。
+3. 峰值 OOM 边界：20 空间在 4GB 下 used 峰值约 1.1GB，未 OOM；更高并发（30/40）未测。

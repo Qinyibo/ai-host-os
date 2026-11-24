@@ -76,6 +76,29 @@ boot_counter=2 → 第 1 次试 B；=1 → 第 2 次试 B；否则落 A
 3. AGPL 的"网络服务"条款只在把组件包装成对外服务时触发；当前设计是本地随附，不触发。
 4. 新引入 copyleft 依赖必须先登记再进代码；niri 只读不抄，review 按"来源可疑代码"检查。
 
+## B8. 架构偏离 RFC：冻结不承担内存回收，内存态改三态
+
+**RFC 原文（§5.2）**：`Frozen-Throttled`（挂起冻结）"调用 CDP `Page.setLifecycleState(frozen)` + cgroup.freeze=1，
+内存页由 zram 自动压缩，约 15–25MB"。
+
+**实测与原因**（spike `docs/spikes/browser-memory.md`）：
+
+| 手段 | 实测 | 判断 |
+| --- | --- | --- |
+| CDP `Page.setWebLifecycleState(frozen)` | 20/20 成功，内存 **-99 ~ +5MB（无收益）** | 不能用来回收内存 |
+| `cgroup.freeze=1` | **不采用、不测** | Chromium 渲染进程按 site-instance 分配，同站点多 context 共用 renderer；cgroup 只能冻整树，"每空间独立冻结"= 每空间一个 Chromium 实例（+50–80MB/实例），与单共享底座冲突 |
+| 驱逐（disposeBrowserContext） | **释放 396–705MB** | ✅ 采用，重建 3.0s |
+
+**因此**：
+
+1. 内存回收机制 = **驱逐**；`Frozen` 若保留，只表示 **CPU/timer 节流**（降发热/功耗），不承诺省内存。
+2. 内存四态 → **三态**：`Active-Visible` / `Warm-Headless` / `Evicted`。
+3. "4GB 2–4 活跃 + 10–15 冻结" 改写为 **"2–4 活跃 + 10–15 个可驱逐空间"**。
+4. 实测每空间 PSS **15.6–16.7MB**（excalidraw / diagrams.net），合成 DOM 压力页 15.4MB；
+   RFC 的 35–60MB 假设**未被打破**（实测更低），但还缺"资源重型"上限样本，不作"RFC 偏高"的结论。
+
+**未来备选**：极端隔离场景（需要单空间独立冻结）才考虑"每空间独立 Chromium 实例"，仅记录不实现。
+
 ## B6. 已知技术债
 
 1. `ai-fused` 单进程 PSS 在该 guest 内核读 0（`smaps_rollup` 行为），用 RSS + cgroup 交叉验证。
