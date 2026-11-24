@@ -102,6 +102,7 @@ else
       "$KPKG" "$MODPKG" "$EXTRAPKG" \
       systemd-boot-efi initramfs-tools systemd-zram-generator \
       systemd-sysv udev dbus kmod iproute2 procps ca-certificates tzdata netbase \
+      nodejs \
       >>/tmp/chroot-apt.log 2>&1 || { tail -20 /tmp/chroot-apt.log; exit 1; }
     if [ "${FIRMWARE_FLAG:-0}" = "1" ]; then
       apt-get install -y --no-install-recommends linux-firmware >>/tmp/chroot-apt.log 2>&1 || exit 1
@@ -141,8 +142,25 @@ cp "$REPO/os-image/Containerfile" "$CTX/Containerfile"
 cp -r "$REPO/os-image/sysctl.d" "$CTX/sysctl.d"
 cp -r "$REPO/os-image/systemd" "$CTX/systemd"
 cp -r "$QCI/guest" "$CTX/guest"
+cp -r "$REPO/services/dsh-plugins/plugin-fuse-os" "$CTX/plugin-fuse-os"
+
+# ai-fused 二进制：cargo build 的产物（没有就打个空 tar，镜像照样能构建）
+AI_FUSED_BIN="${AI_FUSED_BIN:-$WORK/artifacts/rust-target/release/ai-fused}"
+STAGE="$WORK/artifacts/stage"
+rm -f "$CTX/artifacts.tar"
+mkdir -p "$STAGE"
+find "$STAGE" -mindepth 1 -maxdepth 1 -exec rm -f {} + 2>/dev/null || true
+if [ -x "$AI_FUSED_BIN" ]; then
+  install -m 0755 "$AI_FUSED_BIN" "$STAGE/ai-fused"
+  log "打包 ai-fused: $AI_FUSED_BIN ($(du -h "$AI_FUSED_BIN" | cut -f1))"
+else
+  log "警告：没有 ai-fused 二进制（$AI_FUSED_BIN），镜像里 /ai 将不可用"
+fi
+tar -C "$STAGE" -cf "$CTX/artifacts.tar" .
 
 log "podman build -t $IMAGE_TAG"
+# 每次构建都会留一层，老镜像清掉，避免 /var/lib/containers 无限涨
+podman image prune -f >/dev/null 2>&1 || true
 # chroot 隔离下不允许指定 --network，RUN 里也不需要网络
 podman build --isolation=chroot --pull=never -t "$IMAGE_TAG" "$CTX" \
   >"$LOGS/podman-build.log" 2>&1 || { tail -30 "$LOGS/podman-build.log" >&2; die "podman build 失败，见 $LOGS/podman-build.log"; }

@@ -1,0 +1,582 @@
+//! ai-fused — `/ai/*` FUSE 能力层（Phase 1 最小只读骨架）
+//!
+//! 只实现契约里的只读查询面，数据全部来自真实系统：
+//!   /ai/system/info      CPU / 内存 / zram / 温度 / 电池 / 硬件型号
+//!   /ai/system/power     当前电源态与合盖策略
+//!   /ai/system/network   网卡 / IP / IM 网关 / Tailscale 状态
+//!   /ai/tasks/summary    任务聚合摘要（供点阵看板直读）
+//!   /ai/browser/pool     浏览器池容量（Phase 2 前恒为 0 配额）
+//!
+//! 契约见 `schemas/contracts.json`；本程序输出必须通过对应 JSON Schema。
+//! 写入面（tasks/new、action、ctl、ui/*）在 Phase 1 一律返回 EROFS，不假装支持。
+
+use std::ffi::OsStr;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+use fuser::{
+    FileAttr, FileType, Filesystem, MountOption, ReplyAttr, ReplyData, ReplyDirectory, ReplyEntry,
+    ReplyOpen, Request,
+};
+
+const TTL: Duration = Duration::from_secs(1);
+const BLOCK_SIZE: u32 = 512;
+
+// inode 布局：目录用 2..9，文件用 10..
+const ROOT: u64 = 1;
+const DIR_SYSTEM: u64 = 2;
+const DIR_TASKS: u64 = 3;
+const DIR_BROWSER: u64 = 4;
+const DIR_UI: u64 = 5;
+const DIR_AUDIT: u64 = 6;
+
+const FILE_INFO: u64 = 10;
+const FILE_POWER: u64 = 11;
+const FILE_NETWORK: u64 = 12;
+const FILE_SUMMARY: u64 = 13;
+const FILE_POOL: u64 = 14;
+
+struct AiFs;
+
+fn now_secs() -> i64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs() as i64)
+        .unwrap_or(0)
+}
+
+fn read_str(path: &str) -> Option<String> {
+    std::fs::read_to_string(path).ok()
+}
+
+fn read_trim(path: &str) -> Option<String> {
+    read_str(path).map(|s| s.trim().to_string())
+}
+
+// ---------------------------------------------------------------- 采集实现
+
+/// /proc/meminfo → (total_mb, available_mb)
+fn meminfo_mb() -> (u64, u64) {
+    let (mut total, mut avail) = (0u64, 0u64);
+    if let Some(text) = read_str("/proc/meminfo") {
+        for line in text.lines() {
+            let mut it = line.split_whitespace();
+            let key = it.next().unwrap_or("");
+            let val: u64 = it.next().and_then(|v| v.parse().ok()).unwrap_or(0);
+            match key {
+                "MemTotal:" => total = val / 1024,
+                "MemAvailable:" => avail = val / 1024,
+                _ => {}
+            }
+        }
+    }
+    (total, avail)
+}
+
+/// zram 设备信息：(size_mb, used_mb, comp_ratio)
+fn zram_info() -> Option<(u64, u64, f64)> {
+    let disksize: u64 = read_trim("/sys/block/zram0/disksize")?.parse().ok()?;
+    let mem_used: u64 = read_trim("/sys/block/zram0/mem_used_total")
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(0);
+    let size_mb = disksize / 1024 / 1024;
+    let used_mb = mem_used / 1024 / 1024;
+    let ratio = if mem_used > 0 {
+        disksize as f64 / mem_used as f64
+    } else {
+        0.0
+    };
+    Some((size_mb, used_mb, (ratio * 100.0).round() / 100.0))
+}
+
+fn cpu_model() -> String {
+    if let Some(text) = read_str("/proc/cpuinfo") {
+        for line in text.lines() {
+            if let Some(rest) = line.strip_prefix("model name") {
+                if let Some(v) = rest.split(':').nth(1) {
+                    return v.trim().to_string();
+                }
+            }
+        }
+    }
+    "unknown".to_string()
+}
+
+fn load_1m() -> f64 {
+    read_trim("/proc/loadavg")
+        .and_then(|s| s.split_whitespace().next().and_then(|v| v.parse().ok()))
+        .unwrap_or(0.0)
+}
+
+fn temp_c() -> Option<f64> {
+    let mut best: Option<f64> = None;
+    if let Ok(entries) = std::fs::read_dir("/sys/class/thermal") {
+        for e in entries.flatten() {
+            let name = e.file_name().to_string_lossy().to_string();
+            if !name.starts_with("thermal_zone") {
+                continue;
+            }
+            if let Some(t) = read_trim(&format!("/sys/class/thermal/{}/temp", name))
+                .and_then(|v| v.parse::<f64>().ok())
+            {
+                let c = t / 1000.0;
+                if c > 0.0 && c < 150.0 && best.map_or(true, |b| c > b) {
+                    best = Some(c);
+                }
+            }
+        }
+    }
+    best
+}
+
+fn battery() -> serde_json::Value {
+    if let Ok(entries) = std::fs::read_dir("/sys/class/power_supply") {
+        for e in entries.flatten() {
+            let p = e.path();
+            if let Some(t) = read_str(&format!("{}/type", p.display())) {
+                if t.trim() == "Battery" {
+                    let pct: f64 = read_trim(&format!("{}/capacity", p.display()))
+                        .and_then(|v| v.parse().ok())
+                        .unwrap_or(0.0);
+                    let status = read_trim(&format!("{}/status", p.display())).unwrap_or_default();
+                    return serde_json::json!({
+                        "present": true,
+                        "percent": pct,
+                        "charging": status.starts_with("Charging"),
+                    });
+                }
+            }
+        }
+    }
+    serde_json::json!({ "present": false })
+}
+
+fn dmi(path: &str) -> String {
+    read_trim(path).unwrap_or_default()
+}
+
+fn system_info() -> serde_json::Value {
+    let (total, avail) = meminfo_mb();
+    let cores = std::thread::available_parallelism()
+        .map(|n| n.get())
+        .unwrap_or(1);
+
+    let mut doc = serde_json::json!({
+        "ts": now_secs(),
+        "kernel": read_trim("/proc/sys/kernel/osrelease").unwrap_or_default(),
+        "host": {
+            "hostname": read_trim("/proc/sys/kernel/hostname").unwrap_or_default(),
+            "vendor": dmi("/sys/class/dmi/id/sys_vendor"),
+            "model": dmi("/sys/class/dmi/id/product_name"),
+            "arch": std::env::consts::ARCH,
+        },
+        "cpu": {
+            "model": cpu_model(),
+            "cores": cores,
+            "load_1m": load_1m(),
+        },
+        "memory": {
+            "total_mb": total,
+            "available_mb": avail,
+            "used_mb": total.saturating_sub(avail),
+        },
+        "battery": battery(),
+    });
+
+    if let Some((size, used, ratio)) = zram_info() {
+        doc["memory"]["zram"] = serde_json::json!({
+            "dev": "/dev/zram0",
+            "size_mb": size,
+            "used_mb": used,
+            "comp_ratio": ratio,
+        });
+    }
+    if let Some(t) = temp_c() {
+        doc["thermal"] = serde_json::json!({ "temp_c": t.round() });
+    }
+    doc
+}
+
+fn power_mode() -> String {
+    read_trim("/var/lib/ai-host/power-mode").unwrap_or_else(|| "active".to_string())
+}
+
+fn system_power() -> serde_json::Value {
+    let mode = power_mode();
+    let since = std::fs::metadata("/var/lib/ai-host/power-mode")
+        .ok()
+        .and_then(|m| m.modified().ok())
+        .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+        .map(|d| d.as_secs())
+        .unwrap_or_else(|| now_secs() as u64);
+    let source = if std::path::Path::new("/sys/class/power_supply/AC").exists() {
+        "ac"
+    } else if std::path::Path::new("/sys/class/power_supply/ACAD").exists() {
+        "ac"
+    } else {
+        "unknown"
+    };
+    serde_json::json!({
+        "mode": mode,
+        "since": since,
+        "lid_policy": "ignore",
+        "dpms": if mode == "deep_idle" { "off" } else { "on" },
+        "power_source": source,
+    })
+}
+
+fn interface_ip(name: &str, v6: bool) -> Vec<String> {
+    let mut out = Vec::new();
+    if let Ok(entries) = std::fs::read_dir("/sys/class/net") {
+        for e in entries.flatten() {
+            if e.file_name() != name {
+                continue;
+            }
+            let base = if v6 { "ipv6" } else { "ipv4" };
+            // 优先用 /proc/net/fib_trie 太重；这里读 if_inet6 与 route 简化处理
+            if v6 {
+                if let Some(t) = read_str("/proc/net/if_inet6") {
+                    for line in t.lines() {
+                        let mut it = line.split_whitespace();
+                        let hex = it.next().unwrap_or("");
+                        let ifname = it.nth(4).unwrap_or("");
+                        if ifname == name && !hex.is_empty() {
+                            let mut parts = Vec::new();
+                            for i in (0..32).step_by(4) {
+                                parts.push(u16::from_str_radix(&hex[i..i + 4], 16).unwrap_or(0));
+                            }
+                            let addr = std::net::Ipv6Addr::new(
+                                parts[0], parts[1], parts[2], parts[3], parts[4], parts[5],
+                                parts[6], parts[7],
+                            );
+                            out.push(addr.to_string());
+                        }
+                    }
+                }
+            } else {
+                let _ = base;
+            }
+        }
+    }
+    out
+}
+
+fn link_up(name: &str) -> bool {
+    read_trim(&format!("/sys/class/net/{}/operstate", name))
+        .map(|s| s == "up")
+        .unwrap_or(false)
+}
+
+fn system_network() -> serde_json::Value {
+    let mut links = Vec::new();
+    if let Ok(entries) = std::fs::read_dir("/sys/class/net") {
+        for e in entries.flatten() {
+            let name = e.file_name().to_string_lossy().to_string();
+            if name == "lo" {
+                continue;
+            }
+            let kind = if name.starts_with("wl") {
+                "wifi"
+            } else if name.starts_with("en") || name.starts_with("eth") {
+                "ethernet"
+            } else {
+                "other"
+            };
+            let mut link = serde_json::json!({
+                "name": name,
+                "kind": kind,
+                "up": link_up(&name),
+            });
+            let v6 = interface_ip(&name, true);
+            if !v6.is_empty() {
+                link["ipv6"] = serde_json::json!(v6);
+            }
+            links.push(link);
+        }
+    }
+    serde_json::json!({
+        "ts": now_secs(),
+        "hostname": read_trim("/proc/sys/kernel/hostname").unwrap_or_default(),
+        "links": links,
+        "im_gateway": { "provider": "none", "online": false, "reconnect_backoff_s": 0 },
+        "tailscale": { "enabled": false, "online": false },
+    })
+}
+
+/// 任务摘要：读 `/var/lib/ai-host/tasks/summary.json`（Phase 4 起由任务管理器写入），
+/// 没有就输出"零任务"的合法文档，保证看板永远有东西可画。
+fn tasks_summary() -> serde_json::Value {
+    if let Some(text) = read_str("/var/lib/ai-host/tasks/summary.json") {
+        if let Ok(v) = serde_json::from_str::<serde_json::Value>(&text) {
+            return v;
+        }
+    }
+    let mode = power_mode();
+    serde_json::json!({
+        "power_mode": mode,
+        "active_tasks": 0,
+        "waiting_approval": 0,
+        "browser_spaces": { "active": 0, "frozen": 0, "ram_mb": 0 },
+        "headline": [],
+        "updated_at": now_secs(),
+    })
+}
+
+fn browser_pool() -> serde_json::Value {
+    if let Some(text) = read_str("/var/lib/ai-host/browser/pool.json") {
+        if let Ok(v) = serde_json::from_str::<serde_json::Value>(&text) {
+            return v;
+        }
+    }
+    serde_json::json!({
+        "ts": now_secs(),
+        "active_spaces": 0,
+        "frozen_spaces": 0,
+        "ram_mb": 0,
+        "quota": { "active_max": 4, "frozen_max": 15 },
+    })
+}
+
+fn content_for(ino: u64) -> Option<Vec<u8>> {
+    let doc = match ino {
+        FILE_INFO => system_info(),
+        FILE_POWER => system_power(),
+        FILE_NETWORK => system_network(),
+        FILE_SUMMARY => tasks_summary(),
+        FILE_POOL => browser_pool(),
+        _ => return None,
+    };
+    let mut bytes = serde_json::to_vec_pretty(&doc).ok()?;
+    bytes.push(b'\n');
+    Some(bytes)
+}
+
+// ---------------------------------------------------------------- FUSE 接口
+
+fn dir_attr(ino: u64) -> FileAttr {
+    FileAttr {
+        ino,
+        size: 0,
+        blocks: 0,
+        atime: SystemTime::now(),
+        mtime: SystemTime::now(),
+        ctime: SystemTime::now(),
+        crtime: SystemTime::now(),
+        kind: FileType::Directory,
+        perm: 0o555,
+        nlink: 2,
+        uid: 0,
+        gid: 0,
+        rdev: 0,
+        blksize: BLOCK_SIZE,
+        flags: 0,
+    }
+}
+
+fn file_attr(ino: u64, size: u64) -> FileAttr {
+    FileAttr {
+        ino,
+        size,
+        blocks: size.div_ceil(BLOCK_SIZE as u64),
+        atime: SystemTime::now(),
+        mtime: SystemTime::now(),
+        ctime: SystemTime::now(),
+        crtime: SystemTime::now(),
+        kind: FileType::RegularFile,
+        perm: 0o444,
+        nlink: 1,
+        uid: 0,
+        gid: 0,
+        rdev: 0,
+        blksize: BLOCK_SIZE,
+        flags: 0,
+    }
+}
+
+const DIRS: [(u64, &str); 6] = [
+    (ROOT, ""),
+    (DIR_SYSTEM, "system"),
+    (DIR_TASKS, "tasks"),
+    (DIR_BROWSER, "browser"),
+    (DIR_UI, "ui"),
+    (DIR_AUDIT, "audit"),
+];
+
+fn parent_of(ino: u64) -> Option<u64> {
+    Some(match ino {
+        DIR_SYSTEM | DIR_TASKS | DIR_BROWSER | DIR_UI | DIR_AUDIT => ROOT,
+        FILE_INFO | FILE_POWER | FILE_NETWORK => DIR_SYSTEM,
+        FILE_SUMMARY => DIR_TASKS,
+        FILE_POOL => DIR_BROWSER,
+        _ => return None,
+    })
+}
+
+fn child_ino(parent: u64, name: &OsStr) -> Option<u64> {
+    let n = name.to_str()?;
+    let hit = match parent {
+        ROOT => match n {
+            "system" => DIR_SYSTEM,
+            "tasks" => DIR_TASKS,
+            "browser" => DIR_BROWSER,
+            "ui" => DIR_UI,
+            "audit" => DIR_AUDIT,
+            _ => 0,
+        },
+        DIR_SYSTEM => match n {
+            "info" => FILE_INFO,
+            "power" => FILE_POWER,
+            "network" => FILE_NETWORK,
+            _ => 0,
+        },
+        DIR_TASKS => match n {
+            "summary" => FILE_SUMMARY,
+            _ => 0,
+        },
+        DIR_BROWSER => match n {
+            "pool" => FILE_POOL,
+            _ => 0,
+        },
+        _ => 0,
+    };
+    if hit == 0 {
+        None
+    } else {
+        Some(hit)
+    }
+}
+
+fn is_dir(ino: u64) -> bool {
+    DIRS.iter().any(|(i, _)| *i == ino) || ino == ROOT
+}
+
+impl Filesystem for AiFs {
+    fn lookup(&mut self, _req: &Request<'_>, parent: u64, name: &OsStr, reply: ReplyEntry) {
+        match child_ino(parent, name) {
+            Some(ino) => {
+                if ino == DIR_SYSTEM || ino == DIR_TASKS || ino == DIR_BROWSER || ino == DIR_UI
+                    || ino == DIR_AUDIT
+                {
+                    reply.entry(&TTL, &dir_attr(ino), 0);
+                } else {
+                    let size = content_for(ino).map(|c| c.len() as u64).unwrap_or(0);
+                    reply.entry(&TTL, &file_attr(ino, size), 0);
+                }
+            }
+            None => reply.error(libc::ENOENT),
+        }
+    }
+
+    fn getattr(&mut self, _req: &Request<'_>, ino: u64, _fh: Option<u64>, reply: ReplyAttr) {
+        if is_dir(ino) {
+            reply.attr(&TTL, &dir_attr(ino));
+        } else if let Some(bytes) = content_for(ino) {
+            reply.attr(&TTL, &file_attr(ino, bytes.len() as u64));
+        } else {
+            reply.error(libc::ENOENT);
+        }
+    }
+
+    fn open(&mut self, _req: &Request<'_>, ino: u64, flags: i32, reply: ReplyOpen) {
+        // 只读：写打开一律 EROFS（写入面在 Phase 1 未实现，不假装支持）
+        if flags & libc::O_ACCMODE != libc::O_RDONLY {
+            reply.error(libc::EROFS);
+            return;
+        }
+        if content_for(ino).is_none() {
+            reply.error(libc::ENOENT);
+            return;
+        }
+        reply.opened(0, 0);
+    }
+
+    fn read(
+        &mut self,
+        _req: &Request<'_>,
+        ino: u64,
+        _fh: u64,
+        offset: i64,
+        size: u32,
+        _flags: i32,
+        _lock: Option<u64>,
+        reply: ReplyData,
+    ) {
+        let Some(bytes) = content_for(ino) else {
+            reply.error(libc::ENOENT);
+            return;
+        };
+        let start = offset.max(0) as usize;
+        if start >= bytes.len() {
+            reply.data(&[]);
+            return;
+        }
+        let end = (start + size as usize).min(bytes.len());
+        reply.data(&bytes[start..end]);
+    }
+
+    fn readdir(
+        &mut self,
+        _req: &Request<'_>,
+        ino: u64,
+        _fh: u64,
+        offset: i64,
+        mut reply: ReplyDirectory,
+    ) {
+        let mut entries: Vec<(u64, FileType, String)> = vec![
+            (ino, FileType::Directory, ".".to_string()),
+            (parent_of(ino).unwrap_or(ino), FileType::Directory, "..".to_string()),
+        ];
+        match ino {
+            ROOT => {
+                for (i, n) in [
+                    (DIR_SYSTEM, "system"),
+                    (DIR_TASKS, "tasks"),
+                    (DIR_BROWSER, "browser"),
+                    (DIR_UI, "ui"),
+                    (DIR_AUDIT, "audit"),
+                ] {
+                    entries.push((i, FileType::Directory, n.to_string()));
+                }
+            }
+            DIR_SYSTEM => {
+                for (i, n) in [
+                    (FILE_INFO, "info"),
+                    (FILE_POWER, "power"),
+                    (FILE_NETWORK, "network"),
+                ] {
+                    entries.push((i, FileType::RegularFile, n.to_string()));
+                }
+            }
+            DIR_TASKS => entries.push((FILE_SUMMARY, FileType::RegularFile, "summary".to_string())),
+            DIR_BROWSER => entries.push((FILE_POOL, FileType::RegularFile, "pool".to_string())),
+            _ => {}
+        }
+        for (i, (ino, kind, name)) in entries.into_iter().enumerate().skip(offset as usize) {
+            if reply.add(ino, (i + 1) as i64, kind, name) {
+                break;
+            }
+        }
+        reply.ok();
+    }
+}
+
+fn main() {
+    let args: Vec<String> = std::env::args().collect();
+    let mountpoint = args.get(1).cloned().unwrap_or_else(|| "/ai".to_string());
+    if let Err(e) = std::fs::create_dir_all(&mountpoint) {
+        eprintln!("ai-fused: 无法创建挂载点 {mountpoint}: {e}");
+        std::process::exit(1);
+    }
+    let options = vec![
+        MountOption::RO,
+        MountOption::FSName("ai-fused".to_string()),
+        MountOption::Subtype("ai".to_string()),
+        MountOption::NoDev,
+        MountOption::NoSuid,
+        MountOption::DefaultPermissions,
+    ];
+    eprintln!("ai-fused: mounting /ai/* at {mountpoint}");
+    if let Err(e) = fuser::mount2(AiFs, &mountpoint, &options) {
+        eprintln!("ai-fused: 挂载失败: {e}");
+        std::process::exit(1);
+    }
+}

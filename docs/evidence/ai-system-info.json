@@ -1,0 +1,29 @@
+{
+  "battery": {
+    "present": false
+  },
+  "cpu": {
+    "cores": 2,
+    "load_1m": 0.0,
+    "model": "12th Gen Intel(R) Core(TM) i7-12700"
+  },
+  "host": {
+    "arch": "x86_64",
+    "hostname": "ai-host-ci",
+    "model": "Standard PC (Q35 + ICH9, 2009)",
+    "vendor": "QEMU"
+  },
+  "kernel": "6.8.0-31-generic",
+  "memory": {
+    "available_mb": 3632,
+    "total_mb": 3910,
+    "used_mb": 278,
+    "zram": {
+      "comp_ratio": 0.0,
+      "dev": "/dev/zram0",
+      "size_mb": 3910,
+      "used_mb": 0
+    }
+  },
+  "ts": 1795536080
+}

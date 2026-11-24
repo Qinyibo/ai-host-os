@@ -16,20 +16,34 @@ COPY sysctl.d/ /etc/sysctl.d/
 
 # cgroups v2 资源树 + 合盖不断网 + DHCP 网卡
 COPY systemd/slices/ /etc/systemd/system/
+COPY systemd/units/ /etc/systemd/system/
 COPY systemd/logind.conf.d/ /etc/systemd/logind.conf.d/
+COPY systemd/journald.conf.d/ /etc/systemd/journald.conf.d/
 COPY systemd/network/ /etc/systemd/network/
+
+# ai-fused（Rust 编译产物，由 build-image.sh 打进 artifacts.tar；没有则为空包）
+COPY artifacts.tar /tmp/artifacts.tar
 
 # QEMU-CI 采集探针（只在 CI 镜像里，产品镜像不装）
 COPY guest/ai-ci-collect.service /etc/systemd/system/ai-ci-collect.service
 COPY guest/ai-ci-collect.timer /etc/systemd/system/ai-ci-collect.timer
 COPY guest/collect.sh /usr/local/lib/ai-ci/collect.sh
 
+# /ai 读写插件（dsh 侧胶水）。Phase 1 用它证明「Agent 进程能通过 /ai 读写系统」
+COPY plugin-fuse-os/ /usr/local/lib/ai-host/plugin-fuse-os/
+
 RUN set -eux; \
     chmod 0755 /usr/local/lib/ai-ci/collect.sh; \
     mkdir -p /etc/systemd/system/multi-user.target.wants; \
     mkdir -p /etc/systemd/system/timers.target.wants; \
     mkdir -p /etc/systemd/system/sockets.target.wants; \
-    mkdir -p /ai /var/lib/ai-host/ci; \
+    mkdir -p /ai /var/lib/ai-host/ci /var/lib/ai-host/tasks /var/lib/ai-host/browser; \
+    # ai-fused 二进制（artifacts.tar 由 build-image.sh 生成，可能是空包）
+    mkdir -p /usr/local/bin; \
+    tar -xf /tmp/artifacts.tar -C /usr/local/bin; \
+    rm -f /tmp/artifacts.tar; \
+    ln -sf /etc/systemd/system/ai-fused.service \
+           /etc/systemd/system/multi-user.target.wants/ai-fused.service; \
     # 采集探针由 timer 在开机完成后触发，绝不挂进开机事务
     ln -sf /etc/systemd/system/ai-ci-collect.timer \
            /etc/systemd/system/timers.target.wants/ai-ci-collect.timer; \

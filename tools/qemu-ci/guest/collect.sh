@@ -21,6 +21,9 @@ done
 mountpoint -q /sys/firmware/efi/efivars 2>/dev/null || \
   mount -t efivarfs efivarfs /sys/firmware/efi/efivars 2>/dev/null || true
 
+# 等 ai-fused 把 /ai 挂上（最多 10s），否则下面的 FUSE 读数没意义
+for _ in $(seq 1 50); do [ -r /ai/system/info ] && break; sleep 0.2; done
+
 # 空 slice 会被 systemd 自动回收；起两个临时 sleep 单元把 ai-ui / ai-browser 撑住，
 # 这样 memory.max / memory.current 才有真实数据（不是业务实现，只是资源树自检）。
 for s in ai-ui ai-browser; do
@@ -37,6 +40,10 @@ echo "hostname=$(hostname)"
 echo "uname=$(uname -r)"
 echo "boot_id=$(cat /proc/sys/kernel/random/boot_id)"
 
+# 空载基线要在任何探针（node / systemd-run）启动前抓，否则 KPI 会被自己的探针污染
+hr; echo "## free -m (baseline, 空载)"
+free -m 2>&1 || true
+
 hr; echo "## systemd-analyze"
 systemd-analyze 2>&1 || true
 
@@ -50,7 +57,7 @@ for v in LoaderTimeInitUSec LoaderTimeExecUSec LoaderInfo; do
   echo "$v=$(cat /sys/firmware/efi/efivars/$v-4a67b082-0a4c-41cf-b6c7-440b29bb8c4f 2>/dev/null | tr -d '\0' | cut -c1-60)"
 done
 
-hr; echo "## free -m"
+hr; echo "## free -m (after agent probe)"
 free -m 2>&1 || true
 
 hr; echo "## swaps (zram)"
@@ -86,8 +93,80 @@ lsblk -o NAME,SIZE,TYPE,FSTYPE,MOUNTPOINTS 2>&1 || true
 hr; echo "## network"
 ip -br addr 2>&1 || true
 
-hr; echo "## /ai virtual tree (ai-fused 尚未实现，Phase 1 只验证挂载点存在)"
+hr; echo "## /ai virtual tree (ai-fused 挂载后)"
 ls -la /ai 2>&1 || true
+echo "ai_fused_active=$(systemctl is-active ai-fused 2>&1)"
+echo "fuse_dev=$(ls -l /dev/fuse 2>&1)"
+mount | grep -E ' on /ai ' || echo "MOUNT_MISSING"
+echo "--- journalctl -u ai-fused ---"
+journalctl -u ai-fused -b --no-pager -o cat 2>&1 | tail -15 || true
+
+hr; echo "## /ai system info (FUSE)"
+cat /ai/system/info 2>&1 || true
+
+hr; echo "## /ai tasks summary (FUSE)"
+cat /ai/tasks/summary 2>&1 || true
+
+hr; echo "## /ai write guard"
+if ( echo probe-write > /ai/system/info ) 2>/tmp/ai_write.err; then
+  echo "write_denied=FAIL"
+else
+  echo "write_denied=PASS"
+  echo "write_denied_err=$(cat /tmp/ai_write.err 2>/dev/null)"
+fi
+
+hr; echo "## process memory (RSS/PSS)"
+echo "smaps_rollup_readable=$([ -r /proc/self/smaps_rollup ] && echo yes || echo no)"
+echo "smaps_readable=$([ -r /proc/self/smaps ] && echo yes || echo no)"
+echo "awk_impl=$(awk -W version 2>&1 | head -1)"
+# PSS：优先读 smaps_rollup 的 "Pss:" 行；取不到就退回逐映射的 smaps 求和。
+# 注意：实测这个 6.8 内核的 smaps_rollup 首次 open/read 可能返回空，
+# 所以失败时重读一次再退到 smaps；仍取不到就明确输出 n/a（不伪装成 0）。
+pss_mb() {
+  local p="$1" kb v
+  for _ in 1 2; do
+    kb=$(grep -m1 '^Pss:' "/proc/$p/smaps_rollup" 2>/dev/null | tr -cd '0-9\n' | head -c 8)
+    [ -n "$kb" ] && { echo $(( kb / 1024 )); return; }
+  done
+  v=$(cat "/proc/$p/smaps" 2>/dev/null | grep '^Pss:' | tr -cd '0-9\n' \
+      | awk '{s+=$1} END{if (s>0) printf "%d", s/1024; else printf "n/a"}')
+  echo "${v:-n/a}"
+}
+rss_mb() { awk '/^VmRSS:/{printf "%d", $2/1024}' "/proc/$1/status" 2>/dev/null; }
+for svc in ai-fused dsh-daemon ai-compositor ai-browserd; do
+  pid=$(systemctl show -p MainPID --value "$svc" 2>/dev/null || echo 0)
+  cur=$(systemctl show -p MemoryCurrent --value "$svc" 2>/dev/null || echo 0)
+  [ "$cur" = "[not set]" ] && cur=0
+  cg_mb=$(( ${cur:-0} / 1024 / 1024 ))
+  if [ "${pid:-0}" != "0" ] && [ -d "/proc/$pid" ]; then
+    echo "svc=$svc pid=$pid rss_mb=$(rss_mb "$pid") pss_mb=$(pss_mb "$pid") cgroup_mb=$cg_mb"
+  else
+    echo "svc=$svc pid=0 rss_mb=0 pss_mb=n/a cgroup_mb=0 state=not-running"
+  fi
+done
+total_pss=0
+for d in /proc/[0-9]*; do
+  v=$(pss_mb "${d#/proc/}" 2>/dev/null)
+  case "$v" in ''|*[!0-9]*) continue ;; esac
+  total_pss=$((total_pss + v))
+done
+echo "total_pss_mb=$total_pss"
+echo "proc_count=$(ls -d /proc/[0-9]* 2>/dev/null | wc -l)"
+
+hr; echo "## meminfo breakdown"
+for k in MemTotal MemFree MemAvailable Buffers Cached Slab SReclaimable SUnreclaim \
+         PageTables KernelStack Shmem ZramUsed; do
+  awk -v key="$k:" '$1==key{printf "%s_mb=%d\n", key, $2/1024}' /proc/meminfo
+done
+
+
+hr; echo "## agent plugin smoke (node ↔ /ai)"
+if command -v node >/dev/null 2>&1; then
+  echo "node=$(node --version 2>&1)"
+  AI_ROOT=/ai node /usr/local/lib/ai-host/plugin-fuse-os/smoke.mjs 2>&1 | tail -30 || true
+else
+  echo "node 未安装，跳过"
+fi
 
 hr; echo "## boot time (kernel)"
 awk '/^btime/{printf "btime=%s (%s)\n", $2, strftime("%F %T", $2)}' /proc/stat || true

@@ -74,19 +74,23 @@ def main() -> int:
     metrics["boot"] = boot
 
     # ---- memory ----
-    mem = {}
-    for line in sec.get("free -m", []):
-        if line.startswith("Mem:"):
-            parts = line.split()[2:]  # 去掉 "Mem:" 和 "total"
-            # 实际格式: Mem: total used free shared buff/cache available
-            nums = line.split()[1:]
-            keys = ["total_mb", "used_mb", "free_mb", "shared_mb", "buff_cache_mb", "available_mb"]
-            mem.update(dict(zip(keys, (int(x) for x in nums[:6]))))
-        elif line.startswith("Swap:"):
-            nums = line.split()[1:]
-            mem["swap_total_mb"] = int(nums[0])
-            mem["swap_used_mb"] = int(nums[1])
+    def parse_free(section_name: str) -> dict:
+        out = {}
+        for line in sec.get(section_name, []):
+            if line.startswith("Mem:"):
+                nums = line.split()[1:]
+                keys = ["total_mb", "used_mb", "free_mb", "shared_mb", "buff_cache_mb", "available_mb"]
+                out.update(dict(zip(keys, (int(x) for x in nums[:6]))))
+            elif line.startswith("Swap:"):
+                nums = line.split()[1:]
+                out["swap_total_mb"] = int(nums[0])
+                out["swap_used_mb"] = int(nums[1])
+        return out
+
+    mem = parse_free("free -m (baseline, 空载)")
+    mem_after = parse_free("free -m (after agent probe)")
     metrics["memory"] = mem
+    metrics["memory_after_probe"] = mem_after
 
     # ---- journal ----
     for line in sec.get("journald errors (this boot, priority<=err)", []):
@@ -122,6 +126,66 @@ def main() -> int:
             slices[mm.group(1)] = {"max": mm.group(2), "current": mm.group(3)}
     metrics["slices"] = slices
 
+    # ---- /ai FUSE 输出：原样落盘，交给 schema 校验 ----
+    def extract_json(section_name: str):
+        lines = sec.get(section_name, [])
+        text = "\n".join(lines)
+        start, end = text.find("{"), text.rfind("}")
+        if start < 0 or end < 0 or end < start:
+            return None
+        try:
+            return json.loads(text[start:end + 1])
+        except json.JSONDecodeError:
+            return None
+
+    ai_info = extract_json("/ai system info (FUSE)")
+    ai_summary = extract_json("/ai tasks summary (FUSE)")
+    if ai_info is not None:
+        (run_dir / "ai-system-info.json").write_text(
+            json.dumps(ai_info, ensure_ascii=False, indent=2), encoding="utf-8")
+    if ai_summary is not None:
+        (run_dir / "ai-tasks-summary.json").write_text(
+            json.dumps(ai_summary, ensure_ascii=False, indent=2), encoding="utf-8")
+
+    mount_lines = [ln for ln in sec.get("/ai virtual tree (ai-fused 挂载后)", [])]
+    fused_active = next((ln.split("=", 1)[1] for ln in mount_lines
+                         if ln.startswith("ai_fused_active=")), "unknown")
+    metrics["ai_fused"] = {
+        "service_active": fused_active,
+        "mount_present": any(" on /ai " in ln for ln in mount_lines),
+        "info_ok": ai_info is not None,
+        "summary_ok": ai_summary is not None,
+        "hostname": (ai_info or {}).get("host", {}).get("hostname"),
+        "kernel": (ai_info or {}).get("kernel"),
+        "mem_total_mb": (ai_info or {}).get("memory", {}).get("total_mb"),
+    }
+
+    # ---- /ai 写入拒绝断言 ----
+    guard = sec.get("/ai write guard", [])
+    metrics["write_denied"] = next(
+        (ln.split("=", 1)[1] for ln in guard if ln.startswith("write_denied=")), "MISSING")
+    metrics["write_denied_err"] = next(
+        (ln.split("=", 1)[1] for ln in guard if ln.startswith("write_denied_err=")), "")
+
+    # ---- 进程级内存拆解 ----
+    procs = {}
+    for ln in sec.get("process memory (RSS/PSS)", []):
+        if ln.startswith("total_pss_mb="):
+            metrics["total_pss_mb"] = int(ln.split("=", 1)[1] or 0)
+            continue
+        m = re.match(
+            r"svc=(\S+) pid=(\d+) rss_mb=(\d+) pss_mb=(\d+)(?: cgroup_mb=(\d+))?(?: state=(\S+))?",
+            ln.strip())
+        if m:
+            procs[m.group(1)] = {
+                "pid": int(m.group(2)),
+                "rss_mb": int(m.group(3)),
+                "pss_mb": int(m.group(4)),
+                "cgroup_mb": int(m.group(5) or 0),
+                "state": m.group(6) or "running",
+            }
+    metrics["process_memory"] = procs
+
     # ---- uptime ----
     for line in sec.get("boot time (kernel)", []):
         if line.startswith("uptime_sec="):
@@ -143,7 +207,14 @@ def main() -> int:
         "target": "<= 280MB (无头空载)",
         "actual_mb": used,
         "pass": (used is not None and used <= 280),
-        "note": "尚未加载 dsh / ai-fused / 浏览器池，仅系统底座空载",
+        "note": "空载基线在探针启动前采样（free -m used）",
+    }
+    total_pss = metrics.get("total_pss_mb")
+    kpi["total_pss_le_280mb"] = {
+        "target": "<= 280MB (全系统 PSS 和)",
+        "actual_mb": total_pss,
+        "pass": (total_pss is not None and total_pss <= 280),
+        "note": "同一时刻所有进程 smaps_rollup 的 Pss 之和，比 free -m used 更接近真实占用",
     }
     metrics["kpi"] = kpi
 
@@ -184,6 +255,7 @@ def main() -> int:
         f"| 已用 | {mem.get('used_mb', '-')} |",
         f"| 可用 | {mem.get('available_mb', '-')} |",
         f"| swap（zram） | {mem.get('swap_used_mb', '-')} / {mem.get('swap_total_mb', '-')} |",
+        f"| 探针跑完时已用（含 ai-fused + node） | {mem_after.get('used_mb', '-')} |",
         "",
         "## 健康",
         "",
@@ -198,6 +270,39 @@ def main() -> int:
     for name, info in slices.items():
         lines.append(f"| {name} | {info['max']} | {info['current']} |")
 
+    af = metrics.get("ai_fused", {})
+    proc_rows = "".join(
+        f"| {n} | {p['pid']} | {p['rss_mb']} | {p['pss_mb']} | {p.get('cgroup_mb', 0)} | {p['state']} |\n"
+        for n, p in (metrics.get("process_memory") or {}).items()
+    )
+    total_pss = metrics.get("total_pss_mb")
+    pss_ok = total_pss is not None and total_pss <= 280
+    lines += [
+        "",
+        "## 进程级内存（RSS/PSS/cgroup，MB）",
+        "",
+        "| 服务 | PID | RSS | PSS | cgroup MemoryCurrent | 状态 |",
+        "| --- | --- | --- | --- | --- | --- |",
+        proc_rows.rstrip("\n") if proc_rows else "| （无） | | | | | |",
+        f"| **总 PSS（全系统）** | | | **{total_pss if total_pss is not None else '?'}** | | "
+        f"280MB 红线: {mark(pss_ok)} |",
+        "",
+        "> `dsh-daemon` 尚未落地（Linux 侧 dsh 构建待定），所以只有 ai-fused 有数；"
+        "浏览器池与合成器在 Phase 2/3 才有进程。",
+    ]
+    lines += [
+        "",
+        "## /ai FUSE 层",
+        "",
+        f"- ai-fused 服务: **{af.get('service_active', '?')}**，挂载点 /ai: "
+        f"{'存在' if af.get('mount_present') else '**缺失**'}",
+        f"- /ai/system/info: {'解析成功' if af.get('info_ok') else '**失败**'}"
+        f"（hostname={af.get('hostname')}, kernel={af.get('kernel')}, "
+        f"mem={af.get('mem_total_mb')}MB）",
+        f"- /ai/tasks/summary: {'解析成功' if af.get('summary_ok') else '**失败**'}",
+        "- schema 校验：见 ci.sh 输出（`ai-system-info.json` / `ai-tasks-summary.json`）",
+    ]
+
     lines += [
         "",
         "## KPI 对照（RFC §1.3，4GB 老机目标）",
@@ -210,6 +315,9 @@ def main() -> int:
         f"| 无头空载内存 | {kpi['idle_ram_le_280mb']['target']} | "
         f"{kpi['idle_ram_le_280mb']['actual_mb']} MB | {mark(kpi['idle_ram_le_280mb']['pass'])} | "
         f"{kpi['idle_ram_le_280mb']['note']} |",
+        f"| 全系统 PSS 和 | {kpi['total_pss_le_280mb']['target']} | "
+        f"{kpi['total_pss_le_280mb']['actual_mb']} MB | {mark(kpi['total_pss_le_280mb']['pass'])} | "
+        f"{kpi['total_pss_le_280mb']['note']} |",
         "",
         "## journald 错误样例",
         "",

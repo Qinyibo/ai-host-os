@@ -1,0 +1,22 @@
+[Unit]
+Description=AI Host OS /ai FUSE 能力层 (ai-fused)
+Documentation=https://github.com/ai-host-os/ai-host-os
+# /dev/fuse 由内核提供；没有它就直接跳过，不要让整机起不来
+ConditionPathExists=/dev/fuse
+After=local-fs.target
+Before=multi-user.target
+
+[Service]
+Type=simple
+Slice=ai-core.slice
+ExecStartPre=/bin/mkdir -p /ai
+ExecStart=/usr/local/bin/ai-fused /ai
+Restart=on-failure
+RestartSec=2
+# 注意：这里绝对不能开 PrivateTmp / PrivateMounts / ProtectSystem=strict 之类
+# 会创建私有 mount namespace 的选项 —— 否则 FUSE 挂载只在该命名空间里可见，
+# 系统其它进程（ai-compositor、dsh）看不到 /ai。
+NoNewPrivileges=yes
+
+[Install]
+WantedBy=multi-user.target

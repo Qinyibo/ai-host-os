@@ -1,0 +1,13 @@
+{
+  "name": "@ai-host-os/dsh-plugin-fuse-os",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "把 /ai/* 暴露给 DeepSeek Harness 的极简读写工具 + 系统状态上下文（RFC §6.1）",
+  "license": "Apache-2.0",
+  "main": "index.mjs",
+  "scripts": {
+    "smoke": "node smoke.mjs"
+  },
+  "files": ["index.mjs"]
+}

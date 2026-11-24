@@ -1,0 +1,12 @@
+[package]
+name = "ai-fused"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "/ai/* FUSE 能力层（Phase 1：最小只读骨架）"
+
+[dependencies]
+# 关掉 libfuse 特性 → 纯 Rust 走 /dev/fuse，镜像里不需要 libfuse3.so
+fuser = { version = "0.15", default-features = false, features = ["abi-7-31"] }
+libc = "0.2"
+serde_json = "1"

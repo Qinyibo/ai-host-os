@@ -1,0 +1,8 @@
+[package]
+name = "ai-powerd"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "电源 / DPMS / cgroup 冻结调度（Phase 3 实现）"
+
+[dependencies]
