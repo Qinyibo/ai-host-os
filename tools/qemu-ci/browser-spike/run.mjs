@@ -112,6 +112,25 @@ async function main() {
   const loaded = meminfo();
   const rssLoaded = chromeRssMb();
 
+  // 样本有效性：必须是 http(s) 页面且加载了资源，否则整个 spike 判定 INVALID
+  const validPages = sample.filter(
+    (s) => typeof s.url === "string" && /^https?:/.test(s.url) && Number(s.resources) > 0);
+  const valid = validPages.length === sample.length && sample.length > 0;
+  if (!valid) {
+    const bad = {
+      valid: false,
+      reason: "采样页面不是真实 http(s) 页面（chrome-error 或资源为 0）",
+      page_sample: sample,
+      target_url: TARGET_URL,
+      baseline_used_mb: base.used,
+      used_after_load_mb: loaded.used,
+    };
+    writeFileSync(OUT, JSON.stringify(bad, null, 2));
+    console.log(JSON.stringify(bad));
+    try { child.kill("SIGKILL"); } catch {}
+    process.exit(1);
+  }
+
   // 冻结：CDP 用 Page.setWebLifecycleState(frozen)
   let frozen_ok = 0;
   for (const c of created) {
@@ -159,6 +178,7 @@ async function main() {
     contexts_requested: N,
     contexts_created: created.length,
     page_sample: sample,
+    valid,
     frozen_ok,
     baseline_used_mb: base.used,
     used_after_launch_mb: afterLaunch.used,

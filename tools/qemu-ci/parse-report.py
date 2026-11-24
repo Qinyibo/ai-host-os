@@ -286,6 +286,37 @@ def main() -> int:
             grub[k] = v
     metrics["grubenv_vars"] = grub
 
+    # ---- 出网探针 / 浏览器 spike ----
+    egress = None
+    spike = None
+    for ln in sec.get("浏览器内存账 spike（单 Chromium + 裸 CDP）", []):
+        s = ln.strip()
+        brace = s.find("{")
+        if brace < 0:
+            continue
+        payload = s[brace:]
+        try:
+            doc = json.loads(payload)
+        except json.JSONDecodeError:
+            continue
+        if "egress_ok" in doc:
+            egress = doc
+        if "contexts_requested" in doc:
+            spike = doc
+    metrics["egress"] = egress or {}
+    if spike:
+        metrics["browser_spike"] = {
+            "contexts": spike.get("contexts_created"),
+            "per_context_mb": spike.get("per_context_mb"),
+            "freeze_saved_mb": spike.get("freeze_saved_mb"),
+            "evict_freed_mb": spike.get("evict_freed_mb"),
+            "rebuild_ms": spike.get("rebuild_ms"),
+            "valid": spike.get("valid", False),
+            "sample_url": (spike.get("page_sample") or [{}])[0].get("url"),
+            "used_before_spike_mb": spike.get("baseline_used_mb"),
+            "used_with_spike_mb": spike.get("used_after_load_mb"),
+        }
+
     # ---- uptime ----
     for line in sec.get("boot time (kernel)", []):
         if line.startswith("uptime_sec="):

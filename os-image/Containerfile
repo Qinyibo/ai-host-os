@@ -42,6 +42,7 @@ COPY mock-provider/ /usr/local/lib/ai-host/mock-provider/
 # Chromium headless shell（浏览器池 spike）+ CDP 采集脚本；只用于测量，不进业务
 COPY chromium/ /opt/chromium/
 COPY browser-spike/ /usr/local/lib/ai-host/browser-spike/
+COPY net-probe.sh /usr/local/lib/ai-host/net-probe.sh
 
 RUN set -eux; \
     chmod 0755 /usr/local/lib/ai-ci/collect.sh; \

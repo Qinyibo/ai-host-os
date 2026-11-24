@@ -152,6 +152,14 @@ assert_json "m['ai_fused']['mount_present'] is True" "ai-fused 挂载点存在"
 # 内存：单次值只作参考（RFC 的 ≤280MB 按"典型值 p50"口径理解），真正的门槛是 5 次分布
 assert_json "m['kpi']['idle_ram_le_280mb']['actual_mb'] <= 295" "单次空载 used ≤ 295MB（合理性上界）"
 
+# 出网前置检查：不通就 fail，不许静默产出 chrome-error 样本
+assert_json "m.get('egress', {}).get('egress_ok') is True" "guest 出网（curl https://example.com 成功）"
+# 浏览器 spike：只有真实样本才允许进入结论
+if [ -f "$OUTDIR/metrics.json" ] && python3 -c "import json,sys; sys.exit(0 if json.load(open(sys.argv[1])).get('browser_spike') else 1)" "$OUTDIR/metrics.json"; then
+  assert_json "m['browser_spike']['valid'] is True" "browser_spike 样本有效（真实 http 页面且 resources>0）"
+  assert_json "m['browser_spike']['contexts'] >= 20" "browser_spike 建满 20 个 context"
+fi
+
 # 引导状态（GRUB + grubenv）
 assert_json "m.get('boot_slot') in ('A','B')" "guest 报告了引导槽（boot_slot）"
 assert_json "'boot_success' in m.get('grubenv_vars', {})" "grubenv 被正确读出"

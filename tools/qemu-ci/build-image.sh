@@ -46,7 +46,7 @@ EXPORT_TAR="$WORK/build/rootfs-export.tar"
 # 两级缓存：
 #   $BASE_TAR   debootstrap 出来的纯 minbase（联网一次）
 #   $PROV_TAR   装好内核 / systemd-boot / zram 配置后的成品 rootfs
-PROVISION_VER="${PROVISION_VER:-6}"
+PROVISION_VER="${PROVISION_VER:-7}"
 BASE_TAR="$CACHE/rootfs-${SUITE}-minbase.tar"
 PROV_TAR="$CACHE/rootfs-${SUITE}-provisioned-v${PROVISION_VER}.tar"
 
@@ -115,6 +115,7 @@ else
       "$KPKG" "$MODPKG" \
       systemd-boot-efi initramfs-tools systemd-zram-generator \
       systemd-sysv udev dbus kmod iproute2 procps ca-certificates tzdata netbase \
+      curl dnsutils libc-bin \
       nodejs grub-efi-amd64-bin grub-common \
       >>/tmp/chroot-apt.log 2>&1 || { tail -20 /tmp/chroot-apt.log; exit 1; }
     # Chromium（Playwright headless shell）运行库：浏览器池 spike 用
@@ -191,6 +192,7 @@ cp -r "$REPO/services/dsh-plugins/dsh-daemon" "$CTX/dsh-daemon"
 cp -r "$REPO/services/dsh-plugins/mock-provider" "$CTX/mock-provider"
 cp "$REPO/os-image/bin/boot-health.sh" "$CTX/boot-health.sh"
 cp -r "$REPO/tools/qemu-ci/browser-spike" "$CTX/browser-spike"
+cp "$REPO/tools/qemu-ci/net-probe.sh" "$CTX/net-probe.sh"
 # Chromium headless shell（Playwright build，BSD）：浏览器池 spike 用
 CHROME_SRC=/root/.cache/ms-playwright/chromium_headless_shell-1148/chrome-linux
 if [ -d "$CHROME_SRC" ]; then
@@ -330,7 +332,13 @@ done
 # 2) resolved 关掉，DHCP 下发的 DNS 直接落到 /etc/resolv.conf（QEMU 用户网络固定 10.0.2.3）
 rm -f "$MR/etc/systemd/system/multi-user.target.wants/systemd-resolved.service"
 ln -sf /dev/null "$MR/etc/systemd/system/systemd-resolved.service"
-printf 'nameserver 10.0.2.3\n' >"$MR/etc/resolv.conf"
+printf 'nameserver 10.0.2.3\nnameserver 10.0.2.2\noptions timeout:2 attempts:2\n' >"$MR/resolv.conf.real"
+# provisioned rootfs 里 /etc/resolv.conf 是指向 /run/systemd/resolve/stub-resolv.conf 的符号链接，
+# 直接 printf 会写进 /run（tmpfs，开机就没了）→ 运行时 compos 为空、DNS 全断。
+# 必须先删链接再落真实文件。
+rm -f "$MR/etc/resolv.conf"
+mv "$MR/resolv.conf.real" "$MR/etc/resolv.conf"
+
 # 3) journald 上限按 RFC §3.1 兜底（配置在 os-image 里，这里再写一份保险）
 mkdir -p "$MR/etc/systemd/journald.conf.d"
 cat >"$MR/etc/systemd/journald.conf.d/99-ai-host-limits.conf" <<'EOF'

@@ -374,7 +374,8 @@ hr; echo "## 浏览器内存账 spike（单 Chromium + 裸 CDP）"
 if [ -x /opt/chromium/chrome-linux/headless_shell ]; then
   echo "chromium_bin=present"
   echo "chromium_version=$(/opt/chromium/chrome-linux/headless_shell --version 2>&1 | head -1)"
-  echo "net_probe=$(/opt/node/bin/node -e 'const t=setTimeout(()=>{console.log(\"timeout\");process.exit(0)},6000);fetch(\"https://example.com\",{signal:AbortSignal.timeout(5000)}).then(r=>{clearTimeout(t);console.log(\"http=\"+r.status)}).catch(e=>{clearTimeout(t);console.log(\"error=\"+e.message)})' 2>&1 | tail -1)"
+  echo "net_probe=$(/opt/node/bin/node /usr/local/lib/ai-host/browser-spike/net-probe.mjs 2>&1 | tail -1)"
+  echo "net_probe_layers=$(bash /usr/local/lib/ai-host/net-probe.sh 2>&1 | tail -1)"
   echo "dns_probe=$(getent hosts example.com 2>&1 | head -1)"
   echo "spike_start=$(date +%s)"
   timeout 300 /opt/node/bin/node /usr/local/lib/ai-host/browser-spike/run.mjs \
