@@ -144,6 +144,7 @@ cp -r "$REPO/os-image/systemd" "$CTX/systemd"
 cp -r "$QCI/guest" "$CTX/guest"
 cp -r "$REPO/services/dsh-plugins/plugin-fuse-os" "$CTX/plugin-fuse-os"
 cp -r "$REPO/services/dsh-plugins/dsh-daemon" "$CTX/dsh-daemon"
+cp -r "$REPO/services/dsh-plugins/mock-provider" "$CTX/mock-provider"
 
 # Node 24 + @deepseek-ai/dsh：由 tools/qemu-ci/prepare-dsh.sh 预置在 artifacts 里
 for d in node dsh; do
@@ -244,6 +245,25 @@ linux   /vmlinuz
 initrd  /initrd.img
 options root=/dev/vda2 rw console=tty0 console=ttyS0,115200 systemd.show_status=1 loglevel=4
 EOF
+
+# ---- 回滚演练用的 A/B 引导项（ROLLBACK_DRILL=1）----
+# 用 systemd-boot 的 boot counting：文件名前缀 "+<tries-left>-<tries-done>-"。
+# B 槽故意指向不存在的 root 设备，模拟"坏更新"：连续 3 次启动失败后，loader 会跳过它回落 A。
+if [ "${ROLLBACK_DRILL:-0}" = "1" ]; then
+  cp "$ME/loader/entries/ai-host-ci.conf" "$ME/loader/entries/+3-0-slot-a.conf"
+  sed -i 's/root=\/dev\/vda2/root=\/dev\/vda9/' "$ME/loader/entries/+3-0-slot-a.conf"
+  mv "$ME/loader/entries/+3-0-slot-a.conf" "$ME/loader/entries/+3-0-slot-b.conf"
+  sed -i 's/^title.*/title   AI Host OS CI BROKEN SLOT (rollback drill)/' "$ME/loader/entries/+3-0-slot-b.conf"
+  # good 槽也带上计数前缀，确保 fallback 目标是合法 boot-counting 条目
+  cp "$ME/loader/entries/ai-host-ci.conf" "$ME/loader/entries/+3-0-slot-a.conf"
+  sed -i 's/^title.*/title   AI Host OS CI GOOD SLOT (A)/' "$ME/loader/entries/+3-0-slot-a.conf"
+  cat >"$ME/loader/loader.conf" <<EOF
+default +3-0-slot-b.conf
+timeout 1
+console-mode max
+EOF
+  log "回滚演练布局：B 槽 root=/dev/vda9（故意坏），A 槽正常，默认先试 B"
+fi
 
 cat >"$MR/etc/fstab" <<EOF
 LABEL=AIHOSTROOT  /          ext4  defaults,noatime        0 1

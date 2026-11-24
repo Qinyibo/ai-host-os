@@ -11,10 +11,14 @@ Environment=PATH=/opt/node/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin
 Environment=DSH_HOME=/var/lib/ai-host/dsh/home
 Environment=DSH_STATE=/var/lib/ai-host/dsh
 Environment=DSH=/opt/dsh/node_modules/.bin/dsh
+# 凭证只从这里来（CI 用 mock：DEEPSEEK_API_KEY=mock + DEEPSEEK_BASE_URL=127.0.0.1:8788）
+EnvironmentFile=-/etc/ai-host/dsh.env
 ExecStartPre=/bin/mkdir -p /var/lib/ai-host/dsh/queue /var/lib/ai-host/dsh/results /var/lib/ai-host/dsh/home
 ExecStart=/usr/local/lib/ai-host/dsh-daemon/run.sh
 Restart=on-failure
 RestartSec=30
+# 4GB 机型模式：supervisor 常驻（~2MB），每个任务 fork 一次 dsh，任务结束内存归还
+# 8GB 机型可以把 DSH_KEEP_WARM 打开常驻，预算单独记 400–600MB
 # 注意：不要加 PrivateTmp 之类会开私有 mount namespace 的选项，否则 /ai 看不见
 NoNewPrivileges=yes
 

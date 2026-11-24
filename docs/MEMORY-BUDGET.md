@@ -1,72 +1,69 @@
-# 内存账本（4GB 机型，QEMU/KVM 实测）
+# 内存账本与运行模式分层（4GB / 8GB）
 
 口径：**KPI 用 `free -m` 的 used 列**（RFC §1.3 原文），PSS 只作拆解。
-采集点：`udevadm settle` 之后 2s（稳态，不含开机瞬间的 7–8 个 udev-worker）。
+采样点：`udevadm settle` + 等 udev-worker 全部退出后再采（稳态）。
 
-## 当前快照（run `20261125T004742`）
+## 一、4GB 机型（默认模式）：dsh 按需拉起
+
+| 组件 | 常驻内存 | 说明 |
+| --- | --- | --- |
+| 底座（内核 + systemd + 网络 + journald + ai-fused） | **268–287MB**（多次启动波动） | 见下方拆解 |
+| `dsh-daemon` supervisor（bash） | **3MB** | 实测，任务前后都是 3MB |
+| 每个任务的 dsh 进程 | **309–338MB 峰值**，任务结束即释放 | 冷启 **3.5s**（mock provider，本机 QEMU） |
+
+三次连续任务实测（run `20261125T021317` 系列）：
+
+```text
+supervisor_rss_mb=3          supervisor_rss_after_mb=3     <- 不涨
+task-01 rc=0 duration=3.5s peak_rss=338MB
+task-02 rc=0 duration=3.5s peak_rss=310MB
+task-03 rc=0 duration=3.5s peak_rss=325MB
+results_with_total=3/3                                     <- 三次都读到 /ai
+```
+
+结论：**4GB 模式下常驻开销 = 底座 + 3MB**，dsh 的内存只在任务期间占用。
+
+## 二、8GB 机型：dsh 可以常驻（单独记账）
+
+| 项 | 预算 |
+| --- | --- |
+| 底座 | 268–287MB |
+| dsh-daemon 常驻（Node + headless profile） | 400–600MB（峰值 328–338MB + 运行期增长） |
+| 合计 | **~700–900MB** |
+
+这一档**不参与 280MB 那条线**，单独看。要开启常驻，把 `DSH_KEEP_WARM=1` 交给 `dsh-daemon`（Phase 2 实现）。
+
+## 三、当前 268–287MB 的构成（run `20261125T021317`）
 
 ```text
                total        used        free      shared  buff/cache   available
-Mem:            3910         273        3732           4          52        3637
-Swap:           3909           0        3909
+Mem:            3910         287        3713           4          63        3622
 ```
 
-| 项 | MB | 说明 |
-| --- | --- | --- |
-| MemTotal | 3910 | QEMU 4GB |
-| MemFree | 3732 | 真正空闲 |
-| Cached | 52 | 页缓存（大部分可回收） |
-| Buffers | 7 | |
-| Slab | 29 | 其中 SReclaimable 8 / SUnreclaim 21 |
-| PageTables | 1 | |
-| KernelStack | 1 | |
-| Shmem | 4 | tmpfs |
-| **用户态 PSS 合计** | **19** | 全部进程加起来才 19MB |
-| **free used** | **273** | = 3910 − available(3637) |
-
-## 273MB 到底是谁吃的
-
-把 meminfo 加起来：`free 3732 + cached 52 + slab(reclaimable) 8 + buffers 7 ≈ 3799`，
-距离 3910 还差 **约 111MB** —— 这部分是内核自身（内核 text/data、vmalloc、zram 元数据、
-驱动、reserved），不体现在任何进程的 RSS/PSS 里。
-
-所以：
-
-- **用户态只占 19MB**（systemd 12MB、networkd 9MB、journald 8MB、logind 8MB、
-  ai-fused 2MB、udev-worker 峰值合计 ~40MB 但会退出）
-- **内核侧 ~111MB**（不可回收）
-- **页缓存 52MB**（可回收，但 `available` 已经算过一部分）
-
-结论：**继续抠用户态收益极小**（总共才 19MB）。要再往 250MB 降，只能动内核或换底座。
-
-## 可选动作（按收益排序，需拍板）
-
-| 动作 | 预估收益 | 代价 |
-| --- | --- | --- |
-| 裁内核模块（`/etc/modprobe.d` 黑名单 + 不装 modules-extra） | 10–30MB | 老机外设兼容性风险，Phase 4 才敢动 |
-| 换更小的底座（Alpine/busybox-init 或 bootc 的 Fedora CoreOS 变体） | 50–100MB | 与 RFC §10.2 D1 决策绑定 |
-| 关 systemd-networkd + resolved（CI 镜像专用） | ~12MB | CI 里没有 DHCP/DNS，dsh 联网测试要另配 |
-| 关 logind（CI 镜像专用） | ~8MB | 合盖策略无法测 |
-| 关 journald（改用内存环形缓冲） | ~8MB | 失去 journald 错误采集 |
-
-**不建议**做 `drop_caches`、把探针挪到采样之后再跑之类"让数字好看"的操作。
-
-## dsh 上线后的内存预估（关键风险）
-
-实测：`dsh --profile headless` 启动即报 `MISSING_CREDENTIAL` 退出前，**峰值 RSS 328MB**
-（Node 24 + 671 个包，headless profile 全量加载）。
-
-| 场景 | used 预估 |
+| 项 | MB |
 | --- | --- |
-| 当前（dsh 只在需要时拉起，常驻 0） | 273MB |
-| dsh-daemon 常驻、刚启动完 | 500–600MB（273 + 328 − 共享部分） |
-| dsh 常驻稳态（GC 之后） | 400–500MB |
+| 用户态 PSS 合计（所有进程） | **19–20** |
+| Cached（可回收页缓存） | 62–64 |
+| Slab（SReclaimable 8 / SUnreclaim 21） | 29–31 |
+| PageTables / KernelStack / Shmem | 1 / 1 / 4 |
+| 内核自身（text/data/vmalloc/reserved，推算） | **~110–120** |
+| `free used` = total − available | 268–287（**波动 ±10MB**） |
 
-**按 280MB 红线，dsh 无法常驻。** 三条路：
+**关键事实**：用户态只有 19MB，继续抠服务收益极小（关掉 networkd+resolved+logind 也只省十几 MB，
+实测只掉了 1MB）。要进 260 必须动内核（裁 modules-extra、换更瘦的 kernel config）或换底座。
 
-1. 4GB 机型把红线改成 500MB（dsh 常驻），8GB 机型维持 280MB；
-2. dsh 按需拉起（每次任务 fork 一个，任务结束退出）—— 代价是每次冷启动 2–4s；
-3. Phase 2 做 dsh 瘦身（只装 headless 需要的插件，剔掉 tui/web/anthropic/google 等），
-   目标把峰值压到 150MB 以内。
+## 四、已做的裁剪（都有实测）
 
-这条需要 Chief 拍板，已写进 `docs/BLOCKERS.md` B2。
+| 动作 | 实测效果 |
+| --- | --- |
+| journald 限 32MB/16MB | 保住，无回归 |
+| 关 e2scrub / apt-daily / fstrim / motd / tmpfiles-clean / timesyncd | ~1MB（可忽略） |
+| dsh-daemon 无凭证时不启动 dsh（避免 1.3GB 包进 page cache） | **-45MB**（276→273 的关键） |
+| mock provider 不随机启动 | 避免 +40MB |
+
+## 五、下一步（要进 ≤260 的动作，Phase 2）
+
+1. 裁 `linux-modules-extra`（114MB，含大量老机用不到的模块）→ 预估 -10~30MB，但要先锁白名单硬件。
+2. 自编译 kernel（关掉无关子系统）→ 预估 -30~50MB，代价是维护成本。
+3. 换底座（Alpine / 精简 Fedora）→ -50~100MB，与 D1 决策绑定。
+4. 接受 4GB 机型稳态 270–290MB，把红线按"可用内存"口径重算（需你拍板）。

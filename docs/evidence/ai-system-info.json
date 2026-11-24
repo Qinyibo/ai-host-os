@@ -15,9 +15,9 @@
   },
   "kernel": "6.8.0-31-generic",
   "memory": {
-    "available_mb": 3638,
+    "available_mb": 3620,
     "total_mb": 3910,
-    "used_mb": 272,
+    "used_mb": 290,
     "zram": {
       "comp_ratio": 0.0,
       "dev": "/dev/zram0",
@@ -25,5 +25,5 @@
       "used_mb": 0
     }
   },
-  "ts": 1795538872
+  "ts": 1795544014
 }

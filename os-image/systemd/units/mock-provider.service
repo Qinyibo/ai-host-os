@@ -1,0 +1,16 @@
+[Unit]
+Description=AI Host OS mock LLM provider (CI only, Anthropic Messages compatible)
+After=network.target
+# 只在 CI 镜像里启用；监听 127.0.0.1，不对外
+
+[Service]
+Type=simple
+ExecStart=/opt/node/bin/node /usr/local/lib/ai-host/mock-provider/mock-provider.mjs
+Environment=MOCK_PORT=8788
+Environment=MOCK_STATE=/var/lib/ai-host/mock-provider
+Restart=on-failure
+RestartSec=2
+NoNewPrivileges=yes
+
+[Install]
+WantedBy=multi-user.target

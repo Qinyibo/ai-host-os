@@ -45,11 +45,17 @@ hr; echo "## free -m (baseline, 空载)"
 free -m 2>&1 || true
 
 # 等 udev coldplug 收尾再采一次：开机 3s 时还有 7-8 个 udev-worker 在跑（每个 ~5MB），
-# 那不是稳态，不能算进"空载"。
+# 那不是稳态，不能算进"空载"。等 worker 真正退出（最多 10s）再采样。
 udevadm settle --timeout=15 2>/dev/null || true
-sleep 2
+for _ in $(seq 1 50); do
+  n=$(pgrep -c 'udev-worker' 2>/dev/null || echo 0)
+  [ "${n:-0}" = "0" ] && break
+  sleep 0.2
+done
+sleep 1
 hr; echo "## free -m (idle, udev 已 settle)"
 free -m 2>&1 || true
+echo "udev_workers_at_idle=$(pgrep -c 'udev-worker' 2>/dev/null || echo 0)"
 
 hr; echo "## systemd-analyze"
 systemd-analyze 2>&1 || true
@@ -193,9 +199,86 @@ lsmod 2>/dev/null | head -25 || true
 echo "module_count=$(lsmod 2>/dev/null | tail -n +2 | wc -l)"
 
 
-hr; echo "## dsh (DeepSeek Harness) 探针"
 DSH_BIN=/opt/dsh/node_modules/.bin/dsh
 export PATH=/opt/node/bin:$PATH
+
+hr; echo "## dsh + mock provider 闭环（不引入真 key）"
+DSH_ENV_KEY="mock-not-a-real-key"
+DSH_ENV_BASE="http://127.0.0.1:8788"
+# mock provider 按需拉起：它常驻约 40MB，不能挂在开机里污染空载基线
+systemctl start mock-provider 2>/dev/null || true
+for _ in $(seq 1 20); do
+  curl -sf -m 2 "$DSH_ENV_BASE/v1/messages" >/dev/null 2>&1 && break
+  systemctl is-active -q mock-provider || break
+  sleep 0.3
+done
+if [ -x "$DSH_BIN" ]; then
+  echo "mock_provider_active=$(systemctl is-active mock-provider 2>&1)"
+  echo "dsh_task_start=$(date +%s)"
+  DEEPSEEK_API_KEY="$DSH_ENV_KEY" DEEPSEEK_BASE_URL="$DSH_ENV_BASE" \
+  DSH_HOME=/var/lib/ai-host/dsh/home \
+  timeout 180 "$DSH_BIN" --profile headless --json "读取 /ai/system/info 并报告内存 total_mb" \
+    >/tmp/dsh-task.json 2>/tmp/dsh-task.err
+  rc=$?
+  echo "dsh_task_end=$(date +%s) rc=$rc"
+  echo "dsh_task_has_total=$(
+    grep -aoE 'total_mb[^0-9]{0,6}[0-9]+' /tmp/dsh-task.json 2>/dev/null | head -1
+  )"
+  echo "dsh_task_bytes=$(wc -c </tmp/dsh-task.json 2>/dev/null || echo 0)"
+  echo "--- dsh 最后一条事件 ---"
+  tail -1 /tmp/dsh-task.json 2>/dev/null | cut -c1-400
+  echo "--- dsh stderr 末 3 行 ---"
+  tail -3 /tmp/dsh-task.err 2>/dev/null
+  echo "--- mock provider 请求记录 ---"
+  tail -3 /var/lib/ai-host/mock-provider/requests.jsonl 2>/dev/null || echo "(没有请求)"
+  systemctl stop mock-provider 2>/dev/null || true
+else
+  echo "dsh 未安装，跳过"
+fi
+
+hr; echo "## dsh-daemon supervisor 3 任务演练（按需 fork）"
+if [ -x "$DSH_BIN" ]; then
+  mkdir -p /etc/ai-host /var/lib/ai-host/dsh/queue /var/lib/ai-host/dsh/results
+  cat >/etc/ai-host/dsh.env <<'ENVEOF'
+DEEPSEEK_API_KEY=mock-not-a-real-key
+DEEPSEEK_BASE_URL=http://127.0.0.1:8788
+ENVEOF
+  systemctl start mock-provider 2>/dev/null || true
+  systemctl restart dsh-daemon 2>/dev/null || true
+  sleep 2
+  sup_pid=$(systemctl show -p MainPID --value dsh-daemon 2>/dev/null || echo 0)
+  sup_rss=$(awk '/^VmRSS:/{printf "%d", $2/1024}' "/proc/${sup_pid:-0}/status" 2>/dev/null || echo 0)
+  echo "supervisor_pid=${sup_pid:-0} supervisor_rss_mb=${sup_rss:-0}"
+  free_before=$(awk '/MemAvailable/{printf "%d", $2/1024}' /proc/meminfo)
+
+  for i in 1 2 3; do
+    cat >"/var/lib/ai-host/dsh/queue/task-0$i.json" <<EOF
+{"label":"MOCK_READ_$i","prompt":"读取 /ai/system/info 并报告内存 total_mb（第 $i 次）"}
+EOF
+  done
+
+  for _ in $(seq 1 60); do
+    n=$(ls -1 /var/lib/ai-host/dsh/results/task-0*.meta.json 2>/dev/null | wc -l)
+    [ "$n" -ge 3 ] && break
+    sleep 1
+  done
+  echo "tasks_done=$(ls -1 /var/lib/ai-host/dsh/results/task-0*.meta.json 2>/dev/null | wc -l)/3"
+  for m in /var/lib/ai-host/dsh/results/task-0*.meta.json; do
+    [ -f "$m" ] && echo "meta=$(tr -d '\n ' <"$m")"
+  done
+  echo "results_with_total=$(grep -l 'total_mb' /var/lib/ai-host/dsh/results/task-0*.json 2>/dev/null | wc -l)/3"
+  echo "err_sample=$(tail -2 /var/lib/ai-host/dsh/results/task-01.err 2>/dev/null | tr '\n' '|' | cut -c1-300)"
+  echo "out_sample=$(tail -1 /var/lib/ai-host/dsh/results/task-01.json 2>/dev/null | cut -c1-300)"
+  free_after=$(awk '/MemAvailable/{printf "%d", $2/1024}' /proc/meminfo)
+  echo "available_before_mb=${free_before} available_after_mb=${free_after} delta_mb=$((free_before - free_after))"
+  sup_rss_after=$(awk '/^VmRSS:/{printf "%d", $2/1024}' "/proc/${sup_pid:-0}/status" 2>/dev/null || echo 0)
+  echo "supervisor_rss_after_mb=${sup_rss_after:-0}"
+  systemctl stop dsh-daemon 2>/dev/null || true
+  systemctl stop mock-provider 2>/dev/null || true
+else
+  echo "dsh 未安装，跳过"
+fi
+
 if [ -x "$DSH_BIN" ]; then
   echo "node=$(node --version 2>&1)"
   echo "dsh_version=$("$DSH_BIN" --version 2>&1 | head -1)"

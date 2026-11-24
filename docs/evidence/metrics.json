@@ -1,45 +1,45 @@
 {
-  "run_id": "20261125T004742",
+  "run_id": "20261125T021317",
   "accel": "kvm",
   "mem_mb": 4096,
   "smp": 2,
   "ready": 1,
-  "wall_to_ready_s": 13.1,
+  "wall_to_ready_s": 43.0,
   "boot": {
-    "raw": "Startup finished in 1.351s (kernel) + 763ms (userspace) = 2.114s graphical.target reached after 744ms in userspace. ------------------------------------------------------------",
+    "raw": "Startup finished in 1.325s (kernel) + 716ms (userspace) = 2.042s graphical.target reached after 705ms in userspace. ------------------------------------------------------------",
     "firmware_s": null,
     "loader_s": null,
-    "kernel_s": 1.351,
-    "userspace_s": 0.763,
-    "total_s": 2.114
+    "kernel_s": 1.325,
+    "userspace_s": 0.716,
+    "total_s": 2.042
   },
   "memory": {
     "total_mb": 3910,
-    "used_mb": 273,
-    "free_mb": 3727,
+    "used_mb": 287,
+    "free_mb": 3713,
     "shared_mb": 4,
     "buff_cache_mb": 63,
-    "available_mb": 3636,
+    "available_mb": 3622,
     "swap_total_mb": 3909,
     "swap_used_mb": 0
   },
   "memory_at_boot": {
     "total_mb": 3910,
-    "used_mb": 273,
-    "free_mb": 3727,
+    "used_mb": 304,
+    "free_mb": 3697,
     "shared_mb": 4,
-    "buff_cache_mb": 63,
-    "available_mb": 3636,
+    "buff_cache_mb": 62,
+    "available_mb": 3605,
     "swap_total_mb": 3909,
     "swap_used_mb": 0
   },
   "memory_after_probe": {
     "total_mb": 3910,
-    "used_mb": 268,
-    "free_mb": 3732,
+    "used_mb": 288,
+    "free_mb": 3712,
     "shared_mb": 4,
     "buff_cache_mb": 64,
-    "available_mb": 3641,
+    "available_mb": 3621,
     "swap_total_mb": 3909,
     "swap_used_mb": 0
   },
@@ -58,15 +58,15 @@
   "slices": {
     "ai-core.slice": {
       "max": "838860800",
-      "current": "6586368"
+      "current": "7753728"
     },
     "ai-ui.slice": {
       "max": "536870912",
-      "current": "237568"
+      "current": "229376"
     },
     "ai-browser.slice": {
       "max": "3145728000",
-      "current": "208896"
+      "current": "204800"
     }
   },
   "ai_fused": {
@@ -79,30 +79,22 @@
     "mem_total_mb": 3910
   },
   "write_denied": "PASS",
-  "write_denied_err": "/usr/local/lib/ai-ci/collect.sh: line 118: /ai/system/info: Read-only file system",
-  "total_pss_mb": 19,
+  "write_denied_err": "/usr/local/lib/ai-ci/collect.sh: line 124: /ai/system/info: Read-only file system",
+  "total_pss_mb": 20,
   "process_memory": {
     "ai-fused": {
-      "pid": 305,
+      "pid": 303,
       "rss_mb": 2,
-      "pss_mb": 0,
+      "pss_mb": 1,
       "cgroup_mb": 1,
       "state": "running"
     }
   },
-  "dsh": {
-    "node": "v24.22.3",
-    "dsh_version": "0.2.2-rc.5",
-    "dsh_dump_config_lines": "396",
-    "dsh_daemon_active": "inactive",
-    "dsh_process_peak_rss_mb": 328,
-    "dsh_note": "328（无凭证，任务不会完成，只量内存）",
-    "dsh_run_err_tail": "dsh: MISSING_CREDENTIAL: llm-deepseek: no API key for provider route \"deepseek-official\"; store DEEPSEEK_API_KEY through the credentials service (the web Models page writes it), or export DEEPSEEK_API_KEY in the launching environment|"
-  },
+  "dsh": {},
   "meminfo": {
     "MemTotal": 3910,
-    "MemFree": 3732,
-    "MemAvailable": 3642,
+    "MemFree": 3710,
+    "MemAvailable": 3621,
     "Buffers": 5,
     "Cached": 52,
     "Slab": 29,
@@ -115,63 +107,63 @@
   },
   "top_rss": [
     {
-      "rss_kb": 12484,
+      "rss_kb": 12152,
       "pid": 1,
       "name": "systemd"
     },
     {
-      "rss_kb": 9344,
-      "pid": 259,
+      "rss_kb": 9216,
+      "pid": 269,
       "name": "systemd-network"
     },
     {
-      "rss_kb": 8328,
+      "rss_kb": 8192,
       "pid": 206,
       "name": "systemd-journal"
     },
     {
       "rss_kb": 7808,
-      "pid": 300,
+      "pid": 299,
       "name": "systemd-logind"
     },
     {
       "rss_kb": 6656,
-      "pid": 248,
+      "pid": 247,
       "name": "systemd-udevd"
     },
     {
       "rss_kb": 4224,
-      "pid": 302,
+      "pid": 301,
       "name": "dbus-daemon"
     },
     {
-      "rss_kb": 3456,
-      "pid": 322,
+      "rss_kb": 3584,
+      "pid": 319,
       "name": "collect.sh"
     },
     {
-      "rss_kb": 2944,
-      "pid": 2038,
+      "rss_kb": 3072,
+      "pid": 1894,
       "name": "sort"
     },
     {
       "rss_kb": 2688,
-      "pid": 305,
+      "pid": 303,
       "name": "ai-fused"
     },
     {
-      "rss_kb": 2272,
-      "pid": 2037,
+      "rss_kb": 2524,
+      "pid": 1893,
       "name": "collect.sh"
     },
     {
       "rss_kb": 1920,
-      "pid": 315,
+      "pid": 311,
       "name": "agetty"
     },
     {
-      "rss_kb": 1888,
-      "pid": 2040,
+      "rss_kb": 1884,
+      "pid": 1896,
       "name": "collect.sh"
     }
   ],
@@ -186,19 +178,19 @@
     "------------------------------------------------------------"
   ],
   "module_count": 48,
-  "btime": "btime=1795538866 (2026-11-24 16:47:46)",
-  "uptime_sec": 10,
+  "btime": "btime=1795543998 (2026-11-24 18:13:18)",
+  "uptime_sec": 40,
   "kpi": {
     "cold_boot_le_5s": {
       "target": "<= 5s (SSD)",
-      "actual_s": 2.114,
+      "actual_s": 2.042,
       "pass": true,
       "note": "measured under QEMU/KVM; firmware+loader not available on this OVMF setup"
     },
     "idle_ram_le_280mb": {
       "target": "<= 280MB (headless idle, free -m used)",
-      "actual_mb": 273,
-      "pass": true,
+      "actual_mb": 287,
+      "pass": false,
       "note": "baseline sampled before any probe starts; this is the KPI per RFC 1.3"
     }
   },

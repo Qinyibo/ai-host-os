@@ -36,6 +36,7 @@ COPY plugin-fuse-os/ /usr/local/lib/ai-host/plugin-fuse-os/
 COPY node/ /opt/node/
 COPY dsh/ /opt/dsh/
 COPY dsh-daemon/ /usr/local/lib/ai-host/dsh-daemon/
+COPY mock-provider/ /usr/local/lib/ai-host/mock-provider/
 
 RUN set -eux; \
     chmod 0755 /usr/local/lib/ai-ci/collect.sh; \
@@ -51,6 +52,8 @@ RUN set -eux; \
            /etc/systemd/system/multi-user.target.wants/ai-fused.service; \
     ln -sf /etc/systemd/system/dsh-daemon.service \
            /etc/systemd/system/multi-user.target.wants/dsh-daemon.service; \
+    # mock-provider 故意不开机自启：它常驻约 40MB，会污染空载内存基线。
+    # CI 探针需要时用 systemctl start 拉起，用完就停。
     chmod 0755 /usr/local/lib/ai-host/dsh-daemon/run.sh; \
     ln -sf /opt/dsh/node_modules/.bin/dsh /usr/local/bin/dsh; \
     printf 'export PATH=/opt/node/bin:$PATH\n' > /etc/profile.d/dsh.sh; \
@@ -68,6 +71,13 @@ RUN set -eux; \
     # /etc/resolv.conf 在 chroot 阶段设为 resolved 的 stub 链接（podman build 里它是 bind mount）
     # CI 镜像里不要 tty1 上的 login 提示，画面留给采集横幅
     ln -sf /dev/null /etc/systemd/system/getty@tty1.service; \
+    # 4GB 机的每一 MB 都要算：关掉与 AI 主机无关的后台定时器
+    for u in e2scrub_all.timer e2scrub_reap.service apt-daily.timer \
+             apt-daily-upgrade.timer fstrim.timer motd-news.timer \
+             dpkg-db-backup.timer systemd-tmpfiles-clean.timer \
+             systemd-timesyncd.service ModemManager.service; do \
+        ln -sf /dev/null "/etc/systemd/system/$u"; \
+    done; \
     # 裁剪：文档、man、多余区域设置
     find /usr/share/doc -mindepth 1 -maxdepth 1 -exec rm -rf {} +; \
     find /usr/share/man -mindepth 1 -maxdepth 1 -exec rm -rf {} + 2>/dev/null || true; \
