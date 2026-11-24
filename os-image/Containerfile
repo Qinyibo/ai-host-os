@@ -39,6 +39,10 @@ COPY dsh/ /opt/dsh/
 COPY dsh-daemon/ /usr/local/lib/ai-host/dsh-daemon/
 COPY mock-provider/ /usr/local/lib/ai-host/mock-provider/
 
+# Chromium headless shell（浏览器池 spike）+ CDP 采集脚本；只用于测量，不进业务
+COPY chromium/ /opt/chromium/
+COPY browser-spike/ /usr/local/lib/ai-host/browser-spike/
+
 RUN set -eux; \
     chmod 0755 /usr/local/lib/ai-ci/collect.sh; \
     mkdir -p /etc/systemd/system/multi-user.target.wants; \

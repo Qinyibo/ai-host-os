@@ -193,7 +193,32 @@ else
   grep -E '^(Slab|SReclaimable|SUnreclaim)' /proc/meminfo
 fi
 
+hr; echo "## resident services (cgroup MemoryCurrent / RSS)"
+for u in systemd-journald systemd-networkd systemd-resolved systemd-logind \
+         systemd-udevd getty@tty1 ai-fused dsh-daemon; do
+  pid=$(systemctl show -p MainPID --value "$u" 2>/dev/null || echo 0)
+  cur=$(systemctl show -p MemoryCurrent --value "$u" 2>/dev/null || echo 0)
+  [ "$cur" = "[not set]" ] && cur=0
+  if [ "${pid:-0}" != "0" ] && [ -d "/proc/$pid" ]; then
+    rss=$(awk '/^VmRSS:/{printf "%d", $2/1024}' "/proc/$pid/status" 2>/dev/null || echo 0)
+    echo "unit=$u pid=$pid cgroup_mb=$(( ${cur:-0} / 1024 / 1024 )) rss_mb=$rss"
+  else
+    echo "unit=$u pid=0 state=not-running"
+  fi
+done
+echo "getty_running=$(systemctl list-units 'getty@*' --no-legend --no-pager 2>/dev/null | grep -c 'getty@')"
+
+hr; echo "## journald footprint"
+echo "journal_disk_usage=$(journalctl --disk-usage 2>/dev/null | tail -1)"
+journalctl --disk-usage 2>/dev/null | tail -1
+for k in RuntimeMaxUse SystemMaxUse Storage; do
+  echo "$k=$(journalctl -u systemd-journald --no-pager 2>/dev/null | grep -m1 -o "$k=[^ ]*" || echo n/a)"
+done
+echo "journald_memory_current_mb=$(awk '/^memory.current/{printf "%d", $1/1024/1024}' /sys/fs/cgroup/system.slice/systemd-journald.service/memory.current 2>/dev/null || echo 0)"
+echo "journald_memory_max=$(cat /sys/fs/cgroup/system.slice/systemd-journald.service/memory.max 2>/dev/null || echo n/a)"
+
 hr; echo "## df -h"
+
 df -h 2>&1 | head -12
 
 hr; echo "## lsmod"
@@ -345,7 +370,30 @@ else
   echo "node 未安装，跳过"
 fi
 
+hr; echo "## 浏览器内存账 spike（单 Chromium + 裸 CDP）"
+if [ -x /opt/chromium/chrome-linux/headless_shell ]; then
+  echo "chromium_bin=present"
+  echo "chromium_version=$(/opt/chromium/chrome-linux/headless_shell --version 2>&1 | head -1)"
+  echo "net_probe=$(/opt/node/bin/node -e 'const t=setTimeout(()=>{console.log(\"timeout\");process.exit(0)},6000);fetch(\"https://example.com\",{signal:AbortSignal.timeout(5000)}).then(r=>{clearTimeout(t);console.log(\"http=\"+r.status)}).catch(e=>{clearTimeout(t);console.log(\"error=\"+e.message)})' 2>&1 | tail -1)"
+  echo "dns_probe=$(getent hosts example.com 2>&1 | head -1)"
+  echo "spike_start=$(date +%s)"
+  timeout 300 /opt/node/bin/node /usr/local/lib/ai-host/browser-spike/run.mjs \
+    >/tmp/browser-spike.json 2>/tmp/browser-spike.err
+  echo "spike_rc=$?"
+  echo "spike_end=$(date +%s)"
+  echo "--- spike 结果 ---"
+  cat /tmp/browser-spike.json 2>/dev/null | head -40
+  echo "--- spike stderr 末 8 行 ---"
+  tail -8 /tmp/browser-spike.err 2>/dev/null
+  echo "--- chromium 错误详情 ---"
+  cat /var/lib/ai-host/browser-spike/result.err.txt 2>/dev/null | tail -15
+  pkill -f headless_shell 2>/dev/null || true
+else
+  echo "chromium 未安装，跳过"
+fi
+
 hr; echo "## boot time (kernel)"
+
 awk '/^btime/{printf "btime=%s (%s)\n", $2, strftime("%F %T", $2)}' /proc/stat || true
 echo "uptime_sec=$(awk '{printf "%d", $1}' /proc/uptime)"
 echo "===AI_CI_REPORT_END==="

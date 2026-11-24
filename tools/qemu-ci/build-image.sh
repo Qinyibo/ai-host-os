@@ -46,7 +46,7 @@ EXPORT_TAR="$WORK/build/rootfs-export.tar"
 # 两级缓存：
 #   $BASE_TAR   debootstrap 出来的纯 minbase（联网一次）
 #   $PROV_TAR   装好内核 / systemd-boot / zram 配置后的成品 rootfs
-PROVISION_VER="${PROVISION_VER:-5}"
+PROVISION_VER="${PROVISION_VER:-6}"
 BASE_TAR="$CACHE/rootfs-${SUITE}-minbase.tar"
 PROV_TAR="$CACHE/rootfs-${SUITE}-provisioned-v${PROVISION_VER}.tar"
 
@@ -117,6 +117,21 @@ else
       systemd-sysv udev dbus kmod iproute2 procps ca-certificates tzdata netbase \
       nodejs grub-efi-amd64-bin grub-common \
       >>/tmp/chroot-apt.log 2>&1 || { tail -20 /tmp/chroot-apt.log; exit 1; }
+    # Chromium（Playwright headless shell）运行库：浏览器池 spike 用
+    apt-get install -y --no-install-recommends \
+      libnss3 libnspr4 libatk1.0-0t64 libatk-bridge2.0-0t64 libcups2t64 libdrm2 \
+      libxkbcommon0 libgbm1 libxcomposite1 libxdamage1 libxrandr2 libxfixes3 \
+      libxext6 libx11-6 libxcb1 libxrender1 libxi6 libxtst6 libasound2t64 \
+      libpango-1.0-0 libcairo2 libglib2.0-0t64 libdbus-1-3 libexpat1 \
+      libfontconfig1 fonts-liberation \
+      >>/tmp/chroot-apt.log 2>&1 || \
+    apt-get install -y --no-install-recommends \
+      libnss3 libnspr4 libatk1.0-0 libatk-bridge2.0-0 libcups2 libdrm2 \
+      libxkbcommon0 libgbm1 libxcomposite1 libxdamage1 libxrandr2 libxfixes3 \
+      libxext6 libx11-6 libxcb1 libxrender1 libxi6 libxtst6 libasound2 \
+      libpango-1.0-0 libcairo2 libglib2.0-0 libdbus-1-3 libexpat1 \
+      libfontconfig1 fonts-liberation \
+      >>/tmp/chroot-apt.log 2>&1 || { tail -20 /tmp/chroot-apt.log; exit 1; }
     # 只从 modules-extra 里取 zram，不要那 114MB 的老机外设模块（省磁盘，也少一点内核内存）
     cd /tmp && apt-get download "$EXTRAPKG" >>/tmp/chroot-apt.log 2>&1 || echo "download extra failed, zram may be missing" >>/tmp/chroot-apt.log
     KVER=$(ls /lib/modules | sort -V | tail -1)
@@ -175,6 +190,18 @@ cp -r "$REPO/services/dsh-plugins/plugin-fuse-os" "$CTX/plugin-fuse-os"
 cp -r "$REPO/services/dsh-plugins/dsh-daemon" "$CTX/dsh-daemon"
 cp -r "$REPO/services/dsh-plugins/mock-provider" "$CTX/mock-provider"
 cp "$REPO/os-image/bin/boot-health.sh" "$CTX/boot-health.sh"
+cp -r "$REPO/tools/qemu-ci/browser-spike" "$CTX/browser-spike"
+# Chromium headless shell（Playwright build，BSD）：浏览器池 spike 用
+CHROME_SRC=/root/.cache/ms-playwright/chromium_headless_shell-1148/chrome-linux
+if [ -d "$CHROME_SRC" ]; then
+  log "打包 chromium headless shell（$(du -sh "$CHROME_SRC" | cut -f1)）"
+  rm -rf "$CTX/chromium"
+  mkdir -p "$CTX/chromium"
+  cp -a "$CHROME_SRC" "$CTX/chromium/chrome-linux"
+else
+  log "警告：没有 chromium headless shell（$CHROME_SRC），浏览器池 spike 无法运行"
+  mkdir -p "$CTX/chromium/chrome-linux"
+fi
 
 # Node 24 + @deepseek-ai/dsh：由 tools/qemu-ci/prepare-dsh.sh 预置在 artifacts 里
 for d in node dsh; do
@@ -293,6 +320,27 @@ EOF
   printf '[Unit]\nConditionPathExists=/nonexistent-demo-disabled\n' \
     >"$MR/etc/systemd/system/ai-ci-collect.timer.d/disabled.conf"
 fi
+
+# ---- 内存减法（三项，限时验证用；都不碰内核）----
+# 1) 只留 tty1 getty，tty2-6 全部 mask（每个 getty 约 1-2MB，还省 fork）
+mkdir -p "$MR/etc/systemd/system"
+for vt in 2 3 4 5 6; do
+  ln -sf /dev/null "$MR/etc/systemd/system/getty@tty${vt}.service"
+done
+# 2) resolved 关掉，DHCP 下发的 DNS 直接落到 /etc/resolv.conf（QEMU 用户网络固定 10.0.2.3）
+rm -f "$MR/etc/systemd/system/multi-user.target.wants/systemd-resolved.service"
+ln -sf /dev/null "$MR/etc/systemd/system/systemd-resolved.service"
+printf 'nameserver 10.0.2.3\n' >"$MR/etc/resolv.conf"
+# 3) journald 上限按 RFC §3.1 兜底（配置在 os-image 里，这里再写一份保险）
+mkdir -p "$MR/etc/systemd/journald.conf.d"
+cat >"$MR/etc/systemd/journald.conf.d/99-ai-host-limits.conf" <<'EOF'
+[Journal]
+SystemMaxUse=32M
+RuntimeMaxUse=16M
+SystemMaxFileSize=8M
+RuntimeMaxFileSize=8M
+Compress=yes
+EOF
 
 # 内核与 initrd（取最高版本）
 KVER="$(ls -1 "$MR"/boot/vmlinuz-* 2>/dev/null | sed 's#.*/vmlinuz-##' | sort -V | tail -1)"
