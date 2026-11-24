@@ -15,9 +15,19 @@ set -euo pipefail
 source "$(dirname "$0")/lib.sh"
 
 FORCE_BASE=0
-[ "${1:-}" = "--force-base" ] && FORCE_BASE=1
+DEMO="${DEMO:-0}"
+for arg in "$@"; do
+  case "$arg" in
+    --force-base) FORCE_BASE=1 ;;
+    --demo) DEMO=1 ;;
+  esac
+done
 
 ensure_dirs
+# demo 变体落成单独文件，绝不覆盖 CI 用的镜像
+if [ "$DEMO" = "1" ] && [ "${DISK_IMG##*/}" = "ai-host-os-ci.img" ]; then
+  DISK_IMG="$IMAGES/ai-host-os-demo.img"
+fi
 need debootstrap
 need podman
 need sgdisk
@@ -99,11 +109,27 @@ else
     EXTRAPKG=${MODPKG/linux-modules-/linux-modules-extra-}
     echo "kernel packages: $KPKG $MODPKG $EXTRAPKG" >>/tmp/chroot-apt.log
     apt-get install -y --no-install-recommends \
-      "$KPKG" "$MODPKG" "$EXTRAPKG" \
+      "$KPKG" "$MODPKG" \
       systemd-boot-efi initramfs-tools systemd-zram-generator \
       systemd-sysv udev dbus kmod iproute2 procps ca-certificates tzdata netbase \
-      nodejs \
+      nodejs grub-efi-amd64-bin grub-common \
       >>/tmp/chroot-apt.log 2>&1 || { tail -20 /tmp/chroot-apt.log; exit 1; }
+    # 只从 modules-extra 里取 zram，不要那 114MB 的老机外设模块（省磁盘，也少一点内核内存）
+    cd /tmp && apt-get download "$EXTRAPKG" >>/tmp/chroot-apt.log 2>&1 || echo "download extra failed, zram may be missing" >>/tmp/chroot-apt.log
+    KVER=$(ls /lib/modules | sort -V | tail -1)
+    if ls /tmp/linux-modules-extra-*.deb >/dev/null 2>&1; then
+      dpkg-deb -x /tmp/linux-modules-extra-*.deb /tmp/extra
+      mkdir -p "/lib/modules/$KVER/kernel/drivers/block/zram"
+      cp -a /tmp/extra/lib/modules/"$KVER"/kernel/drivers/block/zram/* \
+            "/lib/modules/$KVER/kernel/drivers/block/zram/" 2>/dev/null || true
+      # 如果 zsmalloc 只在 extra 里，也一起带上
+      if ! find "/lib/modules/$KVER" -name 'zsmalloc.ko*' | grep -q .; then
+        find /tmp/extra -name 'zsmalloc.ko*' -exec cp -a {} "/lib/modules/$KVER/kernel/mm/" \; 2>/dev/null || true
+      fi
+      rm -f /tmp/linux-modules-extra-*.deb
+      rm -rf /tmp/extra
+    fi
+    depmod -a "$KVER" || true
     if [ "${FIRMWARE_FLAG:-0}" = "1" ]; then
       apt-get install -y --no-install-recommends linux-firmware >>/tmp/chroot-apt.log 2>&1 || exit 1
     fi
@@ -145,6 +171,7 @@ cp -r "$QCI/guest" "$CTX/guest"
 cp -r "$REPO/services/dsh-plugins/plugin-fuse-os" "$CTX/plugin-fuse-os"
 cp -r "$REPO/services/dsh-plugins/dsh-daemon" "$CTX/dsh-daemon"
 cp -r "$REPO/services/dsh-plugins/mock-provider" "$CTX/mock-provider"
+cp "$REPO/os-image/bin/boot-health.sh" "$CTX/boot-health.sh"
 
 # Node 24 + @deepseek-ai/dsh：由 tools/qemu-ci/prepare-dsh.sh 预置在 artifacts 里
 for d in node dsh; do
@@ -220,6 +247,50 @@ mount "${LOOP}p1" "$ME"
 log "解压 rootfs 到根分区"
 tar -xpf "$EXPORT_TAR" -C "$MR"
 
+# ---- DEMO 变体：给用户一个能亲手敲命令的镜像 ----
+if [ "$DEMO" = "1" ]; then
+  log "DEMO 变体：启用 tty1 getty + root 免密自动登录 + 演示横幅"
+  # 1) 撤掉 CI 镜像里对 tty1 的屏蔽
+  rm -f "$MR/etc/systemd/system/getty@tty1.service"
+  mkdir -p "$MR/etc/systemd/system/getty@tty1.service.d"
+  cat >"$MR/etc/systemd/system/getty@tty1.service.d/autologin.conf" <<'EOF'
+[Service]
+ExecStart=
+ExecStart=-/sbin/agetty --autologin root --noclear %I $TERM
+EOF
+  # 2) 登录前就能看到的第一屏
+  cat >"$MR/etc/issue" <<'EOF'
+
+  ============================================================
+   AI-Host-OS DEMO - headless only, no graphical desktop (Phase 3)
+  ============================================================
+   This is a TEXT console. No GNOME/KDE, no X11, no browser.
+   root auto-logs in (no password) - demo image only.
+
+   Try:  cat /ai/system/info        mount | grep /ai
+         ls /ai/*                  systemd-analyze
+         free -m                   dsh --version
+   Quit: poweroff
+
+EOF
+  cat >"$MR/etc/motd" <<'EOF'
+AI-Host-OS DEMO  (text console only)
+  cat /ai/system/info     host hardware + memory (real data, served over FUSE)
+  cat /ai/tasks/summary   task board data (empty until Phase 2)
+  mount | grep /ai        show the FUSE mount
+  ls /ai/system /ai/tasks list the virtual tree
+  systemd-analyze         boot timing
+  free -m                 memory
+  dsh --version           DeepSeek Harness (headless profile)
+  poweroff                shut down (or just close the window)
+EOF
+  # 3) demo 绝不能带 CI 的采集/自动关机探针
+  rm -f "$MR/etc/systemd/system/timers.target.wants/ai-ci-collect.timer"
+  mkdir -p "$MR/etc/systemd/system/ai-ci-collect.timer.d"
+  printf '[Unit]\nConditionPathExists=/nonexistent-demo-disabled\n' \
+    >"$MR/etc/systemd/system/ai-ci-collect.timer.d/disabled.conf"
+fi
+
 # 内核与 initrd（取最高版本）
 KVER="$(ls -1 "$MR"/boot/vmlinuz-* 2>/dev/null | sed 's#.*/vmlinuz-##' | sort -V | tail -1)"
 [ -n "$KVER" ] || die "镜像里没有内核（/boot/vmlinuz-*）"
@@ -228,41 +299,76 @@ cp "$MR/boot/vmlinuz-$KVER" "$ME/vmlinuz"
 [ -f "$MR/boot/initrd.img-$KVER" ] || die "缺少 initrd: /boot/initrd.img-$KVER"
 cp "$MR/boot/initrd.img-$KVER" "$ME/initrd.img"
 
-SB="$(find "$MR/usr/lib/systemd/boot/efi" -name 'systemd-bootx64.efi' 2>/dev/null | head -1)"
-[ -n "$SB" ] || die "缺少 systemd-bootx64.efi（systemd-boot-efi 未装？）"
-mkdir -p "$ME/EFI/BOOT" "$ME/loader/entries"
-cp "$SB" "$ME/EFI/BOOT/BOOTX64.EFI"
-
-cat >"$ME/loader/loader.conf" <<EOF
-default ai-host-ci
-timeout 0
-console-mode max
+# ---- GRUB EFI 引导（A/B + grubenv 计数）----
+# 为什么不用 systemd-boot：实测 v255 在本镜像里不执行 boot counting（条目计数不递减），
+# 而回滚必须由引导器自己完成（失败发生在 initramfs 时，userspace 还没机会跑）。
+GRUB_MODULES="part_gpt part_msdos fat ext2 normal linux search search_fs_uuid search_label configfile loadenv test echo all_video"
+mkdir -p "$ME/EFI/BOOT" "$ME/boot/grub"
+GRUB_SRC=/usr/lib/grub/x86_64-efi
+[ -d "$GRUB_SRC" ] || GRUB_SRC="$(dirname "$(find /usr/lib/grub -name 'x86_64-efi' -type d 2>/dev/null | head -1)")/x86_64-efi"
+EARLY="$WORK/build/grub-early.cfg"
+cat >"$EARLY" <<EOF
+search --no-floppy --label AIHOSTESP --set=root
+set prefix=(\$root)/boot/grub
+configfile \$prefix/grub.cfg
 EOF
 
-cat >"$ME/loader/entries/ai-host-ci.conf" <<EOF
-title   AI Host OS CI ($SUITE)
-linux   /vmlinuz
-initrd  /initrd.img
-options root=/dev/vda2 rw console=tty0 console=ttyS0,115200 systemd.show_status=1 loglevel=4
-EOF
+grub-mkimage -O x86_64-efi -o "$ME/EFI/BOOT/BOOTX64.EFI" \
+  -p "/boot/grub" -c "$EARLY" $GRUB_MODULES \
+  >"$LOGS/grub-mkimage.log" 2>&1 || { cat "$LOGS/grub-mkimage.log" >&2; die "grub-mkimage 失败"; }
+log "GRUB EFI 生成: $(du -h "$ME/EFI/BOOT/BOOTX64.EFI" | cut -f1)"
 
-# ---- 回滚演练用的 A/B 引导项（ROLLBACK_DRILL=1）----
-# 用 systemd-boot 的 boot counting：文件名前缀 "+<tries-left>-<tries-done>-"。
-# B 槽故意指向不存在的 root 设备，模拟"坏更新"：连续 3 次启动失败后，loader 会跳过它回落 A。
-if [ "${ROLLBACK_DRILL:-0}" = "1" ]; then
-  cp "$ME/loader/entries/ai-host-ci.conf" "$ME/loader/entries/+3-0-slot-a.conf"
-  sed -i 's/root=\/dev\/vda2/root=\/dev\/vda9/' "$ME/loader/entries/+3-0-slot-a.conf"
-  mv "$ME/loader/entries/+3-0-slot-a.conf" "$ME/loader/entries/+3-0-slot-b.conf"
-  sed -i 's/^title.*/title   AI Host OS CI BROKEN SLOT (rollback drill)/' "$ME/loader/entries/+3-0-slot-b.conf"
-  # good 槽也带上计数前缀，确保 fallback 目标是合法 boot-counting 条目
-  cp "$ME/loader/entries/ai-host-ci.conf" "$ME/loader/entries/+3-0-slot-a.conf"
-  sed -i 's/^title.*/title   AI Host OS CI GOOD SLOT (A)/' "$ME/loader/entries/+3-0-slot-a.conf"
-  cat >"$ME/loader/loader.conf" <<EOF
-default +3-0-slot-b.conf
-timeout 1
-console-mode max
+BOOT_ARGS_COMMON="rw console=tty0 console=ttyS0,115200 systemd.show_status=1 loglevel=4"
+[ "$DEMO" = "1" ] && BOOT_ARGS_COMMON="$BOOT_ARGS_COMMON video=1280x800"
+if [ "${ROLLBACK_DRILL:-0}" = "1" ] || [ "${ROLLBACK_DRILL:-0}" = "2" ]; then
+  # 演练盘：A 正常；B 在模式 1 里故意坏（root 指向不存在的分区），模式 2 里是好的
+  B_ROOT="/dev/vda9"
+  [ "${ROLLBACK_DRILL}" = "2" ] && B_ROOT="/dev/vda2"
+  # 计数用字符串比较驱动，不依赖 GRUB 的算术展开：
+  #   boot_counter=2 → 第 1 次试 B；=1 → 第 2 次试 B；其余（0）→ 落 A
+  cat >"$ME/boot/grub/grub.cfg" <<EOF
+set timeout=1
+load_env -f (\$root)/boot/grub/grubenv
+if [ "\$boot_success" != "1" ]; then
+  if [ "\$boot_counter" = "2" ]; then
+    set boot_counter=1
+    save_env boot_counter
+    set default=B
+  elif [ "\$boot_counter" = "1" ]; then
+    set boot_counter=0
+    save_env boot_counter
+    set default=B
+  else
+    set default=A
+  fi
+else
+  set default=A
+fi
+
+menuentry 'AI Host OS slot A' --id=A {
+  linux /vmlinuz root=/dev/vda2 $BOOT_ARGS_COMMON ai_slot=A
+  initrd /initrd.img
+}
+
+menuentry 'AI Host OS slot B' --id=B {
+  linux /vmlinuz root=$B_ROOT $BOOT_ARGS_COMMON ai_slot=B
+  initrd /initrd.img
+}
 EOF
-  log "回滚演练布局：B 槽 root=/dev/vda9（故意坏），A 槽正常，默认先试 B"
+  printf 'boot_success=0\nboot_counter=2\n' >"$ME/boot/grub/grubenv"
+  log "回滚演练布局：B root=$B_ROOT，grubenv boot_success=0 boot_counter=2"
+else
+  cat >"$ME/boot/grub/grub.cfg" <<EOF
+set timeout=1
+set default=A
+
+menuentry 'AI Host OS CI' --id=A {
+  linux /vmlinuz root=/dev/vda2 $BOOT_ARGS_COMMON ai_slot=A
+  initrd /initrd.img
+}
+EOF
+  # 正常运行不写 grubenv 计数：健康单元会写 boot_success=1
+  printf 'boot_success=1\nboot_counter=-1\n' >"$ME/boot/grub/grubenv"
 fi
 
 cat >"$MR/etc/fstab" <<EOF

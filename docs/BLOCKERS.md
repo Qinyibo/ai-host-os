@@ -66,7 +66,28 @@ boot=1..4 全部 login=no，serial 都停在
 产物与脚本都在仓库（`rollback-drill.sh`、`inspect-drill-esp.sh`），镜像里的演练布局由
 `ROLLBACK_DRILL=1` 触发，不影响主线。
 
-## B4. 已知技术债
+## B5. AGPL / GPL 依赖的对外分发合规
+
+**背景**：Phase 2/3 的候选里混有 copyleft 组件（清单与许可证见 [`ARCH-CANDIDATES.md`](ARCH-CANDIDATES.md)）：
+
+| 组件 | 许可 | 用途 | 触发条件 |
+| --- | --- | --- | --- |
+| Lightpanda | AGPL-3.0 | 省内存的 headless 引擎（待 spike） | 对外提供网络服务 → 需开源相应修改 |
+| RustDesk | AGPL-3.0 | 远程桌面画面层 | 同上 |
+| Sunshine | GPL-3.0 | 低延迟串流（备选） | 分发二进制需提供源码 |
+| niri | GPL-3.0 | **仅阅读源码**，不引入 | 抄代码即传染 |
+
+**结论/约束**：
+
+1. 产品**自身开源**（Apache-2.0）时，随附 copyleft 组件不构成额外负担，只需保留许可证与 NOTICE。
+2. 若将来**闭源分发**：只能以**独立二进制 / 独立包**随附（独立进程、不静态链接、不修改源码），
+   并在 `NOTICE` 写明来源与许可证原文链接；**不得**把它们的代码链进我们的二进制。
+3. AGPL 的"网络服务"条款：若我们把 Lightpanda 包装成对外服务（而不是本地随附），
+   必须开源对该组件的修改。**当前设计不涉及对外服务**，风险为零。
+4. 任何新引入的 copyleft 依赖，必须先在 `ARCH-CANDIDATES.md` 登记，再进代码。
+5. 合成器只用 Smithay(MIT)；niri 只读不抄——这条在 code review 里按"来源可疑代码"检查。
+
+## B6. 已知技术债
 
 1. `ai-fused` 单进程 PSS 在该 guest 内核读 0（`smaps_rollup` 行为），用 RSS+cgroup 交叉验证。
 2. firmware/loader 启动耗时在 OVMF 下不可得（口径已确认）。

@@ -1,0 +1,14 @@
+[Unit]
+Description=AI Host OS boot health (mark current slot good in grubenv)
+After=multi-user.target local-fs.target
+ConditionPathExists=/boot/efi/boot/grub/grubenv
+# 只有真正跑到 userspace 才会执行；启动失败时它不会跑，计数就继续被引导器消耗
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/local/lib/ai-host/boot-health.sh
+StandardOutput=journal+console
+
+[Install]
+WantedBy=multi-user.target

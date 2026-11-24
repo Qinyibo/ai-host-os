@@ -39,6 +39,8 @@ echo "collected_at=$(date -Is)"
 echo "hostname=$(hostname)"
 echo "uname=$(uname -r)"
 echo "boot_id=$(cat /proc/sys/kernel/random/boot_id)"
+echo "boot_slot=$(grep -o 'ai_slot=[AB]' /proc/cmdline 2>/dev/null | head -1 | cut -d= -f2)"
+echo "grubenv=$(grub-editenv /boot/efi/boot/grub/grubenv list 2>/dev/null | tr '\n' ' ')"
 
 # 空载基线要在任何探针（node / systemd-run）启动前抓，否则 KPI 会被自己的探针污染
 hr; echo "## free -m (baseline, 空载)"
@@ -268,6 +270,19 @@ EOF
   done
   echo "results_with_total=$(grep -l 'total_mb' /var/lib/ai-host/dsh/results/task-0*.json 2>/dev/null | wc -l)/3"
   echo "err_sample=$(tail -2 /var/lib/ai-host/dsh/results/task-01.err 2>/dev/null | tr '\n' '|' | cut -c1-300)"
+
+  # ---- 结构化字段（ci.sh 直接读 metrics.json，不 grep 日志）----
+  req_file=/var/lib/ai-host/mock-provider/requests.jsonl
+  echo "mock_requests_count=$(grep -c . "$req_file" 2>/dev/null || echo 0)"
+  echo "mock_last_tool=$(grep -o '"tool":"[^"]*"' "$req_file" 2>/dev/null | tail -1 | cut -d'"' -f4)"
+  echo "mock_active=$(systemctl is-active mock-provider 2>&1)"
+  echo "dsh_tasks_total=3"
+  echo "dsh_tasks_done=$(ls -1 /var/lib/ai-host/dsh/results/task-0*.meta.json 2>/dev/null | wc -l)"
+  echo "dsh_tasks_rc_all_zero=$(grep -h '"rc": 0' /var/lib/ai-host/dsh/results/task-0*.meta.json 2>/dev/null | wc -l)"
+  echo "dsh_tasks_avg_sec=$(awk -F'"duration_s": ' '/duration_s/ {gsub(/,/,"",$2); s+=$2; n++} END{if(n>0) printf "%.1f", s/n; else print 0}' /var/lib/ai-host/dsh/results/task-0*.meta.json 2>/dev/null)"
+  echo "dsh_tasks_peak_rss_mb=$(awk -F'"peak_rss_mb": ' '/peak_rss_mb/ {gsub(/,/,"",$2); if($2>m) m=$2} END{print m+0}' /var/lib/ai-host/dsh/results/task-0*.meta.json 2>/dev/null)"
+  echo "dsh_supervisor_rss_mb=${sup_rss:-0}"
+  echo "dsh_supervisor_rss_after_mb=${sup_rss_after:-0}"
   echo "out_sample=$(tail -1 /var/lib/ai-host/dsh/results/task-01.json 2>/dev/null | cut -c1-300)"
   free_after=$(awk '/MemAvailable/{printf "%d", $2/1024}' /proc/meminfo)
   echo "available_before_mb=${free_before} available_after_mb=${free_after} delta_mb=$((free_before - free_after))"

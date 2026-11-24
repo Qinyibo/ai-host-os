@@ -224,6 +224,51 @@ def main() -> int:
                         if ln.startswith("module_count=")), None)
     metrics["module_count"] = int(lsmod_count) if lsmod_count and lsmod_count.isdigit() else None
 
+    # ---- 结构化字段：mock / dsh_tasks / dsh_supervisor ----
+    def kv_section(section: str) -> dict:
+        out = {}
+        for ln in sec.get(section, []):
+            if "=" in ln:
+                k, v = ln.split("=", 1)
+                out[k.strip()] = v.strip()
+        return out
+
+    probe = kv_section("dsh-daemon supervisor 3 任务演练（按需 fork）")
+    probe.update(kv_section("dsh + mock provider 闭环（不引入真 key）"))
+
+    def as_int(key: str):
+        v = probe.get(key)
+        try:
+            return int(float(v))
+        except (TypeError, ValueError):
+            return None
+
+    metrics["mock_provider"] = {
+        "active": probe.get("mock_active", "unknown"),
+        "requests_count": as_int("mock_requests_count"),
+        "last_tool": probe.get("mock_last_tool") or None,
+    }
+    metrics["dsh_tasks"] = {
+        "total": as_int("dsh_tasks_total"),
+        "done": as_int("dsh_tasks_done"),
+        "rc_all_zero": (as_int("dsh_tasks_rc_all_zero") or 0) == (as_int("dsh_tasks_total") or -1),
+        "avg_sec": float(probe["dsh_tasks_avg_sec"]) if probe.get("dsh_tasks_avg_sec") else None,
+        "peak_rss_mb": as_int("dsh_tasks_peak_rss_mb"),
+        "results_with_total": probe.get("results_with_total", ""),
+    }
+    metrics["dsh_supervisor"] = {
+        "rss_mb": as_int("dsh_supervisor_rss_mb"),
+        "rss_after_mb": as_int("dsh_supervisor_rss_after_mb"),
+    }
+
+    # ---- rollback（由 rollback-drill.sh 产出，ci.sh 会 merge 进来）----
+    rollback_file = run_dir / "rollback.json"
+    if rollback_file.exists():
+        try:
+            metrics["rollback"] = json.loads(rollback_file.read_text(encoding="utf-8"))
+        except json.JSONDecodeError:
+            metrics["rollback"] = {"error": "rollback.json 解析失败"}
+
     # ---- uptime ----
     for line in sec.get("boot time (kernel)", []):
         if line.startswith("uptime_sec="):

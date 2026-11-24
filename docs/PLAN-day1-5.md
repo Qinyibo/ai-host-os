@@ -81,7 +81,53 @@ journald 错误 0 行、三棵 cgroup slice 限额全部生效。前两条 Phase
 2. **KPI 口径**：`systemd-analyze` 数字来自 QEMU/KVM + virtio，不是真机 SSD；Phase 4 才做真机烤机。
 3. **截屏内容**：合成器尚未实现（Phase 3），当前截的是 guest 控制台横幅，仅证明截屏链路可用。
 
-## 6. 每次交付的固定证据清单
+## 6. Phase 2 / Phase 3 预登记（本文件只做登记，实施另起计划）
+
+技术选型与许可证核查见 [`ARCH-CANDIDATES.md`](ARCH-CANDIDATES.md)；
+液态指针的完整交互规格见 [`specs/LIQUID-CURSOR.md`](specs/LIQUID-CURSOR.md)。
+
+### Phase 2 新增两个 spike（各限 1 天、有界、失败就停）
+
+| Spike | 目标 | 判据 | 产出 |
+| --- | --- | --- | --- |
+| **A. 轻量引擎基准** | Lightpanda(AGPL) vs Chromium headless 在 4GB 下的内存/兼容性 | 同跑 3 站点（登录型 SPA / 无限滚动 / 表单提交）各 10 次；省 ≥40% 内存且 ≥2 站可用 → 纳入省内存轨，否则只记录不采用 | `docs/spikes/lightpanda-vs-chromium.md`（一页数据 + 结论） |
+| **B. 登录态共享** | ego-lite(MIT) 能否实现"按域名最小投影"（RFC §5.1/§10.1） | 白名单外 Cookie 0 泄漏 + 登录态可用率 ≥90% → 采用；否则回落自研 Domain-scoped Clone | `docs/spikes/ego-lite-login-sharing.md` + 与自研成本对比 |
+
+### Phase 2 追加 DoD
+
+| 项 | 验收标准 |
+| --- | --- |
+| A/B 回滚演练 | 坏槽连续 2 次失败后第 3 次自动落回好槽；落回后 `grubenv` 为 `boot_success=1 / boot_counter=-1`；总启动次数 ≤3，超出即失败 |
+| 成功路径不误回滚 | 好槽启动一次即标记成功，`boot_success=1`，不做任何回退 |
+
+### Phase 3 DoD（液态指针，实现设计见 [`specs/LIQUID-CURSOR.md`](specs/LIQUID-CURSOR.md)）
+
+| 项 | 验收标准 | 测试方法 |
+| --- | --- | --- |
+| 命中一致性 | 连续 **1000 次**，视觉高亮对象 == 实际命中对象，**100%**；一次不一致 exit 1 | 合成器 `--cursor-test` + 20×20 按钮网格（间距 12px）+ uinput 回放 |
+| 精确模式回退 | 形态为 `text / ew-resize / ns-resize / nwse-resize / nesw-resize / grab / grabbing / crosshair / move` 时形变与吸附参数为 **0** | GTK 文本框 / 滑块 / 图片查看器，读形态切换后的参数 |
+| 跟手性 | `libinput → wl_pointer` 端到端延迟**增量 ≤1 帧**（指针零平滑） | client 侧时间戳，开/关液态对比 |
+| 性能 | cursor pass ≤0.5ms/帧；`ai-cursord` RSS ≤8MB、空闲 CPU <1% | GPU timer query + smaps |
+| 覆盖率报表 | AT-SPI / CDP 解析成功率与 p95 延迟有实测数字 | 多应用批量脚本 |
+| 无障碍 | 一键关闭全部液态效果，行为与普通指针一致 | 快捷键/设置项 + 关闭后回归 |
+
+分阶段：**3a**（C 档视觉 + Precise + 命中一致性 + 一键关，必达）、**3b**（A 档 CDP）、
+**3c**（B 档 AT-SPI，有就增强）。
+
+### Phase 3 合成器 spike（按 RFC §10.2，限 2 天）
+
+先 Smithay 最小模板验证 DRM/KMS（Intel/AMD 核显 + QEMU）、高分屏缩放、中文 IME；
+通过再叠液态指针与点阵看板；不通过切 wlroots 裁剪。
+液态指针的"控件几何"三档来源（CDP / AT-SPI2 / 无）决定这个 spike 的验收范围。
+
+## 5. 本轮已知偏差（需记录在案）
+
+1. **镜像来源**：docker.io 不可达（000 超时），quay.io 可达但慢；当前用 `debootstrap` + `podman build FROM scratch`，
+   产物仍是标准 OCI 镜像，切换到 bootc 时只替换 Containerfile 的 `FROM`。
+2. **KPI 口径**：`systemd-analyze` 数字来自 QEMU/KVM + virtio，不是真机 SSD；Phase 4 才做真机烤机。
+3. **截屏内容**：合成器尚未实现（Phase 3），当前截的是 guest 控制台横幅，仅证明截屏链路可用。
+
+## 7. 每次交付的固定证据清单
 
 ```text
 out/<run-id>/

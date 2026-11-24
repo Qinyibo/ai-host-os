@@ -89,6 +89,30 @@ else
   AI_OK=0
 fi
 
+# 结构化断言：全部读 metrics.json，不 grep 日志
+assert_json() { # $1=python 表达式（m 是 metrics dict）  $2=说明
+  local expr="$1" desc="$2"
+  local out
+  out=$(python3 -c "
+import json,sys
+m=json.load(open(sys.argv[1]))
+print('PASS' if ($expr) else 'FAIL')
+" "$OUTDIR/metrics.json" 2>/dev/null || echo FAIL)
+  echo "$out  $desc" | tee -a "$CHECK"
+  [ "$out" = "PASS" ] || AI_OK=0
+}
+
+assert_json "m['mock_provider']['requests_count'] >= 2" "mock_provider 至少收到 2 次请求（tool_use + 收尾）"
+assert_json "m['mock_provider']['last_tool'] == 'read'" "mock_provider 最后一次调用的是 read 工具"
+assert_json "m['dsh_tasks']['done'] == m['dsh_tasks']['total'] == 3" "dsh 任务 3/3 完成"
+assert_json "m['dsh_tasks']['rc_all_zero'] is True" "dsh 任务全部 rc=0"
+assert_json "m['dsh_tasks']['peak_rss_mb'] < 600" "dsh 单任务峰值 RSS < 600MB"
+assert_json "m['dsh_supervisor']['rss_mb'] <= 10 and m['dsh_supervisor']['rss_after_mb'] <= 10" "supervisor 常驻 ≤10MB 且不涨"
+assert_json "m['ai_fused']['mount_present'] is True" "ai-fused 挂载点存在"
+
+# 内存红线（p50/p95 由 5 次冷启分布提供，单次值只做参考）
+assert_json "m['kpi']['idle_ram_le_280mb']['pass'] is True" "单次空载 used ≤ 280MB"
+
 # 内存红线
 TOTAL_PSS=$(python3 -c "import json,sys;print(json.load(open(sys.argv[1])).get('total_pss_mb','MISSING'))" "$OUTDIR/metrics.json" 2>/dev/null || echo MISSING)
 echo "INFO  全系统 PSS 和 = ${TOTAL_PSS} MB（红线 280MB）" | tee -a "$CHECK"

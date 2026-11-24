@@ -31,6 +31,7 @@ COPY guest/collect.sh /usr/local/lib/ai-ci/collect.sh
 
 # /ai 读写插件（dsh 侧胶水）。Phase 1 用它证明「Agent 进程能通过 /ai 读写系统」
 COPY plugin-fuse-os/ /usr/local/lib/ai-host/plugin-fuse-os/
+COPY boot-health.sh /usr/local/lib/ai-host/boot-health.sh
 
 # Node 24 + @deepseek-ai/dsh（锁版本，见 docs/BUILD-ENV.md）与 dsh-daemon 桥接脚本
 COPY node/ /opt/node/
@@ -55,6 +56,9 @@ RUN set -eux; \
     # mock-provider 故意不开机自启：它常驻约 40MB，会污染空载内存基线。
     # CI 探针需要时用 systemctl start 拉起，用完就停。
     chmod 0755 /usr/local/lib/ai-host/dsh-daemon/run.sh; \
+    chmod 0755 /usr/local/lib/ai-host/boot-health.sh; \
+    ln -sf /etc/systemd/system/ai-boot-health.service \
+           /etc/systemd/system/multi-user.target.wants/ai-boot-health.service; \
     ln -sf /opt/dsh/node_modules/.bin/dsh /usr/local/bin/dsh; \
     printf 'export PATH=/opt/node/bin:$PATH\n' > /etc/profile.d/dsh.sh; \
     # 采集探针由 timer 在开机完成后触发，绝不挂进开机事务
