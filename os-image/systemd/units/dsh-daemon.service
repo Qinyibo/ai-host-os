@@ -1,0 +1,22 @@
+[Unit]
+Description=AI Host OS dsh-daemon (DeepSeek Harness headless, Phase 1 bridge)
+After=network-online.target ai-fused.service
+Wants=network-online.target
+# 没有凭证时脚本自己 SKIP 退出，不算失败
+
+[Service]
+Type=simple
+Slice=ai-core.slice
+Environment=PATH=/opt/node/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin
+Environment=DSH_HOME=/var/lib/ai-host/dsh/home
+Environment=DSH_STATE=/var/lib/ai-host/dsh
+Environment=DSH=/opt/dsh/node_modules/.bin/dsh
+ExecStartPre=/bin/mkdir -p /var/lib/ai-host/dsh/queue /var/lib/ai-host/dsh/results /var/lib/ai-host/dsh/home
+ExecStart=/usr/local/lib/ai-host/dsh-daemon/run.sh
+Restart=on-failure
+RestartSec=30
+# 注意：不要加 PrivateTmp 之类会开私有 mount namespace 的选项，否则 /ai 看不见
+NoNewPrivileges=yes
+
+[Install]
+WantedBy=multi-user.target

@@ -87,9 +87,13 @@ def main() -> int:
                 out["swap_used_mb"] = int(nums[1])
         return out
 
-    mem = parse_free("free -m (baseline, 空载)")
+    mem = parse_free("free -m (idle, udev 已 settle)")
+    mem_boot = parse_free("free -m (baseline, 空载)")
     mem_after = parse_free("free -m (after agent probe)")
+    if not mem:
+        mem = mem_boot
     metrics["memory"] = mem
+    metrics["memory_at_boot"] = mem_boot
     metrics["memory_after_probe"] = mem_after
 
     # ---- journal ----
@@ -186,6 +190,40 @@ def main() -> int:
             }
     metrics["process_memory"] = procs
 
+    # ---- dsh 探针 ----
+    dsh: dict = {}
+    for ln in sec.get("dsh (DeepSeek Harness) 探针", []):
+        if "=" in ln and not ln.startswith("dsh_process_peak_rss_mb="):
+            k, v = ln.split("=", 1)
+            dsh[k.strip()] = v.strip()
+        elif ln.startswith("dsh_process_peak_rss_mb="):
+            raw = ln.split("=", 1)[1]
+            digits = re.match(r"(\d+)", raw)
+            dsh["dsh_process_peak_rss_mb"] = int(digits.group(1)) if digits else None
+            dsh["dsh_note"] = raw
+    metrics["dsh"] = dsh
+
+    # ---- meminfo 拆解 / top RSS / df / lsmod ----
+    meminfo = {}
+    for ln in sec.get("meminfo breakdown", []):
+        m = re.match(r"^(\w+):_mb=(\d+)$", ln.strip())
+        if m:
+            meminfo[m.group(1)] = int(m.group(2))
+    metrics["meminfo"] = meminfo
+
+    top_rss = []
+    for ln in sec.get("memory audit (top RSS)", []):
+        m = re.match(r"rss_kb=(\d+) pid=(\d+) name=(\S+)", ln.strip())
+        if m:
+            top_rss.append({"rss_kb": int(m.group(1)), "pid": int(m.group(2)), "name": m.group(3)})
+    metrics["top_rss"] = top_rss
+
+    df_lines = [ln for ln in sec.get("df -h", []) if ln.strip()]
+    metrics["df"] = df_lines[:8]
+    lsmod_count = next((ln.split("=", 1)[1] for ln in sec.get("lsmod", [])
+                        if ln.startswith("module_count=")), None)
+    metrics["module_count"] = int(lsmod_count) if lsmod_count and lsmod_count.isdigit() else None
+
     # ---- uptime ----
     for line in sec.get("boot time (kernel)", []):
         if line.startswith("uptime_sec="):
@@ -194,29 +232,25 @@ def main() -> int:
             metrics["btime"] = line
 
     # ---- KPI 对照（RFC §1.3，4GB 机）----
+    # 机器读的字段一律 ASCII；中文解释放 summary.md / RUN-REPORT.md
     kpi = {}
     boot_total = boot.get("total_s")
     kpi["cold_boot_le_5s"] = {
-        "target": "<= 5s (SSD 真机)",
+        "target": "<= 5s (SSD)",
         "actual_s": boot_total,
         "pass": (boot_total is not None and boot_total <= 5.0),
-        "note": "QEMU/KVM 实测，非真机 SSD；引导层为 systemd-boot 直启",
+        "note": "measured under QEMU/KVM; firmware+loader not available on this OVMF setup",
     }
     used = mem.get("used_mb")
     kpi["idle_ram_le_280mb"] = {
-        "target": "<= 280MB (无头空载)",
+        "target": "<= 280MB (headless idle, free -m used)",
         "actual_mb": used,
         "pass": (used is not None and used <= 280),
-        "note": "空载基线在探针启动前采样（free -m used）",
+        "note": "baseline sampled before any probe starts; this is the KPI per RFC 1.3",
     }
-    total_pss = metrics.get("total_pss_mb")
-    kpi["total_pss_le_280mb"] = {
-        "target": "<= 280MB (全系统 PSS 和)",
-        "actual_mb": total_pss,
-        "pass": (total_pss is not None and total_pss <= 280),
-        "note": "同一时刻所有进程 smaps_rollup 的 Pss 之和，比 free -m used 更接近真实占用",
-    }
+    # PSS 只做拆解，不进 KPI（口径以 free -m used 为准）
     metrics["kpi"] = kpi
+    metrics["kpi_config"] = {"idle_ram_target_mb": 280, "idle_ram_goal_mb": 250}
 
     (run_dir / "metrics.json").write_text(json.dumps(metrics, ensure_ascii=False, indent=2),
                                           encoding="utf-8")
@@ -315,9 +349,27 @@ def main() -> int:
         f"| 无头空载内存 | {kpi['idle_ram_le_280mb']['target']} | "
         f"{kpi['idle_ram_le_280mb']['actual_mb']} MB | {mark(kpi['idle_ram_le_280mb']['pass'])} | "
         f"{kpi['idle_ram_le_280mb']['note']} |",
-        f"| 全系统 PSS 和 | {kpi['total_pss_le_280mb']['target']} | "
-        f"{kpi['total_pss_le_280mb']['actual_mb']} MB | {mark(kpi['total_pss_le_280mb']['pass'])} | "
-        f"{kpi['total_pss_le_280mb']['note']} |",
+        "",
+        "> 目标：**used ≤ 250MB**（红线 280MB 留 30MB 余量给 dsh 上线）。"
+        "PSS 只作拆解，不进 KPI —— 口径以 RFC §1.3 的 `free -m` 为准。",
+        "",
+        "## dsh（DeepSeek Harness）",
+        "",
+        f"- 版本：`{metrics.get('dsh', {}).get('dsh_version', 'n/a')}`，"
+        f"headless profile dump 行数：{metrics.get('dsh', {}).get('dsh_dump_config_lines', 'n/a')}",
+        f"- dsh-daemon 服务：{metrics.get('dsh', {}).get('dsh_daemon_active', 'n/a')}"
+        "（无凭证时按设计 SKIP，不空转）",
+        f"- dsh 进程峰值 RSS：{metrics.get('dsh', {}).get('dsh_process_peak_rss_mb', 'n/a')} MB"
+        "（无凭证，只量内存不跑任务）",
+        f"- 缺凭证报错：`{metrics.get('dsh', {}).get('dsh_run_err_tail', '')}`",
+        "",
+        "## meminfo 拆解（MB）",
+        "",
+    ]
+    for k, v in (metrics.get("meminfo") or {}).items():
+        lines.append(f"- {k} = {v}")
+
+    lines += [
         "",
         "## journald 错误样例",
         "",

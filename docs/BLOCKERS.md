@@ -1,51 +1,60 @@
-# 阻塞项与需要拍板的事
+# 阻塞项与待拍板
 
-## B1. dsh-daemon 无法在 Linux guest 里跑（Phase 1 剩余项）
+## B1. dsh-daemon：已装进镜像并能启动，缺模型凭证（选 A 已执行）
 
-**要做的**：RFC §6.1 要求 `dsh` 以单一常驻守护进程 `dsh-daemon` 运行，通过 `/ai/*` 读系统状态。
+**已完成**（选 A，官方包）：
 
-**卡在哪**：
+```text
+@deepseek-ai/dsh@0.2.2-rc.5   （engines: node >=24.9.0，bin: lib/bin.js）
+node v24.22.3                  （nodejs.org 官方 linux-x64）
+镜像内路径：/opt/node、/opt/dsh，软链 /usr/local/bin/dsh
+单元：os-image/systemd/units/dsh-daemon.service（Slice=ai-core.slice）
+桥接脚本：services/dsh-plugins/dsh-daemon/run.sh（队列 /var/lib/ai-host/dsh/queue → results）
+```
 
-1. npm 上的 `deepseek-harness` 是**占位包**（0.0.1，description 原文：
-   "Reserved package name for the DeepSeek Harness TUI project (dsh-tui). The real package will be
-   published here when development completes."），没有可用的 Linux CLI。
-2. 本机安装的 DSH 是 **Windows 版 Electron 应用**（`DeepSeek Harness.exe` 246MB + `app.asar` 213MB），
-   其 `node_modules` 里 6 个原生插件全是 win32-x64 预编译：
+guest 内实测（`out/<run-id>/serial.log` 的「dsh 探针」段）：
 
-   ```text
-   @img/sharp-win32-x64/lib/sharp-win32-x64-0.35.5.node
-   @koromix/koffi-win32-x64/win32_x64/koffi.node
-   node-addon-require-builtin-win32-x64-msvc/prebuilt/win32-x64-msvc-napi-v9.node
-   node-pty/prebuilds/win32-x64/conpty.node
-   node-pty/prebuilds/win32-x64/conpty_console_list.node
-   sherpa-onnx-win-x64/sherpa-onnx.node
-   ```
+```text
+node=v24.22.3
+dsh_version=0.2.2-rc.5
+dsh_dump_config_lines=396          <- headless profile 完整组合成功
+dsh_daemon_active=inactive         <- 无凭证时按设计 SKIP，不空转
+dsh_run_err_tail=dsh: MISSING_CREDENTIAL: llm-deepseek: no API key for provider
+  route "deepseek-official"; store DEEPSEEK_API_KEY through the credentials service
+  (the web Models page writes it), or export DEEPSEEK_API_KEY in the launching environment
+dsh_process_peak_rss_mb=328        <- 启动到缺凭证退出之间的峰值
+```
 
-   直接拷进 Linux guest 跑不起来（ABI/平台不匹配）。
+也就是说：**dsh 本体在 guest 里跑起来了，走到了模型层**；差的是凭证。
 
-**已完成的替代验证**（不是假装 dsh 跑通）：
+**需要你定**：
 
-- `services/dsh-plugins/plugin-fuse-os/` 写好了真实的插件代码（5 个只读工具 + `systemContext()` + 写拒绝）。
-- 镜像里装了 node，guest 启动后用**这个插件**读 `/ai`，5 个工具全 PASS、写入被 EROFS 拒绝
-  （证据见 `docs/RUN-REPORT.md`「Agent 侧连通」）。
-- 也就是说：**"Agent 进程 ↔ /ai 契约" 这段链路已经验证**，缺的只是 dsh 本体的 Linux 构建产物。
+- 是否给这台 CI 用的 `DEEPSEEK_API_KEY`（我可以用 `request_secret` 收，绝不落仓库；
+  也可以只在本地 QEMU 里用一次，不进 CI 默认流程）？
+- 若走非官方 provider（OpenAI 兼容）需要额外 provider 插件，当前 profile 只配了
+  `deepseek-official` + `deepseek-flash`，要改 profile 得先确认是否允许偏离。
 
-**需要决定**：
-- A. 拿到 dsh 的 Linux 版本（官方渠道 / 上游源码构建），锁版本号后打进镜像；
-- B. Phase 1 先用当前插件 + 轻量 Node 进程代替 dsh-daemon，dsh 接入推到 Phase 2；
-- C. 其它（比如只支持 x86_64 Linux 的 dsh CLI 从哪里取，请指定）。
+**旁证**：`deepseek-harness`（无 @scope）那个 npm 包确认是占名包（0.0.1，自述 reserved），
+不要用；源码仓库 `git clone` 在本机网络下 `early EOF` 失败（不影响 npm 路线）。
 
-## B2. 空载内存贴着 280MB 红线
+## B2. 280MB 红线与 dsh 常驻互相矛盾
 
-- 实测 `free -m used` 274–284MB（多次运行波动），PSS 总和只有 16MB。
-- 初步判断大头在内核侧（slab/页表/驱动），不是我们的进程。
-- 待做减法：`e2scrub_all.timer`、`apt-daily*`、`fstrim.timer`、udev worker 数、node 是否常驻 CI 镜像。
-- 需要确认：**红线按 `free -m used` 还是按"内核+Init+FUSE+dsh 的 PSS 和"**（RFC 原文写 `free -m`，
-  但两者差 17 倍，口径不同结论完全不同）。
+- 当前空载 `free -m used` = **273MB**（用户态 PSS 只有 19MB，内核侧约 111MB）。
+- dsh 进程峰值 RSS = **328MB**。
+- 结论：**dsh 常驻后总 used 会到 400–600MB，280MB 红线守不住。**
 
-## B3. bootc spike（Chief 要求 Day 4–5 并行做）
+详细账本与三个选项见 [`MEMORY-BUDGET.md`](MEMORY-BUDGET.md)。需要拍板：
+4GB 机型红线改 500MB / dsh 改成按需拉起 / Phase 2 先给 dsh 瘦身。
 
-- 已确认 `quay.io` 可达（401=需鉴权，不是黑洞）。
-- `quay.io/fedora/fedora-bootc:41` 正在拉取（体积大、速率不稳，后台跑着）。
-- 后续步骤：`podman run --privileged ... bootc install to-disk` → 在 QEMU 里起 → 验证 A/B 与回滚。
-- 产物路径：`/srv/ai-host-os/bootc-spike/`（不进 git）。结论单独汇报。
+## B3. bootc spike（不阻塞主线）
+
+- `quay.io/fedora/fedora-bootc:41` 已拉取成功（quay 可达但慢，多次断点续传）。
+- `bootc 1.8.0`，`bootc install to-disk` 已可调用，spike 脚本在
+  `tools/qemu-ci/bootc-spike.sh`，产物在 `/srv/ai-host-os/bootc-spike/`（不进 git）。
+- 正在跑：8G loop 盘安装 → QEMU/OVMF 起机。结果与耗时单独汇报。
+
+## B4. 已知技术债
+
+1. `ai-fused` 单进程 PSS 在该 guest 内核上读 0（`smaps_rollup` 行为），用 RSS+cgroup 交叉验证。
+2. firmware/loader 启动耗时在 OVMF 下不可得，KPI 只统计 kernel+userspace（已确认口径）。
+3. dsh 1.3GB node_modules 让镜像涨到 2.1G 实占；后续可做 headless 专用瘦身。

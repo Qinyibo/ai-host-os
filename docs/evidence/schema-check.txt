@@ -3,4 +3,4 @@ PASS  /ai/system/info  （来自 guest 内 /ai）
 /ai/tasks/summary (read): PASS
 PASS  /ai/tasks/summary  （来自 guest 内 /ai）
 PASS  只读路径写入被拒绝（/ai/system/info → EROFS）
-INFO  全系统 PSS 和 = 16 MB（红线 280MB）
+INFO  全系统 PSS 和 = 19 MB（红线 280MB）

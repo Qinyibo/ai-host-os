@@ -489,6 +489,55 @@ impl Filesystem for AiFs {
         reply.opened(0, 0);
     }
 
+    // 下面几个空实现是必须的：fuser 对未实现的回调默认回 ENOSYS，
+    // 而 libuv（Node）会把 release/flush 的 ENOSYS 当成整次读取失败。
+    fn flush(
+        &mut self,
+        _req: &Request<'_>,
+        _ino: u64,
+        _fh: u64,
+        _lock_owner: u64,
+        reply: fuser::ReplyEmpty,
+    ) {
+        reply.ok();
+    }
+
+    fn release(
+        &mut self,
+        _req: &Request<'_>,
+        _ino: u64,
+        _fh: u64,
+        _flags: i32,
+        _lock_owner: Option<u64>,
+        _flush: bool,
+        reply: fuser::ReplyEmpty,
+    ) {
+        reply.ok();
+    }
+
+    fn access(&mut self, _req: &Request<'_>, ino: u64, mask: i32, reply: fuser::ReplyEmpty) {
+        // 只读文件：允许读与执行位查询，禁止写
+        if mask & libc::W_OK != 0 {
+            reply.error(libc::EROFS);
+        } else if content_for(ino).is_none() && !is_dir(ino) {
+            reply.error(libc::ENOENT);
+        } else {
+            reply.ok();
+        }
+    }
+
+    fn opendir(&mut self, _req: &Request<'_>, ino: u64, _flags: i32, reply: ReplyOpen) {
+        if is_dir(ino) {
+            reply.opened(0, 0);
+        } else {
+            reply.error(libc::ENOTDIR);
+        }
+    }
+
+    fn releasedir(&mut self, _req: &Request<'_>, _ino: u64, _fh: u64, _flags: i32, reply: fuser::ReplyEmpty) {
+        reply.ok();
+    }
+
     fn read(
         &mut self,
         _req: &Request<'_>,

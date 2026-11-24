@@ -32,6 +32,11 @@ COPY guest/collect.sh /usr/local/lib/ai-ci/collect.sh
 # /ai 读写插件（dsh 侧胶水）。Phase 1 用它证明「Agent 进程能通过 /ai 读写系统」
 COPY plugin-fuse-os/ /usr/local/lib/ai-host/plugin-fuse-os/
 
+# Node 24 + @deepseek-ai/dsh（锁版本，见 docs/BUILD-ENV.md）与 dsh-daemon 桥接脚本
+COPY node/ /opt/node/
+COPY dsh/ /opt/dsh/
+COPY dsh-daemon/ /usr/local/lib/ai-host/dsh-daemon/
+
 RUN set -eux; \
     chmod 0755 /usr/local/lib/ai-ci/collect.sh; \
     mkdir -p /etc/systemd/system/multi-user.target.wants; \
@@ -44,6 +49,11 @@ RUN set -eux; \
     rm -f /tmp/artifacts.tar; \
     ln -sf /etc/systemd/system/ai-fused.service \
            /etc/systemd/system/multi-user.target.wants/ai-fused.service; \
+    ln -sf /etc/systemd/system/dsh-daemon.service \
+           /etc/systemd/system/multi-user.target.wants/dsh-daemon.service; \
+    chmod 0755 /usr/local/lib/ai-host/dsh-daemon/run.sh; \
+    ln -sf /opt/dsh/node_modules/.bin/dsh /usr/local/bin/dsh; \
+    printf 'export PATH=/opt/node/bin:$PATH\n' > /etc/profile.d/dsh.sh; \
     # 采集探针由 timer 在开机完成后触发，绝不挂进开机事务
     ln -sf /etc/systemd/system/ai-ci-collect.timer \
            /etc/systemd/system/timers.target.wants/ai-ci-collect.timer; \

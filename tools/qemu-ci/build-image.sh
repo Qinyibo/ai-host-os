@@ -143,6 +143,18 @@ cp -r "$REPO/os-image/sysctl.d" "$CTX/sysctl.d"
 cp -r "$REPO/os-image/systemd" "$CTX/systemd"
 cp -r "$QCI/guest" "$CTX/guest"
 cp -r "$REPO/services/dsh-plugins/plugin-fuse-os" "$CTX/plugin-fuse-os"
+cp -r "$REPO/services/dsh-plugins/dsh-daemon" "$CTX/dsh-daemon"
+
+# Node 24 + @deepseek-ai/dsh：由 tools/qemu-ci/prepare-dsh.sh 预置在 artifacts 里
+for d in node dsh; do
+  if [ -d "$WORK/artifacts/$d" ]; then
+    log "打包 $d 到镜像上下文（$(du -sh "$WORK/artifacts/$d" | cut -f1)）"
+    cp -a "$WORK/artifacts/$d" "$CTX/$d"
+  else
+    log "警告：缺少 $WORK/artifacts/$d，镜像里不会有 dsh"
+    mkdir -p "$CTX/$d"
+  fi
+done
 
 # ai-fused 二进制：cargo build 的产物（没有就打个空 tar，镜像照样能构建）
 AI_FUSED_BIN="${AI_FUSED_BIN:-$WORK/artifacts/rust-target/release/ai-fused}"

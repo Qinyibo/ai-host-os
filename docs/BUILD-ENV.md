@@ -33,6 +33,9 @@ wsl -d ai-host-build -- bash /mnt/d/AI-Host-OS/tools/qemu-ci/env-report.sh
 | sgdisk | GPT fdisk 1.0.10 |
 | losetup | util-linux 2.39.3 |
 | OVMF | `/usr/share/OVMF/OVMF_CODE_4M.fd` + `OVMF_VARS_4M.fd`（edk2 4MB 变体） |
+| Node.js | v24.22.3（nodejs.org 官方 linux-x64 tarball，`tools/qemu-ci/prepare-dsh.sh` 预置） |
+| @deepseek-ai/dsh | **0.2.2-rc.5**（锁版本；engines `node >=24.9.0`，671 个包，1.3GB） |
+| bootc（spike 用） | 1.8.0（`quay.io/fedora/fedora-bootc:41`） |
 
 ## 虚拟化与存储
 

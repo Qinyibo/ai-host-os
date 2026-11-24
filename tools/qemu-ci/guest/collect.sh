@@ -44,6 +44,13 @@ echo "boot_id=$(cat /proc/sys/kernel/random/boot_id)"
 hr; echo "## free -m (baseline, 空载)"
 free -m 2>&1 || true
 
+# 等 udev coldplug 收尾再采一次：开机 3s 时还有 7-8 个 udev-worker 在跑（每个 ~5MB），
+# 那不是稳态，不能算进"空载"。
+udevadm settle --timeout=15 2>/dev/null || true
+sleep 2
+hr; echo "## free -m (idle, udev 已 settle)"
+free -m 2>&1 || true
+
 hr; echo "## systemd-analyze"
 systemd-analyze 2>&1 || true
 
@@ -155,15 +162,87 @@ echo "proc_count=$(ls -d /proc/[0-9]* 2>/dev/null | wc -l)"
 
 hr; echo "## meminfo breakdown"
 for k in MemTotal MemFree MemAvailable Buffers Cached Slab SReclaimable SUnreclaim \
-         PageTables KernelStack Shmem ZramUsed; do
+         PageTables KernelStack Shmem ZramUsed SwapTotal; do
   awk -v key="$k:" '$1==key{printf "%s_mb=%d\n", key, $2/1024}' /proc/meminfo
 done
 
+hr; echo "## memory audit (top RSS)"
+# 找谁在吃内存：前 12 个进程的 RSS
+for d in /proc/[0-9]*; do
+  pid=${d#/proc/}
+  [ -r "$d/status" ] || continue
+  rss=$(awk '/^VmRSS:/{print $2}' "$d/status" 2>/dev/null)
+  name=$(awk -F'\t' '/^Name:/{print $2}' "$d/status" 2>/dev/null)
+  [ -n "${rss:-}" ] && echo "${rss:-0} $pid $name"
+done | sort -rn | head -12 | while read -r kb pid name; do
+  echo "rss_kb=$kb pid=$pid name=$name"
+done
+
+hr; echo "## slab top"
+if command -v slabtop >/dev/null 2>&1; then
+  slabtop -o -s c 2>/dev/null | head -8
+else
+  grep -E '^(Slab|SReclaimable|SUnreclaim)' /proc/meminfo
+fi
+
+hr; echo "## df -h"
+df -h 2>&1 | head -12
+
+hr; echo "## lsmod"
+lsmod 2>/dev/null | head -25 || true
+echo "module_count=$(lsmod 2>/dev/null | tail -n +2 | wc -l)"
+
+
+hr; echo "## dsh (DeepSeek Harness) 探针"
+DSH_BIN=/opt/dsh/node_modules/.bin/dsh
+export PATH=/opt/node/bin:$PATH
+if [ -x "$DSH_BIN" ]; then
+  echo "node=$(node --version 2>&1)"
+  echo "dsh_version=$("$DSH_BIN" --version 2>&1 | head -1)"
+  dump_lines=$(timeout 90 "$DSH_BIN" --profile headless --dump-config 2>/dev/null | wc -l)
+  echo "dsh_dump_config_lines=$dump_lines"
+  echo "dsh_daemon_active=$(systemctl is-active dsh-daemon 2>&1)"
+  journalctl -u dsh-daemon -b --no-pager -o cat 2>/dev/null | tail -5 || true
+  # 无凭证时也要量出 dsh 进程的真实常驻内存：起一次 headless，3s 后采样 RSS
+  if [ -z "${DEEPSEEK_API_KEY:-}" ]; then
+    DSH_HOME=/var/lib/ai-host/dsh/home "$DSH_BIN" --profile headless --json "read /ai/system/info" \
+      >/tmp/dsh-run.out 2>/tmp/dsh-run.err &
+    DSH_PID=$!
+    # 进程可能 1s 内就因为缺凭证退出，所以轮询取峰值 RSS
+    dsh_rss=0
+    for _ in $(seq 1 20); do
+      v=$(awk '/^VmRSS:/{printf "%d", $2/1024}' "/proc/$DSH_PID/status" 2>/dev/null || echo 0)
+      [ "${v:-0}" -gt "$dsh_rss" ] && dsh_rss=$v
+      kill -0 "$DSH_PID" 2>/dev/null || break
+      sleep 0.2
+    done
+    echo "dsh_process_peak_rss_mb=$dsh_rss（无凭证，任务不会完成，只量内存）"
+    kill "$DSH_PID" 2>/dev/null || true
+    wait "$DSH_PID" 2>/dev/null || true
+    echo "dsh_run_err_tail=$(tail -2 /tmp/dsh-run.err 2>/dev/null | tr '\n' '|')"
+  else
+    echo "DEEPSEEK_API_KEY=set（真实任务路径可跑）"
+  fi
+else
+  echo "dsh 未安装"
+fi
 
 hr; echo "## agent plugin smoke (node ↔ /ai)"
 if command -v node >/dev/null 2>&1; then
   echo "node=$(node --version 2>&1)"
-  AI_ROOT=/ai node /usr/local/lib/ai-host/plugin-fuse-os/smoke.mjs 2>&1 | tail -30 || true
+  AI_ROOT=/ai node /usr/local/lib/ai-host/plugin-fuse-os/smoke.mjs >/tmp/smoke.out 2>&1 &
+  SMOKE_PID=$!
+  node_rss=0
+  for _ in $(seq 1 15); do
+    v=$(awk '/^VmRSS:/{printf "%d", $2/1024}' "/proc/$SMOKE_PID/status" 2>/dev/null || echo 0)
+    [ "${v:-0}" -gt "$node_rss" ] && node_rss=$v
+    kill -0 "$SMOKE_PID" 2>/dev/null || break
+    sleep 0.2
+  done
+  echo "node_agent_process_peak_rss_mb=${node_rss:-0}"
+  wait $SMOKE_PID
+  echo "node_agent_exit=$?"
+  tail -30 /tmp/smoke.out || true
 else
   echo "node 未安装，跳过"
 fi

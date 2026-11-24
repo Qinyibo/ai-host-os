@@ -18,7 +18,7 @@ export SUITE="${SUITE:-noble}"
 export MIRROR="${MIRROR:-http://mirrors.huaweicloud.com/ubuntu}"
 export IMAGE_TAG="${IMAGE_TAG:-ai-host-os:ci}"
 export DISK_IMG="${DISK_IMG:-$IMAGES/ai-host-os-ci.img}"
-export DISK_SIZE="${DISK_SIZE:-4G}"
+export DISK_SIZE="${DISK_SIZE:-6G}"
 export ESP_SIZE_MB="${ESP_SIZE_MB:-512}"
 export BASE_TAR="${BASE_TAR:-$CACHE/rootfs-${SUITE}-base.tar}"
 
