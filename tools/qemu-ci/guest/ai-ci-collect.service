@@ -1,12 +1,13 @@
 [Unit]
 Description=AI Host OS CI collector (抓指标 → 打串口 → 自动关机)
 # 不能挂进开机事务：否则 systemd-analyze 永远报 "Bootup is not yet finished"。
-# 由 ai-ci-collect.timer 在开机完成后 3s 触发。
+# Type=simple：一启动就算 active，开机事务立刻能完成，脚本在后台继续采集。
 
 [Service]
-Type=oneshot
-RemainAfterExit=yes
+Type=simple
 TimeoutStartSec=600
+# 放进 ai-core.slice：证明资源树生效，也避免空 slice 被 systemd 回收
+Slice=ai-core.slice
 ExecStart=/usr/local/lib/ai-ci/collect.sh
 StandardOutput=journal+console
 StandardError=journal+console

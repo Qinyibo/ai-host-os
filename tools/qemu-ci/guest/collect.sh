@@ -17,6 +17,18 @@ for _ in $(seq 1 50); do
   sleep 0.2
 done
 
+# 固件耗时只有 efivarfs 可读时才拿得到；systemd 在某些镜像里不会自动挂
+mountpoint -q /sys/firmware/efi/efivars 2>/dev/null || \
+  mount -t efivarfs efivarfs /sys/firmware/efi/efivars 2>/dev/null || true
+
+# 空 slice 会被 systemd 自动回收；起两个临时 sleep 单元把 ai-ui / ai-browser 撑住，
+# 这样 memory.max / memory.current 才有真实数据（不是业务实现，只是资源树自检）。
+for s in ai-ui ai-browser; do
+  systemd-run --slice="$s.slice" --unit="ai-ci-probe-${s//-/_}" --quiet --collect \
+    /bin/sleep 25 >/dev/null 2>&1 || true
+done
+sleep 0.5
+
 hr() { printf '%s\n' "------------------------------------------------------------"; }
 
 echo "===AI_CI_REPORT_BEGIN==="
@@ -31,6 +43,13 @@ systemd-analyze 2>&1 || true
 hr; echo "## systemd-analyze blame (top 10)"
 systemd-analyze blame 2>&1 | head -10 || true
 
+hr; echo "## firmware / efi"
+echo "efi_dir=$(ls /sys/firmware/efi 2>/dev/null | tr '\n' ' ')"
+echo "efivars_count=$(ls /sys/firmware/efi/efivars 2>/dev/null | wc -l)"
+for v in LoaderTimeInitUSec LoaderTimeExecUSec LoaderInfo; do
+  echo "$v=$(cat /sys/firmware/efi/efivars/$v-4a67b082-0a4c-41cf-b6c7-440b29bb8c4f 2>/dev/null | tr -d '\0' | cut -c1-60)"
+done
+
 hr; echo "## free -m"
 free -m 2>&1 || true
 
@@ -39,7 +58,8 @@ cat /proc/swaps 2>&1 || true
 
 hr; echo "## journald errors (this boot, priority<=err)"
 journalctl -b -p err --no-pager -o short-iso 2>&1 | tail -50 || true
-echo "journal_err_lines=$(journalctl -b -p err --no-pager 2>/dev/null | wc -l)"
+ERRN=$(journalctl -b -p err --no-pager 2>/dev/null | grep -v -- '-- No entries --' | grep -c . || true)
+echo "journal_err_lines=${ERRN:-0}"
 
 hr; echo "## failed units"
 systemctl --failed --no-legend --no-pager 2>&1 || true
@@ -48,10 +68,16 @@ hr; echo "## cgroups v2 slices"
 systemd-cgls --no-pager -l 2>&1 | head -40 || true
 
 hr; echo "## memory cgroup limits"
+echo "cgroup_type=$(stat -fc %T /sys/fs/cgroup 2>&1)"
+echo "cgroup_controllers=$(cat /sys/fs/cgroup/cgroup.controllers 2>/dev/null || echo n/a)"
+# ai-core.slice 会自动挂在父 slice ai.slice 下面，先试平层再试嵌套
+cg_read() { # $1=slice $2=file
+  local p="/sys/fs/cgroup/$1/$2"
+  [ -e "$p" ] || p="/sys/fs/cgroup/ai.slice/$1/$2"
+  cat "$p" 2>/dev/null || echo absent
+}
 for s in ai-core.slice ai-ui.slice ai-browser.slice; do
-  printf '%-16s max=%-10s current=%s\n' "$s" \
-    "$(cat "/sys/fs/cgroup/$s/memory.max" 2>/dev/null || echo absent)" \
-    "$(cat "/sys/fs/cgroup/$s/memory.current" 2>/dev/null || echo absent)"
+  printf '%-16s max=%-10s current=%s\n' "$s" "$(cg_read "$s" memory.max)" "$(cg_read "$s" memory.current)"
 done
 
 hr; echo "## block devices"
@@ -92,6 +118,12 @@ BOOT_TXT=$(systemd-analyze 2>/dev/null | tr '\n' '|')
 
 echo "===AI_CI_READY==="
 sleep "$HOLD"
+
+# 收掉临时探针
+for s in ai-ui ai-browser; do
+  systemctl stop "ai-ci-probe-${s//-/_}.service" >/dev/null 2>&1 || true
+done
+
 sync
 echo "===AI_CI_POWEROFF==="
 systemctl poweroff --no-block 2>/dev/null || poweroff -f

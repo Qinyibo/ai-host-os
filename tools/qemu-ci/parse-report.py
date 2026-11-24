@@ -93,11 +93,25 @@ def main() -> int:
         if line.startswith("journal_err_lines="):
             metrics["journal_err_lines"] = int(line.split("=", 1)[1])
     jlines = [ln for ln in sec.get("journald errors (this boot, priority<=err)", [])
-              if ln and not ln.startswith("journal_err_lines=")]
+              if ln.strip() and not ln.startswith("journal_err_lines=")
+              and not re.fullmatch(r"-{5,}", ln.strip())]
     metrics["journal_err_sample"] = jlines[:10]
 
+    # ---- firmware / efi ----
+    fw = {}
+    for line in sec.get("firmware / efi", []):
+        if "=" in line:
+            k, v = line.split("=", 1)
+            fw[k.strip()] = v.strip()
+    metrics["firmware"] = fw
+
     # ---- failed units ----
-    failed = [ln.strip() for ln in sec.get("failed units", []) if ln.strip()]
+    failed = []
+    for ln in sec.get("failed units", []):
+        s = ln.strip()
+        if not s or re.fullmatch(r"-{5,}", s) or s.startswith("0 loaded"):
+            continue
+        failed.append(s)
     metrics["failed_units"] = failed
 
     # ---- slices ----
@@ -152,11 +166,15 @@ def main() -> int:
         "",
         "| 阶段 | 秒 |",
         "| --- | --- |",
-        f"| firmware (OVMF) | {bb.get('firmware_s', '-')} |",
-        f"| loader (systemd-boot) | {bb.get('loader_s', '-')} |",
-        f"| kernel | {bb.get('kernel_s', '-')} |",
-        f"| userspace (systemd) | {bb.get('userspace_s', '-')} |",
-        f"| **合计** | **{bb.get('total_s', '-')}** |",
+        f"| firmware (OVMF) | {bb.get('firmware_s') if bb.get('firmware_s') is not None else '-'} |",
+        f"| loader (systemd-boot) | {bb.get('loader_s') if bb.get('loader_s') is not None else '-'} |",
+        f"| kernel | {bb.get('kernel_s') if bb.get('kernel_s') is not None else '-'} |",
+        f"| userspace (systemd) | {bb.get('userspace_s') if bb.get('userspace_s') is not None else '-'} |",
+        f"| **合计** | **{bb.get('total_s') if bb.get('total_s') is not None else '-'}** |",
+        "",
+        "> firmware / loader 两段在 OVMF + systemd-boot 组合下取不到（efivars 里没有 "
+        "`LoaderTimeInitUSec`），因此合计只含 kernel + userspace；宿主侧从 QEMU 启动到探针就绪的"
+        f"实际耗时见 `qemu-meta.json`（本次 {metrics.get('wall_to_ready_s', '?')}s，含 3s timer 延迟）。",
         "",
         "## 内存",
         "",

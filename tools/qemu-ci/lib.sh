@@ -13,7 +13,9 @@ export QCI="$REPO/tools/qemu-ci"
 
 # 基础镜像参数（换发行版时改这里）
 export SUITE="${SUITE:-noble}"
-export MIRROR="${MIRROR:-http://archive.ubuntu.com/ubuntu}"
+# 实测：archive.ubuntu.com ≈ 43 KB/s（不可用）；华为云 44 MB/s、阿里云 22 MB/s、USTC 8 MB/s。
+# 用 http：minbase rootfs 里没有 ca-certificates，https 会在 chroot 阶段证书校验失败。
+export MIRROR="${MIRROR:-http://mirrors.huaweicloud.com/ubuntu}"
 export IMAGE_TAG="${IMAGE_TAG:-ai-host-os:ci}"
 export DISK_IMG="${DISK_IMG:-$IMAGES/ai-host-os-ci.img}"
 export DISK_SIZE="${DISK_SIZE:-4G}"

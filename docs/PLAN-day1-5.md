@@ -59,6 +59,11 @@
 Phase 1 DoD（RFC §9.2）对照：QEMU 4GB ≤5s 开机、无头空载 ≤280MB、`dsh` 能读写 `/ai/system/info`。
 本仓库 `out/<run-id>/summary.md` 的 KPI 表就是这三条的验收证据。
 
+**当前实测（run `20261124T223440`，详见 `docs/RUN-REPORT.md`）**：
+开机 2.070s（kernel 1.311s + userspace 759ms）、空载内存 269MB、zram swap 3909MB、
+journald 错误 0 行、三棵 cgroup slice 限额全部生效。前两条 Phase 1 KPI 已在 QEMU 内达标，
+待补的是 `ai-fused` + `dsh` 连通（3.1–3.4）。
+
 ## 4. 待拍板（RFC §10.2，需要用户决定，下列不自行改方向）
 
 | # | 决策 | 现状/阻塞 | 建议 |

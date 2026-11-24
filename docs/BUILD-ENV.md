@@ -47,13 +47,25 @@ wsl -d ai-host-build -- bash /mnt/d/AI-Host-OS/tools/qemu-ci/env-report.sh
 
 | 目标 | 结果 |
 | --- | --- |
-| `archive.ubuntu.com:80` | 可访问，但大包速率不稳定（475MB 的 linux-firmware 实测 ~45 KB/s） |
+| `archive.ubuntu.com:80` | 可访问但极慢：实测 **43.6 KB/s**（475MB 的 linux-firmware 要下 25 分钟且超时失败） |
 | `registry-1.docker.io:443` | **不可达**（`dial tcp ... i/o timeout`），`podman pull` 失败 |
-| DNS | 解析 docker.io 得到的是异常地址，拉镜像这条路直接放弃 |
+| DNS | 解析 docker.io 得到异常地址，拉镜像这条路直接放弃 |
 
-**结论**：镜像构建走 `debootstrap`（Ubuntu 归档）+ `podman build FROM scratch`（离线），
-不依赖任何容器 registry。以后能访问 quay.io 时只需把 `os-image/Containerfile` 的 `FROM` 换成
-`quay.io/fedora/fedora-bootc:<ver>`，下层脚本不变。
+测速命令：`bash tools/qemu-ci/speedtest-mirrors.sh`（12 秒窗口，实测值）
+
+| 镜像源 | 速率 |
+| --- | --- |
+| `mirrors.huaweicloud.com` | **43.98 MB/s** ← 默认使用 |
+| `mirrors.aliyun.com` | 22.51 MB/s |
+| `mirrors.ustc.edu.cn` | 8.53 MB/s |
+| `mirrors.tuna.tsinghua.edu.cn` | 403（pool 路径被拒） |
+| `mirrors.bfsu.edu.cn` | 403 |
+
+**结论**：
+1. 镜像构建走 `debootstrap`（华为云镜像）+ `podman build FROM scratch`（离线），不依赖任何容器 registry。
+2. 镜像源用 **http**：minbase rootfs 里没有 `ca-certificates`，https 会在 chroot 阶段证书校验失败。
+3. 以后能访问 quay.io 时只需把 `os-image/Containerfile` 的 `FROM` 换成
+   `quay.io/fedora/fedora-bootc:<ver>`，下层脚本不变。
 
 ## 安装命令（可复现）
 

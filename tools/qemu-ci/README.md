@@ -37,7 +37,9 @@ journald err / cgroup 限额 / 控制台截屏 → 解析成 metrics.json + summ
    `systemd-analyze` 永远回 "Bootup is not yet finished"。
 4. **两层 rootfs 缓存**：`minbase` 一次联网；内核/配置改动用 `PROVISION_VER` 触发重建，
    不必重新下 300MB。
-5. **失败可诊断**：任一步失败都保留 `serial.log` / `qemu.stdout.log` / `build.txt`，
+5. **镜像源可换**：默认 `http://mirrors.huaweicloud.com/ubuntu`（实测 44 MB/s）；
+   `MIRROR=https://...` 可覆盖。官方 `archive.ubuntu.com` 只有 43 KB/s，别用。
+6. **失败可诊断**：任一步失败都保留 `serial.log` / `qemu.stdout.log` / `build.txt`，
    AI 直接读就能定位。
 
 ## 常用变体

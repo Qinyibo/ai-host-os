@@ -77,6 +77,11 @@ else
   tar -xpf "$BASE_TAR" -C "$CHROOT" --numeric-owner --xattrs --xattrs-include='*'
 
   cp /etc/resolv.conf "$CHROOT/etc/resolv.conf"
+  # debootstrap 写的是官方源；chroot 里换成 MIRROR（本机实测华为云 ~44MB/s）
+  if [ -f "$CHROOT/etc/apt/sources.list" ]; then
+    sed -i -E "s#https?://[a-z.]*archive\.ubuntu\.com/ubuntu#${MIRROR}#g; s#https?://security\.ubuntu\.com/ubuntu#${MIRROR}#g" \
+      "$CHROOT/etc/apt/sources.list"
+  fi
   mount --bind /dev "$CHROOT/dev"
   mount --bind /dev/pts "$CHROOT/dev/pts"
   mount -t proc proc "$CHROOT/proc"
