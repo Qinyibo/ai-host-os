@@ -231,3 +231,21 @@
   （`AI_SNAPSHOT_BACKEND=tar` 已可切换；数据卷脚本的 qgroup/子卷是可选层，不阻塞开机）。
   不需要重新设计，只是换挂载/后端开关。这个决定因此是可逆让步，不是一次性放弃 280 门槛。
 - **状态**：已定（本条必须与 RFC 原文差异一起对外说明，不能只改 CI 数字）
+
+## D18. 显示栈：QEMU 无 GL，合成器 spike 结论是「软件 dumb buffer 可行、wlroots/Smithay 的 EGL 路径不可用」
+
+- **RFC**：§6 要求 Phase 3 合成器在 DRM/KMS 上直接渲染桌面 shell。
+- **实测**：
+  - `-device virtio-gpu-pci` 下 DRM/KMS 正常（`/dev/dri/card0/1`、`renderD128`、`Virtual-1 connected`），
+    直接写 `/dev/fb0`（1280×800×32）后 QMP 截图中心像素 = 写入色，**纯软件写屏可用**；
+  - 但这台 QEMU **未编译 OpenGL**：`virtio-gpu-gl-pci` 报 `opengl is not available`，
+    `gl=on` 属性不存在；guest 无 `virtio_gpu_dri.so`，EGL `DRI2: failed to create screen`；
+  - `cage`（wlroots 0.17，DRM 后端只支持 GLES2）因此 `Failed to create DRM backend`，
+    Chromium 进程能起但没有输出，截图全黑；
+  - Smithay 的 DRM 合成器默认同样走 GBM+EGL，未能在本次 spike 内跑通（pixman renderer 未验证）。
+- **现在**：图形路径独立 VM `tools/qemu-ci/display-spike.sh`（不碰无头 CI）；
+  软件合成路径用 `tools/qemu-ci/display-software-probe.py` 验证（纯色 + 点阵文字上屏）。
+- **回退条件**：① 宿主 QEMU 带 OpenGL/virgl 后重跑 cage 与 Smithay（优先）；
+  ② 若拿不到 GL，则自研纯软件合成器（dumb buffer），Web 内容需另做 SHM 路径。
+- **证据**：`docs/spikes/display.md`、`docs/evidence/disp-{A,B,C}-*.png`
+- **状态**：已定（spike 结论，不含成品实现）
