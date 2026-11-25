@@ -1,0 +1,276 @@
+#!/usr/bin/env node
+// ai-browserd —— 共享 Chromium + CDP 多空间调度（稳定优先版）
+//
+// 稳定性约束（CI 断言对应）：
+//   - 所有 CDP 调用硬超时（默认 30s），超时即明确失败，不无限等待
+//   - 队列任务先 rename 成 .processing 再处理；崩溃重启后自动 requeue，不静默丢
+//   - evict 前原子落盘 storageState（tmp+rename）；restore 可把 cookie 会话恢复
+//   - 任何失败写审计 /var/lib/ai-host/audit/events.jsonl
+import { spawn } from "node:child_process";
+import http from "node:http";
+import fs from "node:fs";
+import path from "node:path";
+import crypto from "node:crypto";
+
+const STATE = process.env.BROWSER_STATE ?? "/var/lib/ai-host/browser";
+const QUEUE = path.join(STATE, "queue");
+const SPACES = path.join(STATE, "spaces");
+const AUDIT = process.env.BROWSER_AUDIT ?? "/var/lib/ai-host/audit/events.jsonl";
+const PORT = Number(process.env.CDP_PORT ?? 9334);
+const CHROME = process.env.CHROME ?? "/opt/chromium/chrome-linux/headless_shell";
+const USER_DIR = process.env.CHROME_PROFILE ?? "/var/lib/ai-host/browser/profile";
+const POLL_MS = Number(process.env.POLL_MS ?? 500);
+const CDP_TIMEOUT_MS = Number(process.env.CDP_TIMEOUT_MS ?? 30000);
+
+for (const d of [STATE, QUEUE, SPACES, path.dirname(AUDIT)]) fs.mkdirSync(d, { recursive: true });
+
+const log = (...a) => console.log(`[${new Date().toISOString()}]`, ...a);
+function audit(action, detail = {}) {
+  try {
+    fs.appendFileSync(AUDIT, JSON.stringify({
+      ts: Math.floor(Date.now() / 1000), actor: "ai-browserd", action, ...detail,
+    }) + "\n");
+  } catch { /* 审计失败不影响主流程 */ }
+}
+
+const spaces = new Map();
+let seq = 0;
+const pending = new Map();
+let ws = null;
+let child = null;
+
+function makeId(prefix) { return prefix + crypto.randomBytes(4).toString("hex"); }
+function now() { return Math.floor(Date.now() / 1000); }
+
+function writeJsonAtomic(p, doc) {
+  fs.mkdirSync(path.dirname(p), { recursive: true });
+  const tmp = `${p}.tmp-${process.pid}`;
+  fs.writeFileSync(tmp, JSON.stringify(doc, null, 2));
+  fs.renameSync(tmp, p);
+}
+
+function send(method, params = {}, sessionId) {
+  return new Promise((resolve, reject) => {
+    const id = ++seq;
+    const timer = setTimeout(() => {
+      pending.delete(id);
+      reject(new Error(`TIMEOUT ${method}`));
+    }, CDP_TIMEOUT_MS);
+    pending.set(id, (m) => {
+      clearTimeout(timer);
+      if (m.error) reject(new Error(`${method}: ${m.error.message}`));
+      else resolve(m.result);
+    });
+    try {
+      ws.send(JSON.stringify({ id, method, params, ...(sessionId ? { sessionId } : {}) }));
+    } catch (e) {
+      clearTimeout(timer);
+      pending.delete(id);
+      reject(e);
+    }
+  });
+}
+
+async function connectCdp() {
+  child = spawn(CHROME, [
+    `--remote-debugging-port=${PORT}`, `--user-data-dir=${USER_DIR}`,
+    "--no-sandbox", "--disable-gpu", "--disable-dev-shm-usage",
+    "--disable-background-networking", "--headless", "about:blank",
+  ], { stdio: ["ignore", "ignore", "pipe"] });
+  child.stderr.on("data", () => {});
+  child.on("exit", (c, s) => { log("chromium exited", c, s); audit("chromium.exit", { code: c, signal: s }); });
+
+  let version = null;
+  for (let i = 0; i < 200; i++) {
+    try { version = await (await fetch(`http://127.0.0.1:${PORT}/json/version`)).json(); break; }
+    catch { await new Promise((r) => setTimeout(r, 200)); }
+  }
+  if (!version) throw new Error("CDP 未就绪");
+  ws = new WebSocket(version.webSocketDebuggerUrl);
+  await new Promise((res, rej) => { ws.onopen = res; ws.onerror = rej; });
+  ws.onmessage = (ev) => {
+    const m = JSON.parse(ev.data);
+    if (m.id && pending.has(m.id)) { pending.get(m.id)(m); pending.delete(m.id); }
+  };
+  log("chromium ready", version.Browser);
+}
+
+function poolDoc() {
+  const all = [...spaces.values()];
+  return {
+    ts: now(),
+    active_spaces: all.filter((s) => s.state === "active-visible" || s.state === "warm-headless").length,
+    evictable_spaces: all.filter((s) => s.state === "evicted").length,
+    ram_mb: Math.round(process.memoryUsage().rss / 1048576),
+    quota: { active_max: 4, evictable_max: 15 },
+    cdn: { port: 0, endpoint: `tcp://127.0.0.1:${PORT}`, pid: process.pid },
+  };
+}
+
+function flush() {
+  writeJsonAtomic(path.join(STATE, "pool.json"), poolDoc());
+  for (const [sid, s] of spaces) {
+    writeJsonAtomic(path.join(SPACES, sid, "meta.json"), {
+      space_id: sid,
+      url: s.url,
+      title: s.title ?? "",
+      mode: s.state === "active-visible" ? "visible" : "headless",
+      owner_task_id: s.owner_task_id ?? "t01",
+      lease_id: s.lease_id,
+      state: s.state,
+      lease_expires_at: now() + 60,
+      created_at: s.created_at,
+      last_active_at: now(),
+    });
+  }
+}
+
+async function saveStorageState(sid, s) {
+  if (!s.browserContextId) return;
+  try {
+    const { cookies } = await send("Storage.getCookies", { browserContextId: s.browserContextId });
+    writeJsonAtomic(path.join(SPACES, sid, "storageState.json"), { cookies, url: s.url, saved_at: now() });
+  } catch (e) {
+    audit("space.evict.state_failed", { space_id: sid, error: e.message });
+  }
+}
+
+async function restoreStorageState(sid, s) {
+  const p = path.join(SPACES, sid, "storageState.json");
+  if (!fs.existsSync(p)) return 0;
+  try {
+    const doc = JSON.parse(fs.readFileSync(p, "utf8"));
+    if (!doc.cookies?.length) return 0;
+    await send("Storage.setCookies", { cookies: doc.cookies, browserContextId: s.browserContextId });
+    return doc.cookies.length;
+  } catch (e) {
+    audit("space.restore.state_failed", { space_id: sid, error: e.message });
+    return 0;
+  }
+}
+
+async function handleNewSpace(req) {
+  const space_id = makeId("sp_");
+  const lease_id = makeId("lease_");
+  const url = req.url ?? "about:blank";
+  const { browserContextId } = await send("Target.createBrowserContext", { disposeOnDetach: false });
+  const { targetId } = await send("Target.createTarget", { url: "about:blank", browserContextId });
+  if (url && url !== "about:blank") {
+    send("Target.attachToTarget", { targetId, flatten: true })
+      .then(({ sessionId }) => send("Page.navigate", { url }, sessionId))
+      .catch((e) => audit("space.navigate_failed", { space_id, url, error: e.message }));
+  }
+  spaces.set(space_id, {
+    lease_id, browserContextId, targetId, url,
+    state: req.mode === "visible" ? "active-visible" : "warm-headless",
+    owner_task_id: req.owner_task_id, created_at: now(), title: "",
+  });
+  flush();
+  audit("space.created", { space_id, url, mode: req.mode ?? "headless" });
+  return {
+    ok: true, space_id, lease_id, mode: req.mode ?? "headless",
+    created_at: now(), lease_expires_at: now() + 60,
+    state: spaces.get(space_id).state,
+  };
+}
+
+async function handleCtl(space_id, cmd) {
+  const s = spaces.get(space_id);
+  if (!s) return { ok: false, error: "SPACE_NOT_FOUND" };
+  switch (cmd.op) {
+    case "seed_cookie": {
+      if (!s.browserContextId) return { ok: false, error: "NO_CONTEXT" };
+      const cookie = { name: cmd.name ?? "aihost", value: cmd.value ?? "1", domain: "example.com", path: "/" };
+      try {
+        await send("Storage.setCookies", { cookies: [cookie], browserContextId: s.browserContextId });
+        return { ok: true, space_id, seeded: cookie.name };
+      } catch (e) { return { ok: false, error: e.message }; }
+    }
+    case "cookies": {
+      if (!s.browserContextId) return { ok: false, error: "EVICTED", cookies: [] };
+      try {
+        const { cookies } = await send("Storage.getCookies", { browserContextId: s.browserContextId });
+        return { ok: true, space_id, cookies: cookies.map((c) => ({ name: c.name, value: c.value })) };
+      } catch (e) { return { ok: false, error: e.message, cookies: [] }; }
+    }
+    case "evict": {
+      await saveStorageState(space_id, s);
+      if (s.browserContextId) {
+        await send("Target.disposeBrowserContext", { browserContextId: s.browserContextId }).catch(() => {});
+      }
+      s.browserContextId = null; s.targetId = null; s.state = "evicted";
+      flush();
+      audit("space.evicted", { space_id });
+      return { ok: true, space_id, state: "evicted" };
+    }
+    case "restore": {
+      if (s.state !== "evicted") return { ok: true, space_id, state: s.state, restored: 0 };
+      const { browserContextId } = await send("Target.createBrowserContext", { disposeOnDetach: false });
+      s.browserContextId = browserContextId;
+      const restored = await restoreStorageState(space_id, s);
+      const { targetId } = await send("Target.createTarget", { url: "about:blank", browserContextId });
+      s.targetId = targetId;
+      s.state = "warm-headless";
+      flush();
+      audit("space.restored", { space_id, cookies: restored });
+      return { ok: true, space_id, state: "warm-headless", restored };
+    }
+    case "close": {
+      if (s.browserContextId) {
+        await send("Target.disposeBrowserContext", { browserContextId: s.browserContextId }).catch(() => {});
+      }
+      spaces.delete(space_id);
+      flush();
+      audit("space.closed", { space_id });
+      return { ok: true, space_id, state: "closed" };
+    }
+    case "hide": s.state = "warm-headless"; flush(); return { ok: true, space_id, state: s.state };
+    case "show": s.state = "active-visible"; flush(); return { ok: true, space_id, state: s.state };
+    default: return { ok: false, error: "UNKNOWN_OP" };
+  }
+}
+
+function requeueStale() {
+  // 上次崩溃时正在处理的任务：改回 .json，保证不静默丢
+  for (const f of fs.readdirSync(QUEUE)) {
+    if (!f.endsWith(".processing")) continue;
+    const src = path.join(QUEUE, f);
+    const dst = path.join(QUEUE, f.replace(/\.processing$/, ""));
+    try { fs.renameSync(src, dst); audit("queue.requeued", { file: f }); }
+    catch { /* ignore */ }
+  }
+}
+
+async function loop() {
+  fs.mkdirSync(path.join(QUEUE, "replies"), { recursive: true });
+  for (;;) {
+    const files = fs.readdirSync(QUEUE).filter((f) => f.endsWith(".json"));
+    for (const name of files) {
+      const p = path.join(QUEUE, name);
+      const proc = p + ".processing";
+      try { fs.renameSync(p, proc); } catch { continue; }  // 已被别的实例拿走
+      let req;
+      try { req = JSON.parse(fs.readFileSync(proc, "utf8")); }
+      catch { fs.unlinkSync(proc); continue; }
+      const rid = req.request_id ?? makeId("req_");
+      try {
+        let reply;
+        if (req.kind === "new_space") reply = await handleNewSpace({ ...req, request_id: rid });
+        else if (req.kind === "ctl") reply = await handleCtl(req.space_id, req);
+        else reply = { ok: false, error: "UNKNOWN_KIND" };
+        writeJsonAtomic(path.join(QUEUE, "replies", `${rid}.json`), reply);
+      } catch (e) {
+        log("request failed", e.message);
+        audit("request.failed", { kind: req.kind, space_id: req.space_id, error: e.message });
+        writeJsonAtomic(path.join(QUEUE, "replies", `${rid}.json`), { ok: false, error: e.message });
+      }
+      try { fs.unlinkSync(proc); } catch { /* ignore */ }
+    }
+    await new Promise((r) => setTimeout(r, POLL_MS));
+  }
+}
+
+requeueStale();
+await connectCdp();
+flush();
+await loop();

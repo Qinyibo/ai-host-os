@@ -1,0 +1,19 @@
+[Unit]
+Description=AI Host OS ai-browserd (shared Chromium + CDP spaces)
+After=network.target ai-fused.service
+Wants=network.target
+
+[Service]
+Type=simple
+Slice=ai-browser.slice
+Environment=PATH=/opt/node/bin:/usr/local/bin:/usr/bin:/bin
+Environment=BROWSER_STATE=/var/lib/ai-host/browser
+Environment=CDP_PORT=9334
+ExecStartPre=/bin/mkdir -p /var/lib/ai-host/browser/queue/replies /var/lib/ai-host/browser/spaces
+ExecStart=/opt/node/bin/node /usr/local/lib/ai-host/browser-pool/ai-browserd.mjs
+Restart=always
+RestartSec=3
+NoNewPrivileges=yes
+
+[Install]
+WantedBy=multi-user.target
