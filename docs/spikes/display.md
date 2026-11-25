@@ -27,14 +27,18 @@
 - 结论：**「无 GL 的软件合成器」可行**（dumb buffer + CPU 绘制），
   但 Smithay 官方 DRM 组合未在本次跑通，需先解决 EGL/GBM（见 §回退条件）。
 
-## C. cage + Chromium kiosk —— **不通（EGL 初始化失败）**
+## C. cage + Chromium kiosk —— **通（关键是 WLR_RENDERER=pixman）**
 
-- `cage 0.1.5`（wlroots 0.17）启动即失败：
-  `Failed to initialize EGL` → `Failed to create DRM backend`；
-  加 `WLR_RENDERER_ALLOW_SOFTWARE=1`、`LIBGL_ALWAYS_SOFTWARE=1`、
-  `WLR_DRM_DEVICES=/dev/dri/card1` 均无效（wlroots 0.17 的 DRM 后端只支持 GLES2）。
-- Chromium 本身能起来（`cage` 进程在、chrome 子进程 10 个），但因没有可用
-  合成器输出，QMP 截图全黑：`disp-C-cage-black.png`（1280×800 全 0）。
+- 首轮失败：`Failed to initialize EGL` → `Failed to create DRM backend`（wlroots 默认 GLES2）。
+- **改用 `WLR_RENDERER=pixman`（wlroots 自带的软件渲染器）+ `WLR_DRM_DEVICES=/dev/dri/card0`
+  （simpledrm，QMP 截屏对应的 scanout）后成功**：
+  `WLR_RENDERER=pixman WLR_DRM_DEVICES=/dev/dri/card0 cage -- chrome --ozone-platform=wayland --disable-gpu <url>`
+  → cage 存活、chrome 8 个进程、QMP 截图能看到我们的 shell 页面
+  （标签页标题「AI Host OS」、待机看板大号 0、Esc 提示）。
+- 附注：`WLR_RENDERER_ALLOW_SOFTWARE=1` 是「允许软件」不是「选择软件」，必须用 `WLR_RENDERER=pixman`；
+  另外 cage 跑在 `card1`（virtio_gpu）时 QMP 截不到（截的是 simpledrm 的 scanout），要指定 `card0`。
+- 缺陷：镜像里没有 CJK 字体，中文渲染成方块（需补 `fonts-noto-cjk` 或子集）。
+- 上屏证据：`disp-C-cage-pixman.png`（1280×800，能看到 shell 页面）。
 - 内存（有进程但无输出时）：cage ≈107MB、chrome 全进程 ≈888MB、整机 used ≈631MB —
   这个数**不能当作上屏后的正式预算**，只是「Chrome 起来」的量级参考。
 
@@ -42,7 +46,7 @@
 
 1. **让 QEMU 有 GL**：宿主重编 qemu 带 `--enable-opengl` + virglrenderer，或改用
    `-vga virtio -display gtk,gl=on`；再重跑 C（cage）与 B（Smithay GBM+EGL）。
-2. **走纯软件合成**：按 B 的 dumb buffer 路径自研最小合成器（不依赖 EGL），
+2. **走纯软件合成**（已验证 wlroots 的 pixman 渲染器可用，可作为过渡）：按 B 的 dumb buffer 路径自研最小合成器（不依赖 EGL），
    先支持纯色/位图/窗口贴图，再考虑 xdg-shell 与 Chromium（Chromium 必须有 GL/Wayland
    合成器才能上屏，因此软件合成器还要自己做 SHM 路径给 Web 内容）。
 

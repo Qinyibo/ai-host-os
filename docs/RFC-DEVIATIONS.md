@@ -245,7 +245,11 @@
   - Smithay 的 DRM 合成器默认同样走 GBM+EGL，未能在本次 spike 内跑通（pixman renderer 未验证）。
 - **现在**：图形路径独立 VM `tools/qemu-ci/display-spike.sh`（不碰无头 CI）；
   软件合成路径用 `tools/qemu-ci/display-software-probe.py` 验证（纯色 + 点阵文字上屏）。
-- **回退条件**：① 宿主 QEMU 带 OpenGL/virgl 后重跑 cage 与 Smithay（优先）；
-  ② 若拿不到 GL，则自研纯软件合成器（dumb buffer），Web 内容需另做 SHM 路径。
+- **修正（2026-11-25 晚）**：`WLR_RENDERER=pixman` + `WLR_DRM_DEVICES=/dev/dri/card0` 下
+  **cage + Chromium 已能把我们的桌面 shell 页面上屏**（截图 `disp-C-cage-pixman.png`）。
+  所以「无 GL」不阻塞上屏，只阻塞 GL 加速路径；裁决定性为**环境缺陷，不是架构缺陷**。
+- **回退条件**：① 宿主 QEMU 带 OpenGL/virgl 后重跑 cage 与 Smithay（优先，验证 GL 路径）；
+  ② 拿不到 GL 时用 wlroots pixman 渲染器过渡（已实测可用），自研合成器亦走纯软件。
+- **真机要求**：真机有 GPU，GL/virgl 路径**必须重跑**，不能拿 QEMU 的软件渲染结果当最终结论。
 - **证据**：`docs/spikes/display.md`、`docs/evidence/disp-{A,B,C}-*.png`
 - **状态**：已定（spike 结论，不含成品实现）
