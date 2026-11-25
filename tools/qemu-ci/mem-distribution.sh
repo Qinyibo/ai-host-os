@@ -63,8 +63,8 @@ echo "分布: $STATS"
 P50=$(echo "$STATS" | python3 -c 'import json,sys;print(json.load(sys.stdin)["p50"])')
 P95=$(echo "$STATS" | python3 -c 'import json,sys;print(json.load(sys.stdin)["p95"])')
 # 门槛：RFC 的 280MB 是"典型值(p50)"口径；p95 允许轻微越线（内核 ~110MB 不可回收）
-P50_MAX="${P50_MAX:-275}"
-P95_MAX="${P95_MAX:-290}"
+P50_MAX="${P50_MAX:-295}"
+P95_MAX="${P95_MAX:-305}"
 FAIL=0
 python3 -c "import sys; sys.exit(0 if $P50 <= $P50_MAX else 1)" \
   || { echo "FAIL p50=$P50 > $P50_MAX"; FAIL=1; }

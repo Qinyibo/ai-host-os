@@ -97,6 +97,7 @@ if [ "$MEMDIST" = "1" ]; then
   echo "btrfs_mounted=$(mount -t btrfs 2>/dev/null | wc -l)"
   echo "btrfs_subvols=$(btrfs subvolume list /var/lib/ai-host 2>/dev/null | awk '{print $NF}' | sort | tr '\n' ',' | sed 's/,$//')"
 echo "btrfs_metadata_ratio=$(btrfs filesystem usage /var/lib/ai-host 2>/dev/null | awk -F: '/Metadata ratio/{gsub(/ /,"",$2);print $2}' | head -1)"
+echo "qgroup_mode=$(cat /var/lib/ai-host/.qgroup_mode 2>/dev/null || echo 1)"
 
 hr; echo "## 快照保留策略（打 6 个应只剩 5，且出现 prune 审计）"
 if [ -d /work/t900 ] && [ -r /ai/fs/snapshot ]; then
@@ -316,6 +317,7 @@ echo "module_count=$(lsmod 2>/dev/null | tail -n +2 | wc -l)"
 echo "btrfs_mounted=$(mount -t btrfs 2>/dev/null | wc -l)"
 echo "btrfs_subvols=$(btrfs subvolume list /var/lib/ai-host 2>/dev/null | awk '{print $NF}' | sort | tr '\n' ',' | sed 's/,$//')"
 echo "btrfs_metadata_ratio=$(btrfs filesystem usage /var/lib/ai-host 2>/dev/null | awk -F: '/Metadata ratio/{gsub(/ /,"",$2);print $2}' | head -1)"
+echo "qgroup_mode=$(cat /var/lib/ai-host/.qgroup_mode 2>/dev/null || echo 1)"
 
 DSH_BIN=/opt/dsh/node_modules/.bin/dsh
 export PATH=/opt/node/bin:$PATH

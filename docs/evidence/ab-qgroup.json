@@ -1,0 +1,11 @@
+{
+  "experiment": "A/B: only AI_DATA_QGROUP on/off, same image, same machine, 3 cold boots each",
+  "control": "run-qemu 4KB read-only control disk KEY=VALUE → ai-data-init.sh 读取（不改镜像内容）",
+  "A_qgroup_on": {"values": [283, 291, 292], "p50": 291.0, "min": 283, "max": 292, "qgroup_mode": "1"},
+  "B_qgroup_off": {"values": [285, 290, 298], "p50": 290.0, "min": 285, "max": 298, "qgroup_mode": "0"},
+  "delta_mb": 1.0,
+  "conclusion": "qgroup 不是 +18MB 的主因（差 1MB，噪声级）；成本来自 btrfs 内核本身（Slab 25→32MB、SUnreclaim 21→27MB，用户态 PSS 仍 20MB）",
+  "slab": {"before_btrfs": {"Slab": 25, "SUnreclaim": 21}, "after_btrfs": {"Slab": 32, "SUnreclaim": 27}},
+  "decision": "按规则 (a)：门槛上调 p50<=295 / p95<=305，并登记 D17 偏离（RFC 典型值 280 被突破）",
+  "qgroup_status": "保留（内存无差别；且能兜住绕过 FUSE 的 backend 直写，ENOSPC 实测有效）"
+}

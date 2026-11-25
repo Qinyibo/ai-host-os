@@ -20,6 +20,21 @@ DATA_LABEL=AIHOSTDATA
 
 log() { echo "ai-data: $*"; }
 
+# host → guest 控制盘（run-qemu.sh 挂的 4KB 只读小盘）：
+#   AI_DATA_QGROUP=0 关闭 qgroup（A/B 实验用），默认 1 = 现状
+AI_DATA_QGROUP="${AI_DATA_QGROUP:-}"
+for _b in /sys/block/vd*; do
+  [ -e "$_b/size" ] || continue
+  _sz=$(cat "$_b/size" 2>/dev/null || echo 0)
+  if [ "${_sz:-0}" -gt 0 ] && [ "${_sz:-0}" -le 64 ]; then
+    _ctl=$(dd if="/dev/$(basename "$_b")" bs=512 count=1 2>/dev/null | tr -d '\000' | head -c 256)
+    case "$_ctl" in *AI_DATA_QGROUP=0*) [ -n "$AI_DATA_QGROUP" ] || AI_DATA_QGROUP=0 ;; esac
+    break
+  fi
+done
+[ -n "${AI_DATA_QGROUP:-}" ] || AI_DATA_QGROUP=1
+log "qgroup 模式：AI_DATA_QGROUP=$AI_DATA_QGROUP"
+
 [ -b "$DEV" ] || { log "没有数据盘 $DEV，跳过（root 保持 ext4 单盘模式）"; exit 0; }
 # 有数据盘却没有 btrfs 能力 = 配置错误，必须 fail loud（不能静默降级成"没测 btrfs 的绿"）
 command -v mkfs.btrfs >/dev/null 2>&1 || { log "FATAL: 有数据盘 $DEV 但镜像里没有 btrfs-progs"; exit 1; }
@@ -74,9 +89,15 @@ mount -o "$OPTS,subvol=@work" "$DEV" "$WORK" || { log "@work 挂载失败"; exit
 mount -o "$OPTS,subvol=@artifacts" "$DEV" "$ART" || { log "@artifacts 挂载失败"; exit 1; }
 
 # qgroup：先开配额统计，再设上限（失败只告警，不阻塞开机）
-btrfs quota enable "$STATE" >/dev/null 2>&1 || true
-btrfs qgroup limit 2G "$WORK" >/dev/null 2>&1 || log "qgroup @work 2G 设置失败（继续）"
-btrfs qgroup limit 4G "$ART" >/dev/null 2>&1 || log "qgroup @artifacts 4G 设置失败（继续）"
+# AI_DATA_QGROUP=0 时完全不开——FUSE 层已有 200MB/2000 inode 硬配额，容量控制不靠它。
+if [ "$AI_DATA_QGROUP" = "1" ]; then
+  btrfs quota enable "$STATE" >/dev/null 2>&1 || true
+  btrfs qgroup limit 2G "$WORK" >/dev/null 2>&1 || log "qgroup @work 2G 设置失败（继续）"
+  btrfs qgroup limit 4G "$ART" >/dev/null 2>&1 || log "qgroup @artifacts 4G 设置失败（继续）"
+else
+  log "qgroup 已关闭（AI_DATA_QGROUP=0）"
+fi
+echo "$AI_DATA_QGROUP" > "$STATE/.qgroup_mode" 2>/dev/null || true
 
 mkdir -p "$WORK" "$STATE/index/spool" "$STATE/snapshots" "$ART"
 log "就绪：$(mount | grep -c " on $STATE\| on $WORK\| on $ART ") 个挂载点"

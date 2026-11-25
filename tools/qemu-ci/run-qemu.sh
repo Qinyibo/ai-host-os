@@ -75,13 +75,14 @@ QEMU_CMD=(
 )
 
 # host → guest 控制面：guest 没有 fw_cfg，也没有其它 env 通道，
-# 用一个 4KB 只读小盘传一行 "MEMDIST=1"（collect.sh 扫 size≤64 扇区的 vd* 设备来读）。
-if [ "${MEMDIST:-0}" = "1" ]; then
-  CTL="$STATE/ci-control.raw"
-  printf 'MEMDIST=1\n' >"$CTL"
-  truncate -s 4096 "$CTL"
-  QEMU_CMD+=(-drive "file=$CTL,if=virtio,format=raw,readonly=on")
-fi
+# 用一个 4KB 只读小盘传 KEY=VALUE（collect.sh / ai-data-init.sh 扫 size≤64 扇区的 vd* 读）。
+CTL="$STATE/ci-control.raw"
+{
+  printf 'MEMDIST=%s\n' "${MEMDIST:-0}"
+  printf 'AI_DATA_QGROUP=%s\n' "${AI_DATA_QGROUP:-1}"
+} >"$CTL"
+truncate -s 4096 "$CTL"
+QEMU_CMD+=(-drive "file=$CTL,if=virtio,format=raw,readonly=on")
 
 printf '%q ' "${QEMU_CMD[@]}" >"$OUTDIR/qemu.cmd.txt"
 printf '\n' >>"$OUTDIR/qemu.cmd.txt"

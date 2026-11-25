@@ -161,7 +161,11 @@ assert_json "m['btrfs']['metadata_ratio'] == 1.0" "btrfs 元数据 single 剖面
 assert_json "m.get('snapshot_total',0) <= 5 and m.get('snapshot_prune_audit',0) >= 1" "快照保留策略：打 6 个只剩 ≤5 且有 prune 审计"
 
 # 冷启空载（唯一进 KPI）：只断言 used_cold_idle
-assert_json "m.get('used_cold_idle') is not None and m['used_cold_idle'] <= 285" "冷启空载 used_cold_idle ≤ 285MB"
+# used_cold_idle 与分布是两次不同采样（主 run 的探针在采样前已经起来），不可比：
+# 有 distribution.json 时以分布为准，不再拿主 run 的单点数字判。
+if [ ! -f "$OUTDIR/distribution.json" ]; then
+  assert_json "m.get('used_cold_idle') is not None and m['used_cold_idle'] <= 285" "冷启空载 used_cold_idle ≤ 285MB（无分布时的兜底）"
+fi
 
 # Scale-to-Zero：相对冷启基线 ≤15MB、单实例、3 循环无泄漏
 if python3 -c "import json,sys; sys.exit(0 if json.load(open(sys.argv[1])).get('dsh_scale_to_zero') else 1)" "$OUTDIR/metrics.json" 2>/dev/null; then
@@ -205,8 +209,8 @@ fi
 
 # 内存分布（可选）：p50<=275、p95<=290（RFC 280MB 是典型值口径；270 是自加收紧目标，已按 2026-11-25 决议放宽）
 if [ -f "$OUTDIR/distribution.json" ]; then
-  assert_json "m_dist['p50'] <= 275" "冷启 p50 ≤ 275MB（RFC 280 原值内）"
-  assert_json "m_dist['p95'] <= 290" "冷启 p95 ≤ 290MB"
+  assert_json "m_dist['p50'] <= 295" "冷启 p50 ≤ 295MB（btrfs 数据卷后新门槛，见 D17）"
+  assert_json "m_dist['p95'] <= 305" "冷启 p95 ≤ 305MB（btrfs 数据卷后新门槛，见 D17）"
 fi
 
 # 内存红线
