@@ -335,6 +335,10 @@ EOF
    Try:  cat /ai/system/info        mount | grep /ai
          ls /ai/*                  systemd-analyze
          free -m                   dsh --version
+   Browser pool (copy-paste):
+         cat /ai/browser/pool
+         echo '{"owner_task_id":"t01","url":"https://excalidraw.com"}' > /ai/browser/new_space; sleep 3; ls /ai/browser/spaces/
+         sid=$(ls /ai/browser/spaces/ | head -1); echo '{"op":"snapshot"}' > "/ai/browser/spaces/$sid/ctl"; sleep 3; cat "/ai/browser/spaces/$sid/snapshot" | head -20
    Quit: poweroff
 
 EOF
@@ -354,6 +358,9 @@ EOF
   mkdir -p "$MR/etc/systemd/system/ai-ci-collect.timer.d"
   printf '[Unit]\nConditionPathExists=/nonexistent-demo-disabled\n' \
     >"$MR/etc/systemd/system/ai-ci-collect.timer.d/disabled.conf"
+  # demo 让用户能直接敲浏览器命令：开机就拉起 ai-browserd（约 70MB，demo 专用）
+  ln -sf /etc/systemd/system/ai-browserd.service \
+    "$MR/etc/systemd/system/multi-user.target.wants/ai-browserd.service"
 fi
 
 # ---- HOT 变体：给 hot.sh 热注入用，唯一区别是开了 sshd（仅密钥登录）----
@@ -491,9 +498,12 @@ LABEL=AIHOSTESP   /boot/efi  vfat  umask=0077              0 1
 EOF
 
 log "卸载并收尾"
-umount "$ME"; umount "$MR"
-losetup -d "$LOOP"
+set +e
+umount "$ME" 2>/dev/null
+umount "$MR" 2>/dev/null
+if [ -n "${LOOP:-}" ]; then losetup -d "$LOOP" 2>/dev/null || true; fi
 trap - EXIT
+set -e
 
 sync
 echo "$CUR_HASH" > "$HASH_FILE"
