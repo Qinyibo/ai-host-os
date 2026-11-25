@@ -1110,21 +1110,66 @@ function taskApprove(req) {
 function taskCtl(req) {
   const id = String(req.task_id || '');
   const action = String(req.action || req.op || '');
+  const actor = req.actor === 'human' ? 'human' : 'ai';
   const st = taskRead(id);
   if (!st) return { error: 'ENOENT: 任务不存在 ' + id };
   const from = st.state;
+
+  // manual 是「人占着浏览器」的独占态：AI 的任何写入都必须被拒（不是提示词劝，是硬拒）
+  if (from === 'manual' && actor !== 'human') {
+    taskAudit(id, 'denied', st.scopes, 'denied', { from, action, reason: 'manual_locked', actor });
+    return { error: 'EPERM: 任务处于 manual（人在操作），AI 必须停手（manual_locked）' };
+  }
+
   const target = (TASK_TRANSITIONS[from] || {})[action];
   if (!target) {
-    taskAudit(id, 'ctl_denied', st.scopes, 'denied', { from, action, reason: req.reason || null });
+    taskAudit(id, 'state_change_denied', st.scopes, 'denied', { from, action, reason: 'illegal_transition', actor });
     return { error: `EINVAL: 非法迁移 ${from} --${action}--> （允许：${Object.keys(TASK_TRANSITIONS[from] || {}).join('/') || '无，终态'}）` };
   }
+
+  // 接管 / 交还都是人的动作；交还还必须带 token（与接管时下发的一致）与 tab_origin
+  if (action === 'takeover') {
+    if (actor !== 'human') {
+      taskAudit(id, 'state_change_denied', st.scopes, 'denied', { from, action, reason: 'actor_not_human', actor });
+      return { error: 'EPERM: takeover 只能由人执行（actor=human）' };
+    }
+  }
+  if (action === 'handback') {
+    if (actor !== 'human') {
+      taskAudit(id, 'state_change_denied', st.scopes, 'denied', { from, action, reason: 'actor_not_human', actor });
+      return { error: 'EPERM: handback 只能由人执行（actor=human）' };
+    }
+    if (!req.token || req.token !== st.handoff_token) {
+      taskAudit(id, 'state_change_denied', st.scopes, 'denied', { from, action, reason: 'bad_handoff_token', actor });
+      return { error: 'EPERM: handback token 不匹配' };
+    }
+    if (!req.tab_origin) {
+      taskAudit(id, 'state_change_denied', st.scopes, 'denied', { from, action, reason: 'missing_tab_origin', actor });
+      return { error: 'EINVAL: handback 必须带 tab_origin（域名）' };
+    }
+  }
+
   const now = Math.floor(Date.now() / 1000);
   st.state = target;
   st.updated_at = now;
-  st.history = (st.history || []).concat([{ from, to: target, action, ts: now, actor: req.actor || 'ai', reason: req.reason || null }]).slice(-50);
+  if (action === 'takeover') {
+    st.handoff_token = crypto.randomBytes(8).toString('hex');
+    st.handoff = { taken_at: now, tab_origin: req.tab_origin || null, token_expires_at: now + 900 };
+  }
+  if (action === 'handback') {
+    st.handoff = { ...(st.handoff || {}), returned_at: now, tab_origin: req.tab_origin };
+  }
+  st.history = (st.history || []).concat([{ from, to: target, action, ts: now, actor, reason: req.reason || null }]).slice(-50);
   taskWrite(st);
-  taskAudit(id, action, st.scopes, 'ok', { from, to: target, reason: req.reason || null });
-  return { ok: true, task_id: id, from, state: target };
+  // 每次迁移都落一条状态变更（不止 approve）
+  taskAudit(id, 'state_changed', st.scopes, 'ok', {
+    from, to: target, actor, action,
+    tab_origin: req.tab_origin || null, reason: req.reason || null,
+  });
+  return {
+    ok: true, task_id: id, from, state: target,
+    ...(action === 'takeover' ? { handoff_token: st.handoff_token, tab_origin: st.handoff.tab_origin } : {}),
+  };
 }
 
 // ---------------------------------------------------------------- socket 服务

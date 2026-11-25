@@ -1,0 +1,41 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://ai-host-os.local/schemas/tasks/approve.schema.json",
+  "title": "/ai/tasks/<task_id>/approve (写)",
+  "description": "L2 人工审批（WO, L1）。必须由人带 token 执行；AI 自批（actor!=human）一律拒绝。",
+  "type": "object",
+  "required": [
+    "token"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "token": {
+      "type": "string",
+      "minLength": 8,
+      "maxLength": 64
+    },
+    "actor": {
+      "type": "string",
+      "enum": [
+        "human"
+      ],
+      "description": "固定 human；AI 不允许 approve"
+    },
+    "scopes": {
+      "type": "array",
+      "maxItems": 50,
+      "items": {
+        "type": "string",
+        "maxLength": 512
+      }
+    },
+    "tab_origin": {
+      "type": "string",
+      "maxLength": 255
+    },
+    "reason": {
+      "type": "string",
+      "maxLength": 500
+    }
+  }
+}

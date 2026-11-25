@@ -188,5 +188,111 @@
       "inodes": 1,
       "max_inodes": 2000
     }
+  },
+  {
+    "name": "tasks/new 缺 label",
+    "path": "/ai/tasks/new",
+    "side": "write",
+    "expect": "label",
+    "doc": {
+      "goal": "x"
+    }
+  },
+  {
+    "name": "tasks/new label 非法（小写）",
+    "path": "/ai/tasks/new",
+    "side": "write",
+    "expect": "does not match",
+    "doc": {
+      "label": "lower_case",
+      "goal": "x"
+    }
+  },
+  {
+    "name": "tasks/new kind 非法",
+    "path": "/ai/tasks/new",
+    "side": "write",
+    "expect": "mixed-up",
+    "doc": {
+      "label": "T",
+      "goal": "x",
+      "kind": "mixed-up"
+    }
+  },
+  {
+    "name": "tasks/ctl 缺 op",
+    "path": "/ai/tasks/{task_id}/ctl",
+    "side": "write",
+    "expect": "op",
+    "doc": {
+      "reason": "x"
+    }
+  },
+  {
+    "name": "tasks/ctl 非法 op（done→running 走 resume 之外的词）",
+    "path": "/ai/tasks/{task_id}/ctl",
+    "side": "write",
+    "expect": "resurrect",
+    "doc": {
+      "op": "resurrect"
+    }
+  },
+  {
+    "name": "tasks/ctl approve 缺 req_id",
+    "path": "/ai/tasks/{task_id}/ctl",
+    "side": "write",
+    "expect": "req_id",
+    "doc": {
+      "op": "approve"
+    }
+  },
+  {
+    "name": "tasks/approve 缺 token",
+    "path": "/ai/tasks/{task_id}/approve",
+    "side": "write",
+    "expect": "token",
+    "doc": {
+      "actor": "human"
+    }
+  },
+  {
+    "name": "tasks/approve actor=ai 自批",
+    "path": "/ai/tasks/{task_id}/approve",
+    "side": "write",
+    "expect": "human",
+    "doc": {
+      "token": "9b1ed393022fc2a7",
+      "actor": "ai"
+    }
+  },
+  {
+    "name": "tasks/status 非法 state（waiting_approval 旧态）",
+    "path": "/ai/tasks/{task_id}/status",
+    "side": "read",
+    "expect": "waiting_approval",
+    "doc": {
+      "task_id": "t01",
+      "state": "waiting_approval",
+      "step": "0/0",
+      "elapsed_sec": 0
+    }
+  },
+  {
+    "name": "tasks/summary 缺 states",
+    "path": "/ai/tasks/summary",
+    "side": "read",
+    "expect": "states",
+    "doc": {
+      "power_mode": "active",
+      "active_tasks": 0,
+      "waiting_approval": 0,
+      "browser_spaces": {
+        "active": 0,
+        "frozen": 0,
+        "ram_mb": 0
+      },
+      "headline": [],
+      "updated_at": 1795400200
+    }
   }
 ]

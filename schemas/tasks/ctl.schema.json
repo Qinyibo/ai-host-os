@@ -27,6 +27,25 @@
     "reason": {
       "type": "string",
       "maxLength": 500
+    },
+    "actor": {
+      "type": "string",
+      "enum": [
+        "human",
+        "ai"
+      ],
+      "description": "handback/takeover 必须是 human；缺省 ai"
+    },
+    "token": {
+      "type": "string",
+      "minLength": 8,
+      "maxLength": 64,
+      "description": "handback 时必填（takeover 时下发）"
+    },
+    "tab_origin": {
+      "type": "string",
+      "maxLength": 255,
+      "description": "接管/交还的域名（落审计）"
     }
   },
   "allOf": [

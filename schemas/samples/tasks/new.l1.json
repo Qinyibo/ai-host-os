@@ -1,0 +1,9 @@
+{
+  "label": "L1_READ_FILES",
+  "goal": "读取 /ai/system/info 并汇报",
+  "kind": "files",
+  "scopes": [
+    "/ai/system/info"
+  ],
+  "result_dir": "/work/t01/results"
+}

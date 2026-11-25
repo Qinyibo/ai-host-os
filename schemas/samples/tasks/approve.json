@@ -1,0 +1,8 @@
+{
+  "token": "9b1ed393022fc2a7",
+  "actor": "human",
+  "scopes": [
+    "https://shop.example.com"
+  ],
+  "tab_origin": "shop.example.com"
+}

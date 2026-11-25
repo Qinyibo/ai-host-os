@@ -1,0 +1,9 @@
+{
+  "label": "L2_BROWSER_LOGIN",
+  "goal": "登录供应商后台并导出账单",
+  "kind": "browser",
+  "scopes": [
+    "https://shop.example.com"
+  ],
+  "ttl_s": 600
+}

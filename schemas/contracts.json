@@ -86,12 +86,14 @@
       "path": "/ai/tasks/new",
       "mode": "wo",
       "level": "L1",
-      "desc": "写入任务 JSON 创建新任务，返回 task_id",
+      "desc": "写入任务 JSON 创建新任务；kind=files 且只读 scope 为 L1（自动放行），browser/shell/mixed 或 level=L2 进 waiting 待人工审批",
       "write": {
         "kind": "json",
         "schema": "tasks/new.schema.json",
         "samples": [
-          "tasks/new.json"
+          "tasks/new.json",
+          "tasks/new.l1.json",
+          "tasks/new.l2.json"
         ]
       },
       "reply": {
@@ -111,7 +113,8 @@
         "kind": "json",
         "schema": "tasks/status.schema.json",
         "samples": [
-          "tasks/status.json"
+          "tasks/status.json",
+          "tasks/status.waiting.json"
         ]
       }
     },
@@ -132,12 +135,14 @@
       "path": "/ai/tasks/{task_id}/ctl",
       "mode": "wo",
       "level": "L1",
-      "desc": "pause / resume / cancel / approve:<req_id>",
+      "desc": "pause / resume / stop / takeover / handback / complete；manual 态 AI 写入一律拒绝（manual_locked），handback 需 token + tab_origin",
       "write": {
         "kind": "json",
         "schema": "tasks/ctl.schema.json",
         "samples": [
-          "tasks/ctl.json"
+          "tasks/ctl.json",
+          "tasks/ctl.pause.json",
+          "tasks/ctl.handback.json"
         ]
       }
     },
@@ -413,6 +418,32 @@
         "schema": "files/stats.schema.json",
         "samples": [
           "files/stats.json"
+        ]
+      }
+    },
+    {
+      "path": "/ai/tasks/{task_id}/approve",
+      "mode": "wo",
+      "level": "L1",
+      "desc": "L2 人工审批：人带 token 执行，AI 自批一律拒绝",
+      "write": {
+        "kind": "json",
+        "schema": "tasks/approve.schema.json",
+        "samples": [
+          "tasks/approve.json"
+        ]
+      }
+    },
+    {
+      "path": "/ai/tasks/{task_id}/approval",
+      "mode": "ro",
+      "level": "L0",
+      "desc": "待审批单（token / scope / 过期时间），人读后决定是否批准",
+      "read": {
+        "kind": "json",
+        "schema": "tasks/approval.schema.json",
+        "samples": [
+          "tasks/approval.json"
         ]
       }
     }

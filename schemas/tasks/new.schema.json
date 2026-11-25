@@ -79,6 +79,20 @@
         "mixed"
       ],
       "default": "files"
+    },
+    "ttl_s": {
+      "type": "integer",
+      "minimum": 60,
+      "maximum": 3600,
+      "description": "L2 审批有效期（默认 600）"
+    },
+    "level": {
+      "type": "string",
+      "enum": [
+        "L1",
+        "L2"
+      ],
+      "description": "显式声明审批等级；缺省按 kind 推导"
     }
   }
 }

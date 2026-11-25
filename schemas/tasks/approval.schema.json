@@ -1,0 +1,67 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://ai-host-os.local/schemas/tasks/approval.schema.json",
+  "title": "/ai/tasks/<task_id>/approval",
+  "description": "待审批单（RO, L0）：人读 token / scope / 过期时间后决定是否批准。",
+  "type": "object",
+  "required": [
+    "task_id",
+    "state",
+    "level",
+    "approval"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "task_id": {
+      "$ref": "../ai-common.schema.json#/$defs/task_id"
+    },
+    "state": {
+      "$ref": "../ai-common.schema.json#/$defs/task_state"
+    },
+    "level": {
+      "type": "string",
+      "enum": [
+        "L1",
+        "L2"
+      ]
+    },
+    "approval": {
+      "type": [
+        "object",
+        "null"
+      ],
+      "required": [
+        "token",
+        "scopes",
+        "ttl_s",
+        "requested_at",
+        "expires_at"
+      ],
+      "additionalProperties": true,
+      "properties": {
+        "token": {
+          "type": "string",
+          "minLength": 8,
+          "maxLength": 64
+        },
+        "scopes": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "ttl_s": {
+          "type": "integer",
+          "minimum": 60,
+          "maximum": 3600
+        },
+        "requested_at": {
+          "$ref": "../ai-common.schema.json#/$defs/epoch_seconds"
+        },
+        "expires_at": {
+          "$ref": "../ai-common.schema.json#/$defs/epoch_seconds"
+        }
+      }
+    }
+  }
+}

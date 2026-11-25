@@ -1,0 +1,15 @@
+{
+  "task_id": "t01",
+  "state": "waiting",
+  "level": "L2",
+  "approval": {
+    "token": "9b1ed393022fc2a7",
+    "scopes": [
+      "https://shop.example.com"
+    ],
+    "ttl_s": 600,
+    "requested_at": 1795400200,
+    "expires_at": 1795400800,
+    "approved_at": null
+  }
+}
