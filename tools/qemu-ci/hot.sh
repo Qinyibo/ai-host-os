@@ -1,0 +1,121 @@
+#!/usr/bin/env bash
+# hot.sh —— 热注入循环：常驻 VM + rsync 改动 + 重启服务 + 冒烟断言（目标 ≤90 秒/轮）
+#
+# 用法:
+#   bash hot.sh            # 起 VM（若没跑）+ 注入 + 冒烟，打印耗时
+#   bash hot.sh --stop     # 停掉常驻 VM
+#   bash hot.sh --restart-vm
+#
+# 只走 hot 镜像（ai-host-os-hot.img），不碰 CI 镜像，不跑全量 CI。
+set -uo pipefail
+source "$(dirname "$0")/lib.sh"
+
+HOT_IMG="$IMAGES/ai-host-os-hot.img"
+STATE="$WORK/run/hot"
+SSH_KEY="$WORK/hot/id_ed25519"
+SSH_PORT="${HOT_SSH_PORT:-2222}"
+SSH="ssh -i $SSH_KEY -p $SSH_PORT -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o ConnectTimeout=5 -o LogLevel=ERROR root@127.0.0.1"
+SCP="scp -i $SSH_KEY -P $SSH_PORT -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o LogLevel=ERROR"
+
+mkdir -p "$STATE"
+
+vm_running() { [ -f "$STATE/qemu.pid" ] && kill -0 "$(cat "$STATE/qemu.pid")" 2>/dev/null; }
+
+start_vm() {
+  [ -f "$HOT_IMG" ] || die "没有 hot 镜像：HOT=1 bash build-image.sh --hot"
+  log "启动常驻 VM"
+  cp -f /usr/share/OVMF/OVMF_VARS_4M.fd "$STATE/OVMF_VARS.fd"
+  rm -f "$STATE/disk.qcow2"
+  qemu-img create -q -f qcow2 -F raw -b "$HOT_IMG" "$STATE/disk.qcow2"
+  nohup qemu-system-x86_64 \
+    -machine q35,accel=kvm -cpu host -m 4096 -smp 2 \
+    -drive if=pflash,format=raw,unit=0,readonly=on,file=/usr/share/OVMF/OVMF_CODE_4M.fd \
+    -drive if=pflash,format=raw,unit=1,file="$STATE/OVMF_VARS.fd" \
+    -drive file="$STATE/disk.qcow2",if=virtio,format=qcow2 \
+    -device virtio-vga -device virtio-rng-pci \
+    -netdev "user,id=n0,hostfwd=tcp:127.0.0.1:${SSH_PORT}-:22" -device virtio-net-pci,netdev=n0 \
+    -chardev "file,id=ser0,path=$STATE/serial.log" -serial chardev:ser0 \
+    -display none -no-reboot \
+    >"$STATE/qemu.out" 2>&1 &
+  echo $! >"$STATE/qemu.pid"
+  for _ in $(seq 1 120); do
+    $SSH true 2>/dev/null && { log "VM 就绪（ssh $SSH_PORT）"; return 0; }
+    sleep 1
+  done
+  die "VM 未在 120s 内就绪，见 $STATE/serial.log"
+}
+
+stop_vm() {
+  [ -f "$STATE/qemu.pid" ] && kill "$(cat "$STATE/qemu.pid")" 2>/dev/null
+  rm -f "$STATE/qemu.pid"
+  log "VM 已停止"
+}
+
+inject() {
+  # 只同步改动面：二进制 + 服务脚本；镜像级改动才需要重建镜像
+  local bin="$WORK/artifacts/rust-target/release/ai-fused"
+  if [ -x "$bin" ]; then
+    $SCP -q "$bin" root@127.0.0.1:/usr/local/bin/ai-fused.new && \
+    $SSH 'mv -f /usr/local/bin/ai-fused.new /usr/local/bin/ai-fused && chmod 755 /usr/local/bin/ai-fused'
+  fi
+  $SCP -q -r "$REPO/services/browser-pool" root@127.0.0.1:/usr/local/lib/ai-host/
+  $SCP -q -r "$REPO/services/dsh-plugins/dsh-daemon" root@127.0.0.1:/usr/local/lib/ai-host/dsh-daemon
+  $SCP -q -r "$REPO/services/dsh-plugins/plugin-fuse-os" root@127.0.0.1:/usr/local/lib/ai-host/
+}
+
+restart_services() {
+  # FUSE 守护换个二进制必须先卸载旧挂载，否则 mount2 失败、/ai 变 stale
+  $SSH 'systemctl stop ai-fused 2>/dev/null; umount -l /ai 2>/dev/null; systemctl daemon-reload; systemctl start ai-fused 2>/dev/null; systemctl restart ai-browserd dsh-daemon 2>/dev/null; sleep 1; systemctl is-active ai-fused'
+}
+
+smoke() {
+  $SSH bash -s <<'EOF'
+set -u
+fail=0
+check() { if eval "$2"; then echo "PASS $1"; else echo "FAIL $1"; fail=1; fi; }
+check "ai-fused active"        'systemctl is-active --quiet ai-fused'
+for _ in $(seq 1 20); do [ -s /ai/system/info ] && break; sleep 0.5; done
+check "/ai/system/info 可读"    '[ -s /ai/system/info ]'
+check "/ai/browser/pool 可读"   '[ -r /ai/browser/pool ]'
+check "写只读路径被拒"           '! (echo x > /ai/system/info) 2>/dev/null'
+check "ai-browserd active"      'systemctl is-active --quiet ai-browserd'
+# dsh-daemon 无凭证时按设计 SKIP 退出；只要求单元不是 failed
+check "dsh-daemon 未 failed"    '[ "$(systemctl show -p Result --value dsh-daemon)" != "failed" ]'
+# 开一个空间并驱逐（走真实 /ai 写入）
+echo '{"mode":"headless","url":"https://example.com"}' > /ai/browser/new_space 2>/dev/null
+sid=$(node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{try{console.log(JSON.parse(s).space_id||"")}catch{console.log("")}})' < /ai/browser/new_space)
+check "new_space 返回 space_id" '[ -n "$sid" ]'
+if [ -n "${sid:-}" ]; then
+  echo '{"op":"evict"}' > "/ai/browser/spaces/$sid/ctl" 2>/dev/null
+  sleep 1
+  st=$(node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{try{console.log(JSON.parse(s).state||"")}catch{console.log("")}})' < "/ai/browser/spaces/$sid/meta")
+  check "驱逐后 state=evicted" '[ "$st" = "evicted" ]'
+fi
+exit $fail
+EOF
+}
+
+main() {
+  local t0 t1
+  t0=$(date +%s)
+  vm_running || start_vm
+  inject
+  restart_services >/dev/null
+  local smoke_out
+  smoke_out="$(smoke)"
+  echo "$smoke_out"
+  t1=$(date +%s)
+  local secs=$((t1 - t0))
+  if echo "$smoke_out" | grep -q '^FAIL'; then
+    log "热注入完成（${secs}s），但有断言失败"
+    exit 1
+  fi
+  log "热注入 + 冒烟完成：${secs}s（目标 ≤90s）"
+  echo "$secs" >"$STATE/last-round-secs"
+}
+
+case "${1:-}" in
+  --stop) stop_vm ;;
+  --restart-vm) stop_vm; start_vm ;;
+  *) main ;;
+esac

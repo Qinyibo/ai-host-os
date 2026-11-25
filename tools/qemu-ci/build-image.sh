@@ -16,20 +16,51 @@ source "$(dirname "$0")/lib.sh"
 
 FORCE_BASE=0
 DEMO="${DEMO:-0}"
+HOT="${HOT:-0}"
 for arg in "$@"; do
   case "$arg" in
     --force-base) FORCE_BASE=1 ;;
     --demo) DEMO=1 ;;
+    --hot) HOT=1; DEMO=1 ;;
   esac
 done
 
 ensure_dirs
-# demo / 回滚演练都落成单独文件，绝不覆盖 CI 用的镜像
-if [ "$DEMO" = "1" ] && [ "${DISK_IMG##*/}" = "ai-host-os-ci.img" ]; then
+# demo / 回滚演练 / 热注入都落成单独文件，绝不覆盖 CI 用的镜像
+# 注意顺序：HOT 优先（HOT 隐含 DEMO）
+if [ "$HOT" = "1" ] && [ "${DISK_IMG##*/}" = "ai-host-os-ci.img" ]; then
+  DISK_IMG="$IMAGES/ai-host-os-hot.img"
+elif [ "$DEMO" = "1" ] && [ "${DISK_IMG##*/}" = "ai-host-os-ci.img" ]; then
   DISK_IMG="$IMAGES/ai-host-os-demo.img"
 fi
 if [ -n "${ROLLBACK_DRILL:-}" ] && [ "${DISK_IMG##*/}" = "ai-host-os-ci.img" ]; then
   DISK_IMG="$IMAGES/ai-host-os-drill.img"
+fi
+
+AI_FUSED_BIN="${AI_FUSED_BIN:-$WORK/artifacts/rust-target/release/ai-fused}"
+PROVISION_VER="${PROVISION_VER:-8}"
+
+# ---- 内容哈希缓存：输入没变就直接复用镜像，不重跑 debootstrap/podman ----
+image_inputs_hash() {
+  {
+    sha256sum "$REPO/os-image/Containerfile" 2>/dev/null
+    find "$REPO/os-image" -type f -printf '%P %s %T@\n' 2>/dev/null | sort
+    find "$REPO/services" -type f -printf '%P %s %T@\n' 2>/dev/null | sort
+    find "$REPO/crates/ai-fused" -type f -printf '%P %s %T@\n' 2>/dev/null | sort
+    find "$QCI/guest" -type f -printf '%P %s %T@\n' 2>/dev/null | sort
+    sha256sum "$QCI/build-image.sh" 2>/dev/null
+    echo "FLAGS provision=$PROVISION_VER demo=$DEMO hot=$HOT rollback=${ROLLBACK_DRILL:-none} suite=$SUITE"
+    sha256sum "$AI_FUSED_BIN" 2>/dev/null || echo "no-ai-fused-bin"
+    du -sb "$WORK/artifacts/node" "$WORK/artifacts/dsh" 2>/dev/null
+  } | sha256sum | cut -d' ' -f1
+}
+
+HASH_FILE="$IMAGES/.$(basename "$DISK_IMG").sha256"
+CUR_HASH="$(image_inputs_hash)"
+if [ -f "$DISK_IMG" ] && [ -f "$HASH_FILE" ] && [ "$(cat "$HASH_FILE")" = "$CUR_HASH" ] && [ "$FORCE_BASE" != "1" ]; then
+  log "镜像缓存命中（$CUR_HASH），复用 $DISK_IMG，跳过 debootstrap/podman"
+  echo "$DISK_IMG"
+  exit 0
 fi
 need debootstrap
 need podman
@@ -46,7 +77,7 @@ EXPORT_TAR="$WORK/build/rootfs-export.tar"
 # 两级缓存：
 #   $BASE_TAR   debootstrap 出来的纯 minbase（联网一次）
 #   $PROV_TAR   装好内核 / systemd-boot / zram 配置后的成品 rootfs
-PROVISION_VER="${PROVISION_VER:-7}"
+PROVISION_VER="${PROVISION_VER:-8}"
 BASE_TAR="$CACHE/rootfs-${SUITE}-minbase.tar"
 PROV_TAR="$CACHE/rootfs-${SUITE}-provisioned-v${PROVISION_VER}.tar"
 
@@ -116,7 +147,7 @@ else
       systemd-boot-efi initramfs-tools systemd-zram-generator \
       systemd-sysv udev dbus kmod iproute2 procps ca-certificates tzdata netbase \
       curl dnsutils libc-bin \
-      nodejs grub-efi-amd64-bin grub-common \
+      nodejs grub-efi-amd64-bin grub-common openssh-server \
       >>/tmp/chroot-apt.log 2>&1 || { tail -20 /tmp/chroot-apt.log; exit 1; }
     # Chromium（Playwright headless shell）运行库：浏览器池 spike 用
     apt-get install -y --no-install-recommends \
@@ -194,7 +225,6 @@ cp -r "$REPO/services/browser-pool" "$CTX/browser-pool"
 cp "$REPO/os-image/bin/boot-health.sh" "$CTX/boot-health.sh"
 cp -r "$REPO/tools/qemu-ci/browser-spike" "$CTX/browser-spike"
 cp "$REPO/tools/qemu-ci/net-probe.sh" "$CTX/net-probe.sh"
-cp "$REPO/tools/qemu-ci/browser-chain.sh" "$CTX/browser-chain.sh"
 cp "$REPO/tools/qemu-ci/dsh-scale-zero.sh" "$CTX/dsh-scale-zero.sh"
 # Chromium headless shell（Playwright build，BSD）：浏览器池 spike 用
 CHROME_SRC=/root/.cache/ms-playwright/chromium_headless_shell-1148/chrome-linux
@@ -326,6 +356,24 @@ EOF
     >"$MR/etc/systemd/system/ai-ci-collect.timer.d/disabled.conf"
 fi
 
+# ---- HOT 变体：给 hot.sh 热注入用，唯一区别是开了 sshd（仅密钥登录）----
+if [ "$HOT" = "1" ]; then
+  log "HOT 变体：启用 sshd（仅公钥登录）供 hot.sh rsync + 重启服务"
+  PUB="$WORK/hot/id_ed25519.pub"
+  mkdir -p "$MR/root/.ssh"
+  if [ -f "$PUB" ]; then cp -f "$PUB" "$MR/root/.ssh/authorized_keys"; fi
+  chmod 700 "$MR/root/.ssh"; chmod 600 "$MR/root/.ssh/authorized_keys" 2>/dev/null || true
+  mkdir -p "$MR/etc/ssh/sshd_config.d"
+  cat >"$MR/etc/ssh/sshd_config.d/ai-hot.conf" <<'EOF'
+PermitRootLogin prohibit-password
+PasswordAuthentication no
+PubkeyAuthentication yes
+ClientAliveInterval 15
+EOF
+  mkdir -p "$MR/etc/systemd/system/multi-user.target.wants"
+  ln -sf /usr/lib/systemd/system/ssh.service "$MR/etc/systemd/system/multi-user.target.wants/ssh.service"
+fi
+
 # ---- 内存减法（三项，限时验证用；都不碰内核）----
 # 1) 只留 tty1 getty，tty2-6 全部 mask（每个 getty 约 1-2MB，还省 fork）
 mkdir -p "$MR/etc/systemd/system"
@@ -448,5 +496,6 @@ losetup -d "$LOOP"
 trap - EXIT
 
 sync
+echo "$CUR_HASH" > "$HASH_FILE"
 log "镜像构建完成: $DISK_IMG ($(du -h --apparent-size "$DISK_IMG" | cut -f1) 表观, $(du -h "$DISK_IMG" | cut -f1) 实占)"
 echo "$DISK_IMG"

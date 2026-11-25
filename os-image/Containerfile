@@ -44,7 +44,6 @@ COPY browser-pool/ /usr/local/lib/ai-host/browser-pool/
 COPY chromium/ /opt/chromium/
 COPY browser-spike/ /usr/local/lib/ai-host/browser-spike/
 COPY net-probe.sh /usr/local/lib/ai-host/net-probe.sh
-COPY browser-chain.sh /usr/local/lib/ai-host/browser-chain.sh
 COPY dsh-scale-zero.sh /usr/local/lib/ai-host/dsh-scale-zero.sh
 
 RUN set -eux; \
