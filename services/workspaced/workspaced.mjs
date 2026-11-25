@@ -1052,15 +1052,59 @@ function taskNew(req) {
   const scopes = Array.isArray(req.scopes) ? req.scopes.slice(0, 50).map(String) : [];
   const id = newTaskId();
   const now = Math.floor(Date.now() / 1000);
+
+  // L1（只读 scope 内的文件）自动放行；L2（写 /work 外、联网、发送、promote、
+  // 浏览器/终端类）必须人工 approve —— AI 不能自己批准。
+  const l2 = req.level === 'L2' || ['browser', 'shell', 'mixed'].includes(kind);
+  const ttl = Math.max(60, Math.min(3600, Number(req.ttl_s) || 600));
   const st = {
-    task_id: id, label, state: 'running', step: '0/0', elapsed_sec: 0,
+    task_id: id, label, state: l2 ? 'waiting' : 'running', step: '0/0', elapsed_sec: 0,
     goal, scopes, result_dir: req.result_dir || `/work/${id}/results`, kind,
+    level: l2 ? 'L2' : 'L1',
+    approval: l2 ? {
+      token: crypto.randomBytes(8).toString('hex'),
+      scopes, ttl_s: ttl, requested_at: now, expires_at: now + ttl, approved_at: null,
+    } : null,
     created_at: now, updated_at: now,
-    history: [{ from: null, to: 'running', action: 'create', ts: now, actor: 'ai' }],
+    history: [{ from: null, to: l2 ? 'waiting' : 'running', action: l2 ? 'request_approval' : 'create', ts: now, actor: 'ai' }],
   };
   taskWrite(st);
-  taskAudit(id, 'create', scopes, 'ok', { state: 'running', kind });
-  return { task_id: id, created_at: now, approved: true };
+  taskAudit(id, l2 ? 'request_approval' : 'create', scopes, 'ok', { state: st.state, kind, level: st.level });
+  return { task_id: id, created_at: now, approved: !l2, req_id: l2 ? st.approval.token : undefined };
+}
+
+function taskApprove(req) {
+  const id = String(req.task_id || '');
+  const st = taskRead(id);
+  if (!st) return { error: 'ENOENT: 任务不存在 ' + id };
+  if (st.state !== 'waiting' || !st.approval) {
+    taskAudit(id, 'approve_denied', st.scopes, 'denied', { from: st.state, reason: 'not_waiting' });
+    return { error: `EINVAL: 任务不在待审批态（当前 ${st.state}）` };
+  }
+  const now = Math.floor(Date.now() / 1000);
+  if (st.approval.expires_at && now > st.approval.expires_at) {
+    taskAudit(id, 'approve_denied', st.scopes, 'denied', { reason: 'expired' });
+    return { error: 'EINVAL: 审批已过期' };
+  }
+  if (!req.token || req.token !== st.approval.token) {
+    taskAudit(id, 'approve_denied', st.scopes, 'denied', { reason: 'bad_token' });
+    return { error: 'EPERM: token 不匹配（AI 不能自己批准，必须由人带 token 批准）' };
+  }
+  if (req.actor && req.actor !== 'human') {
+    taskAudit(id, 'approve_denied', st.scopes, 'denied', { reason: 'actor_not_human' });
+    return { error: 'EPERM: approve 只能由人执行（actor=human）' };
+  }
+  st.state = 'running';
+  st.updated_at = now;
+  st.approval.approved_at = now;
+  st.approval.approved_scopes = Array.isArray(req.scopes) ? req.scopes.slice(0, 50).map(String) : st.approval.scopes;
+  st.history = (st.history || []).concat([{ from: 'waiting', to: 'running', action: 'approve', ts: now, actor: 'human', scopes: st.approval.approved_scopes }]).slice(-50);
+  taskWrite(st);
+  taskAudit(id, 'approve', st.approval.approved_scopes, 'ok', {
+    from: 'waiting', to: 'running', ttl_s: st.approval.ttl_s,
+    expires_at: st.approval.expires_at, actor: 'human',
+  });
+  return { ok: true, task_id: id, state: 'running', scopes: st.approval.approved_scopes, expires_at: st.approval.expires_at };
 }
 
 function taskCtl(req) {
@@ -1119,6 +1163,8 @@ function handleConn(raw, sock) {
       sock.end(JSON.stringify(promote(req)) + '\n');
     } else if (req.op === 'task_new') {
       sock.end(JSON.stringify(taskNew(req)) + '\n');
+    } else if (req.op === 'task_approve') {
+      sock.end(JSON.stringify(taskApprove(req)) + '\n');
     } else if (req.op === 'task_ctl') {
       sock.end(JSON.stringify(taskCtl(req)) + '\n');
     } else if (req.op === 'stats') {

@@ -14,6 +14,7 @@ MEM_MB=4096
 WITH_ROLLBACK=1
 WITH_DISTRIBUTION=0
 DIST_N=7
+ONLY=all
 while [ $# -gt 0 ]; do
   case "$1" in
     --skip-build) SKIP_BUILD=1 ;;
@@ -21,6 +22,8 @@ while [ $# -gt 0 ]; do
     --with-rollback) WITH_ROLLBACK=1 ;;
     --with-distribution) WITH_DISTRIBUTION=1 ;;
     --dist-n) DIST_N="$2"; shift ;;
+    --only) ONLY="$2"; shift ;;
+    --only=*) ONLY="${1#--only=}" ;;
     *) die "未知参数: $1" ;;
   esac
   shift
@@ -50,25 +53,45 @@ python3 "$REPO/schemas/validate.py" --negative >>"$OUTDIR/contracts.txt" 2>&1 ||
 grep -E '合计|反例合计' "$OUTDIR/contracts.txt" || true
 
 # 2) 镜像
+# 只跑 rollback / distribution 时不需要重建镜像，也不需要主 run
+if [ "$ONLY" = "rollback" ] || [ "$ONLY" = "distribution" ]; then
+  log "--only $ONLY：跳过构建与主 run，复用现有镜像"
+  SKIP_BUILD=1
+  SKIP_MAIN=1
+else
+  SKIP_MAIN=0
+fi
+# skip main run
 if [ "$SKIP_BUILD" = "1" ]; then
   log "[2/5] 跳过镜像构建（--skip-build）"
   [ -f "$DISK_IMG" ] || die "没有可用镜像: $DISK_IMG"
 else
-  log "[2/5] 构建镜像"
+  if [ "$ONLY" = "contracts" ]; then
+  log "--only contracts：契约校验完成，跳过构建/主 run/回滚/分布"
+  exit 0
+fi
+
+log "[2/5] 构建镜像"
   bash "$QCI/build-image.sh" >"$OUTDIR/build.txt" 2>&1 || { tail -30 "$OUTDIR/build.txt" >&2; die "镜像构建失败"; }
   tail -1 "$OUTDIR/build.txt"
 fi
 
-# 3) 启动 + 采集
-log "[3/5] QEMU 启动与采集"
-set +e
-bash "$QCI/run-qemu.sh" "$OUTDIR" "$MEM_MB"
-BOOT_RC=$?
-set -e
-[ "$BOOT_RC" = "0" ] || log "启动/采集返回 $BOOT_RC（继续尝试解析已有日志）"
+# 3) 启动 + 采集（--only rollback/distribution 时跳过主 run）
+STAGE_MAIN=1
+case "$ONLY" in
+  rollback|distribution) STAGE_MAIN=0 ;;
+esac
+if [ "$STAGE_MAIN" = "1" ]; then
+  log "[3/5] QEMU 启动与采集"
+  set +e
+  bash "$QCI/run-qemu.sh" "$OUTDIR" "$MEM_MB"
+  BOOT_RC=$?
+  set -e
+  [ "$BOOT_RC" = "0" ] || log "启动/采集返回 $BOOT_RC（继续尝试解析已有日志）"
+fi
 
 # 3b) 可选：GRUB 回滚演练（独立镜像，不影响本次 CI 启动）
-if [ "$WITH_ROLLBACK" = "1" ]; then
+if [ "$WITH_ROLLBACK" = "1" ] && { [ "$ONLY" = "all" ] || [ "$ONLY" = "rollback" ]; }; then
   log "[3b/5] GRUB 回滚演练（坏槽回滚 + 成功路径不回退）"
   set +e
   bash "$QCI/rollback-drill.sh" "$OUTDIR/rollback" >"$OUTDIR/rollback-drill.txt" 2>&1
@@ -81,7 +104,7 @@ if [ "$WITH_ROLLBACK" = "1" ]; then
 fi
 
 # 3c) 可选：冷启内存分布（默认 7 次），门槛 p50<=275 / p95<=290
-if [ "$WITH_DISTRIBUTION" = "1" ]; then
+if [ "$WITH_DISTRIBUTION" = "1" ] && { [ "$ONLY" = "all" ] || [ "$ONLY" = "distribution" ]; }; then
   log "[3c/5] 冷启内存分布（$DIST_N 次）"
   set +e
   bash "$QCI/mem-distribution.sh" "$DIST_N" "$OUTDIR/memdist" >"$OUTDIR/memdist.txt" 2>&1
@@ -89,6 +112,11 @@ if [ "$WITH_DISTRIBUTION" = "1" ]; then
   set -e
   [ -f "$OUTDIR/memdist/distribution.json" ] && cp -f "$OUTDIR/memdist/distribution.json" "$OUTDIR/distribution.json"
   echo "mem_distribution_rc=$DIST_RC" | tee -a "$OUTDIR/memdist.txt"
+fi
+
+if [ "$STAGE_MAIN" = "0" ]; then
+  log "--only $ONLY：完成，退出（未跑主 run，故不解析主指标）"
+  exit 0
 fi
 
 # 4) 解析

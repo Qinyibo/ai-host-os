@@ -103,12 +103,18 @@ fn is_write_entry(ino: u64) -> bool {
         || ino == FILE_PROMOTE
         || ino == FILE_TASK_NEW
         || is_task_ctl_ino(ino)
+        || is_task_approve_ino(ino)
         || is_ctl_ino(ino)
 }
 
 /// /ai/tasks/<id>/ctl（六态控制写入口）
 fn is_task_ctl_ino(ino: u64) -> bool {
     ino >= TASK_BASE && (ino - TASK_BASE) % 10 == 2
+}
+
+/// /ai/tasks/<id>/approve（L2 人工审批写入口；AI 不能自己批准）
+fn is_task_approve_ino(ino: u64) -> bool {
+    ino >= TASK_BASE && (ino - TASK_BASE) % 10 == 4
 }
 
 /// 转发给 ai-workspaced 的 fs 动作（写入口）
@@ -489,6 +495,20 @@ fn task_log_bytes(name: &str) -> Option<Vec<u8>> {
     std::fs::read(tasks_root().join(name).join("log.txt")).ok()
 }
 
+/// /ai/tasks/<id>/approval：待审批单（人读 token 后再 echo 进 approve）
+fn task_approval_bytes(name: &str) -> Option<Vec<u8>> {
+    let st = task_state_raw(name)?;
+    let mut doc = serde_json::json!({
+        "task_id": name,
+        "state": st.get("state").cloned().unwrap_or(serde_json::json!("running")),
+        "level": st.get("level").cloned().unwrap_or(serde_json::json!("L1")),
+        "approval": st.get("approval").cloned().unwrap_or(serde_json::Value::Null),
+    });
+    let mut b = serde_json::to_vec_pretty(&doc).ok()?;
+    b.push(b'\n');
+    Some(b)
+}
+
 /// 任务摘要：读 `/var/lib/ai-host/tasks/summary.json`（Phase 4 起由任务管理器写入），
 /// 没有就输出"零任务"的合法文档，保证看板永远有东西可画。
 fn tasks_summary() -> serde_json::Value {
@@ -585,6 +605,7 @@ fn content_for(ino: u64) -> Option<Vec<u8>> {
             return match kind {
                 1 => task_status_bytes(&name),
                 3 => task_log_bytes(&name).or_else(|| Some(Vec::new())),
+                5 => task_approval_bytes(&name),
                 _ => None,
             };
         }
@@ -605,6 +626,7 @@ fn reply_bytes(fs: &AiFs, ino: u64) -> Option<Vec<u8>> {
         || ino == FILE_LAST_REPLY
         || ino == FILE_TASK_NEW
         || is_task_ctl_ino(ino)
+        || is_task_approve_ino(ino)
         || is_ctl_ino(ino)
         || fs_op(ino).is_some()
     {
@@ -699,6 +721,8 @@ fn child_ino(parent: u64, name: &OsStr) -> Option<u64> {
             "status" | "state" => Some(parent + 1),
             "ctl" => Some(parent + 2),
             "log" => Some(parent + 3),
+            "approve" => Some(parent + 4),
+            "approval" => Some(parent + 5),
             _ => None,
         };
     }
@@ -1013,6 +1037,27 @@ impl Filesystem for AiFs {
             return;
         }
 
+        if is_task_approve_ino(ino) {
+            let Some((task_id, _)) = task_of_inode(ino - 4) else {
+                reply.error(libc::ENOENT);
+                return;
+            };
+            let mut doc = parsed;
+            doc["op"] = serde_json::Value::String("task_approve".into());
+            doc["task_id"] = serde_json::Value::String(task_id);
+            if doc.get("actor").is_none() {
+                doc["actor"] = serde_json::Value::String("human".into());
+            }
+            match ws_call(&doc.to_string(), Duration::from_secs(20)) {
+                Some(resp) => {
+                    *self.last_reply.lock().unwrap() = Some(resp.into_bytes());
+                    reply.written(data.len() as u32);
+                }
+                None => reply.error(libc::ETIMEDOUT),
+            }
+            return;
+        }
+
         if is_task_ctl_ino(ino) {
             let Some((task_id, _)) = task_of_inode(ino - 2) else {
                 reply.error(libc::ENOENT);
@@ -1214,6 +1259,8 @@ impl Filesystem for AiFs {
                     entries.push((ino + 1, FileType::RegularFile, "status".to_string()));
                     entries.push((ino + 2, FileType::RegularFile, "ctl".to_string()));
                     entries.push((ino + 3, FileType::RegularFile, "log".to_string()));
+                    entries.push((ino + 4, FileType::RegularFile, "approve".to_string()));
+                    entries.push((ino + 5, FileType::RegularFile, "approval".to_string()));
                 } else if ino >= SPACE_BASE && (ino - SPACE_BASE) % 10 == 0 {
                     entries.push((ino + 1, FileType::RegularFile, "meta".to_string()));
                     entries.push((ino + 2, FileType::RegularFile, "ctl".to_string()));
