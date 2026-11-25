@@ -11,31 +11,76 @@
 //! 写入面（tasks/new、action、ctl、ui/*）在 Phase 1 一律返回 EROFS，不假装支持。
 
 use std::ffi::OsStr;
+use std::path::PathBuf;
+use std::sync::Mutex;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use fuser::{
     FileAttr, FileType, Filesystem, MountOption, ReplyAttr, ReplyData, ReplyDirectory, ReplyEntry,
-    ReplyOpen, Request,
+    ReplyOpen, ReplyWrite, Request,
 };
 
 const TTL: Duration = Duration::from_secs(1);
 const BLOCK_SIZE: u32 = 512;
 
-// inode 布局：目录用 2..9，文件用 10..
+// inode 布局：目录用 2..29，静态文件用 10..21，动态空间从 1000 起（每个 10 个）
 const ROOT: u64 = 1;
 const DIR_SYSTEM: u64 = 2;
 const DIR_TASKS: u64 = 3;
 const DIR_BROWSER: u64 = 4;
 const DIR_UI: u64 = 5;
 const DIR_AUDIT: u64 = 6;
+const DIR_SPACES: u64 = 20;
 
 const FILE_INFO: u64 = 10;
 const FILE_POWER: u64 = 11;
 const FILE_NETWORK: u64 = 12;
 const FILE_SUMMARY: u64 = 13;
 const FILE_POOL: u64 = 14;
+const FILE_NEW_SPACE: u64 = 21;
+const FILE_LAST_REPLY: u64 = 22;
 
-struct AiFs;
+const SPACE_BASE: u64 = 1000;
+
+struct AiFs {
+    /// 写 /ai/browser/new_space 之后，同一路径读回执（Phase 2 最小实现）
+    last_reply: Mutex<Option<Vec<u8>>>,
+}
+
+fn browser_state() -> PathBuf {
+    PathBuf::from("/var/lib/ai-host/browser")
+}
+
+fn space_names() -> Vec<String> {
+    let mut out = Vec::new();
+    if let Ok(rd) = std::fs::read_dir(browser_state().join("spaces")) {
+        for e in rd.flatten() {
+            if e.path().is_dir() {
+                out.push(e.file_name().to_string_lossy().to_string());
+            }
+        }
+    }
+    out.sort();
+    out
+}
+
+fn space_inode(name: &str) -> Option<u64> {
+    space_names()
+        .iter()
+        .position(|n| n == name)
+        .map(|i| SPACE_BASE + (i as u64) * 10)
+}
+
+fn space_of_inode(ino: u64) -> Option<(String, u64)> {
+    if ino < SPACE_BASE {
+        return None;
+    }
+    let idx = (ino - SPACE_BASE) / 10;
+    let kind = (ino - SPACE_BASE) % 10;
+    space_names()
+        .get(idx as usize)
+        .map(|name| (name.clone(), kind))
+}
 
 fn now_secs() -> i64 {
     SystemTime::now()
@@ -330,9 +375,9 @@ fn browser_pool() -> serde_json::Value {
     serde_json::json!({
         "ts": now_secs(),
         "active_spaces": 0,
-        "frozen_spaces": 0,
+        "evictable_spaces": 0,
         "ram_mb": 0,
-        "quota": { "active_max": 4, "frozen_max": 15 },
+        "quota": { "active_max": 4, "evictable_max": 15 },
     })
 }
 
@@ -373,6 +418,9 @@ fn dir_attr(ino: u64) -> FileAttr {
 }
 
 fn file_attr(ino: u64, size: u64) -> FileAttr {
+    // 写入口（new_space / <space>/ctl）必须是可写权限，否则内核在 VFS 层就拒绝，
+    // 到不了我们的 write 回调（实测会报 ENOSYS/EPERM）。
+    let perm = if ino == FILE_NEW_SPACE || ino == FILE_LAST_REPLY || is_ctl_ino(ino) { 0o200 } else { 0o444 };
     FileAttr {
         ino,
         size,
@@ -382,7 +430,7 @@ fn file_attr(ino: u64, size: u64) -> FileAttr {
         ctime: SystemTime::now(),
         crtime: SystemTime::now(),
         kind: FileType::RegularFile,
-        perm: 0o444,
+        perm,
         nlink: 1,
         uid: 0,
         gid: 0,
@@ -402,17 +450,31 @@ const DIRS: [(u64, &str); 6] = [
 ];
 
 fn parent_of(ino: u64) -> Option<u64> {
+    if ino >= SPACE_BASE {
+        let kind = (ino - SPACE_BASE) % 10;
+        return Some(if kind == 0 { DIR_SPACES } else { ino - kind });
+    }
     Some(match ino {
-        DIR_SYSTEM | DIR_TASKS | DIR_BROWSER | DIR_UI | DIR_AUDIT => ROOT,
+        DIR_SYSTEM | DIR_TASKS | DIR_BROWSER | DIR_UI | DIR_AUDIT | DIR_SPACES => ROOT,
         FILE_INFO | FILE_POWER | FILE_NETWORK => DIR_SYSTEM,
         FILE_SUMMARY => DIR_TASKS,
-        FILE_POOL => DIR_BROWSER,
+        FILE_POOL | FILE_NEW_SPACE => DIR_BROWSER,
         _ => return None,
     })
 }
 
 fn child_ino(parent: u64, name: &OsStr) -> Option<u64> {
     let n = name.to_str()?;
+    if parent == DIR_SPACES {
+        return space_inode(n);
+    }
+    if parent >= SPACE_BASE && (parent - SPACE_BASE) % 10 == 0 {
+        return match n {
+            "meta" => Some(parent + 1),
+            "ctl" => Some(parent + 2),
+            _ => None,
+        };
+    }
     let hit = match parent {
         ROOT => match n {
             "system" => DIR_SYSTEM,
@@ -434,31 +496,84 @@ fn child_ino(parent: u64, name: &OsStr) -> Option<u64> {
         },
         DIR_BROWSER => match n {
             "pool" => FILE_POOL,
+            "new_space" => FILE_NEW_SPACE,
+            "last_reply" => FILE_LAST_REPLY,
+            "spaces" => DIR_SPACES,
             _ => 0,
         },
         _ => 0,
     };
-    if hit == 0 {
-        None
-    } else {
-        Some(hit)
-    }
+    if hit == 0 { None } else { Some(hit) }
 }
 
 fn is_dir(ino: u64) -> bool {
-    DIRS.iter().any(|(i, _)| *i == ino) || ino == ROOT
+    DIRS.iter().any(|(i, _)| *i == ino)
+        || ino == ROOT
+        || ino == DIR_SPACES
+        || (ino >= SPACE_BASE && (ino - SPACE_BASE) % 10 == 0)
+}
+
+fn space_meta_bytes(ino: u64) -> Option<Vec<u8>> {
+    let (name, kind) = space_of_inode(ino)?;
+    if kind != 1 {
+        return None;
+    }
+    let p = browser_state().join("spaces").join(&name).join("meta.json");
+    std::fs::read(p).ok()
+}
+
+fn is_ctl_ino(ino: u64) -> bool {
+    ino >= SPACE_BASE && (ino - SPACE_BASE) % 10 == 2
+}
+
+fn enqueue_request(doc: serde_json::Value) -> String {
+    let rid = format!("req_{}", now_secs());
+    let mut doc = doc;
+    doc["request_id"] = serde_json::Value::String(rid.clone());
+    let dir = browser_state().join("queue");
+    let _ = std::fs::create_dir_all(&dir);
+    let _ = std::fs::write(dir.join(format!("{rid}.json")), doc.to_string());
+    rid
+}
+
+fn wait_reply(rid: &str, timeout: Duration) -> Option<Vec<u8>> {
+    let p = browser_state()
+        .join("queue")
+        .join("replies")
+        .join(format!("{rid}.json"));
+    let start = std::time::Instant::now();
+    while start.elapsed() < timeout {
+        if let Ok(v) = std::fs::read(&p) {
+            let _ = std::fs::remove_file(&p);
+            return Some(v);
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    None
 }
 
 impl Filesystem for AiFs {
     fn lookup(&mut self, _req: &Request<'_>, parent: u64, name: &OsStr, reply: ReplyEntry) {
         match child_ino(parent, name) {
             Some(ino) => {
-                if ino == DIR_SYSTEM || ino == DIR_TASKS || ino == DIR_BROWSER || ino == DIR_UI
-                    || ino == DIR_AUDIT
-                {
+                if is_dir(ino) {
                     reply.entry(&TTL, &dir_attr(ino), 0);
                 } else {
-                    let size = content_for(ino).map(|c| c.len() as u64).unwrap_or(0);
+                    // new_space 的回执长度必须来自 last_reply，否则 lookup 缓存 size=0，
+                    // 紧接着的 `cat` 会在 VFS 层拿 0 字节（实测踩过）。
+                    let size = if ino == FILE_NEW_SPACE || ino == FILE_LAST_REPLY {
+                        self.last_reply
+                            .lock()
+                            .unwrap()
+                            .as_ref()
+                            .map(|b| b.len() as u64)
+                            .unwrap_or(0)
+                    } else {
+                        content_for(ino)
+                            .or_else(|| space_meta_bytes(ino))
+                            .map(|c| c.len() as u64)
+                            .unwrap_or(0)
+                    };
                     reply.entry(&TTL, &file_attr(ino, size), 0);
                 }
             }
@@ -469,73 +584,132 @@ impl Filesystem for AiFs {
     fn getattr(&mut self, _req: &Request<'_>, ino: u64, _fh: Option<u64>, reply: ReplyAttr) {
         if is_dir(ino) {
             reply.attr(&TTL, &dir_attr(ino));
-        } else if let Some(bytes) = content_for(ino) {
+        } else if ino == FILE_NEW_SPACE || ino == FILE_LAST_REPLY {
+            // 回执的长度必须如实上报，否则内核按 size=0 直接 EOF，cat 读不到内容
+            let size = self
+                .last_reply
+                .lock()
+                .unwrap()
+                .as_ref()
+                .map(|b| b.len() as u64)
+                .unwrap_or(0);
+            reply.attr(&TTL, &file_attr(ino, size));
+        } else if let Some(bytes) = content_for(ino).or_else(|| space_meta_bytes(ino)) {
             reply.attr(&TTL, &file_attr(ino, bytes.len() as u64));
+        } else if is_ctl_ino(ino) {
+            reply.attr(&TTL, &file_attr(ino, 0));
         } else {
             reply.error(libc::ENOENT);
         }
     }
 
     fn open(&mut self, _req: &Request<'_>, ino: u64, flags: i32, reply: ReplyOpen) {
-        // 只读：写打开一律 EROFS（写入面在 Phase 1 未实现，不假装支持）
-        if flags & libc::O_ACCMODE != libc::O_RDONLY {
-            reply.error(libc::EROFS);
+        let writable = flags & libc::O_ACCMODE != libc::O_RDONLY;
+        let write_target = ino == FILE_NEW_SPACE || ino == FILE_LAST_REPLY || is_ctl_ino(ino);
+        if writable {
+            if write_target {
+                reply.opened(0, 0);
+            } else {
+                reply.error(libc::EROFS);
+            }
             return;
         }
-        if content_for(ino).is_none() {
+        if content_for(ino).is_none() && space_meta_bytes(ino).is_none() && !write_target {
             reply.error(libc::ENOENT);
             return;
         }
         reply.opened(0, 0);
     }
 
-    // 下面几个空实现是必须的：fuser 对未实现的回调默认回 ENOSYS，
-    // 而 libuv（Node）会把 release/flush 的 ENOSYS 当成整次读取失败。
-    fn flush(
+    fn setattr(
         &mut self,
         _req: &Request<'_>,
-        _ino: u64,
-        _fh: u64,
-        _lock_owner: u64,
-        reply: fuser::ReplyEmpty,
+        ino: u64,
+        _mode: Option<u32>,
+        _uid: Option<u32>,
+        _gid: Option<u32>,
+        size: Option<u64>,
+        _atime: Option<fuser::TimeOrNow>,
+        _mtime: Option<fuser::TimeOrNow>,
+        _ctime: Option<SystemTime>,
+        _fh: Option<u64>,
+        _crtime: Option<SystemTime>,
+        _chgtime: Option<SystemTime>,
+        _bkuptime: Option<SystemTime>,
+        _flags: Option<u32>,
+        reply: ReplyAttr,
     ) {
-        reply.ok();
-    }
-
-    fn release(
-        &mut self,
-        _req: &Request<'_>,
-        _ino: u64,
-        _fh: u64,
-        _flags: i32,
-        _lock_owner: Option<u64>,
-        _flush: bool,
-        reply: fuser::ReplyEmpty,
-    ) {
-        reply.ok();
-    }
-
-    fn access(&mut self, _req: &Request<'_>, ino: u64, mask: i32, reply: fuser::ReplyEmpty) {
-        // 只读文件：允许读与执行位查询，禁止写
-        if mask & libc::W_OK != 0 {
+        // `echo > /ai/browser/new_space` 会带 O_TRUNC，内核先发 setattr(size=0)。
+        // 写入口是伪文件，接受截断（内容本来就由 write 决定），否则整次写入 ENOSYS。
+        let write_target = ino == FILE_NEW_SPACE || ino == FILE_LAST_REPLY || is_ctl_ino(ino);
+        if !write_target && size.unwrap_or(0) != 0 {
             reply.error(libc::EROFS);
-        } else if content_for(ino).is_none() && !is_dir(ino) {
-            reply.error(libc::ENOENT);
-        } else {
-            reply.ok();
+            return;
         }
+        let current = if write_target {
+            0
+        } else {
+            content_for(ino)
+                .or_else(|| space_meta_bytes(ino))
+                .map(|b| b.len() as u64)
+                .unwrap_or(0)
+        };
+        reply.attr(&TTL, &file_attr(ino, current));
     }
 
-    fn opendir(&mut self, _req: &Request<'_>, ino: u64, _flags: i32, reply: ReplyOpen) {
-        if is_dir(ino) {
-            reply.opened(0, 0);
-        } else {
-            reply.error(libc::ENOTDIR);
+    fn write(
+        &mut self,
+        _req: &Request<'_>,
+        ino: u64,
+        _fh: u64,
+        offset: i64,
+        data: &[u8],
+        _write_flags: u32,
+        _flags: i32,
+        _lock: Option<u64>,
+        reply: ReplyWrite,
+    ) {
+        if offset != 0 {
+            reply.error(libc::EINVAL);
+            return;
         }
-    }
+        let text = String::from_utf8_lossy(data).to_string();
+        let Ok(parsed) = serde_json::from_str::<serde_json::Value>(&text) else {
+            reply.error(libc::EINVAL);
+            return;
+        };
 
-    fn releasedir(&mut self, _req: &Request<'_>, _ino: u64, _fh: u64, _flags: i32, reply: fuser::ReplyEmpty) {
-        reply.ok();
+        if ino == FILE_NEW_SPACE || ino == FILE_LAST_REPLY {
+            let mut doc = parsed;
+            doc["kind"] = serde_json::Value::String("new_space".into());
+            let rid = enqueue_request(doc);
+            match wait_reply(&rid, Duration::from_secs(20)) {
+                Some(bytes) => {
+                    *self.last_reply.lock().unwrap() = Some(bytes);
+                    reply.written(data.len() as u32);
+                }
+                None => reply.error(libc::ETIMEDOUT),
+            }
+            return;
+        }
+
+        if is_ctl_ino(ino) {
+            let Some((space_id, _)) = space_of_inode(ino - 2) else {
+                reply.error(libc::ENOENT);
+                return;
+            };
+            let mut doc = parsed;
+            doc["kind"] = serde_json::Value::String("ctl".into());
+            doc["space_id"] = serde_json::Value::String(space_id);
+            let rid = enqueue_request(doc);
+            match wait_reply(&rid, Duration::from_secs(20)) {
+                Some(bytes) => { *self.last_reply.lock().unwrap() = Some(bytes); reply.written(data.len() as u32); }
+                None => reply.error(libc::ETIMEDOUT),
+            }
+            return;
+        }
+
+        reply.error(libc::EROFS);
     }
 
     fn read(
@@ -549,7 +723,19 @@ impl Filesystem for AiFs {
         _lock: Option<u64>,
         reply: ReplyData,
     ) {
-        let Some(bytes) = content_for(ino) else {
+        let bytes = if ino == FILE_NEW_SPACE || ino == FILE_LAST_REPLY {
+            self.last_reply
+                .lock()
+                .unwrap()
+                .clone()
+                .unwrap_or_else(|| b"{}".to_vec())
+        } else if let Some(b) = space_meta_bytes(ino) {
+            b
+        } else if let Some(b) = content_for(ino) {
+            b
+        } else if is_ctl_ino(ino) {
+            Vec::new()
+        } else {
             reply.error(libc::ENOENT);
             return;
         };
@@ -596,8 +782,24 @@ impl Filesystem for AiFs {
                 }
             }
             DIR_TASKS => entries.push((FILE_SUMMARY, FileType::RegularFile, "summary".to_string())),
-            DIR_BROWSER => entries.push((FILE_POOL, FileType::RegularFile, "pool".to_string())),
-            _ => {}
+            DIR_BROWSER => {
+                entries.push((FILE_POOL, FileType::RegularFile, "pool".to_string()));
+                entries.push((FILE_NEW_SPACE, FileType::RegularFile, "new_space".to_string()));
+                entries.push((DIR_SPACES, FileType::Directory, "spaces".to_string()));
+            }
+            DIR_SPACES => {
+                for name in space_names() {
+                    if let Some(i) = space_inode(&name) {
+                        entries.push((i, FileType::Directory, name));
+                    }
+                }
+            }
+            _ => {
+                if ino >= SPACE_BASE && (ino - SPACE_BASE) % 10 == 0 {
+                    entries.push((ino + 1, FileType::RegularFile, "meta".to_string()));
+                    entries.push((ino + 2, FileType::RegularFile, "ctl".to_string()));
+                }
+            }
         }
         for (i, (ino, kind, name)) in entries.into_iter().enumerate().skip(offset as usize) {
             if reply.add(ino, (i + 1) as i64, kind, name) {
@@ -616,7 +818,6 @@ fn main() {
         std::process::exit(1);
     }
     let options = vec![
-        MountOption::RO,
         MountOption::FSName("ai-fused".to_string()),
         MountOption::Subtype("ai".to_string()),
         MountOption::NoDev,
@@ -624,7 +825,8 @@ fn main() {
         MountOption::DefaultPermissions,
     ];
     eprintln!("ai-fused: mounting /ai/* at {mountpoint}");
-    if let Err(e) = fuser::mount2(AiFs, &mountpoint, &options) {
+    let fs = AiFs { last_reply: Mutex::new(None) };
+    if let Err(e) = fuser::mount2(fs, &mountpoint, &options) {
         eprintln!("ai-fused: 挂载失败: {e}");
         std::process::exit(1);
     }
