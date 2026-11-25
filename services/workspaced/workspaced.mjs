@@ -11,6 +11,7 @@
 // 明确不做：find/du 能力、整盘扫描、每条事件的 fsync。
 
 import fs from 'node:fs';
+import net from 'node:net';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 
@@ -516,31 +517,6 @@ function runQuery(q) {
   return out;
 }
 
-function serveQueue() {
-  let names;
-  try { names = fs.readdirSync(QUEUE); } catch { return; }
-  for (const n of names) {
-    if (!n.endsWith('.json')) continue;
-    const p = path.join(QUEUE, n);
-    let doc;
-    try { doc = JSON.parse(fs.readFileSync(p, 'utf8')); } catch { fs.rmSync(p, { force: true }); continue; }
-    const rid = doc.request_id || n.replace(/\.json$/, '');
-    const res = runQuery(doc);
-    if (res.error) {
-      audit({ ts: Math.floor(Date.now() / 1000), event: 'files_query_denied', reason: res.error, query: doc });
-      delete res.error;
-      res.items = [];
-      res.returned = 0;
-      res.has_more = false;
-    }
-    try {
-      fs.writeFileSync(path.join(REPLIES, `${rid}.json`), JSON.stringify(res) + '\n');
-    } catch (e) {
-      log('写回执失败', rid, e.message);
-    }
-    fs.rmSync(p, { force: true });
-  }
-}
 
 // ---------------------------------------------------------------- index/stats 落盘
 
@@ -609,17 +585,12 @@ if (process.argv.includes('--reconcile')) {
 
 bootstrap();
 log(`启动：db=${DB_PATH} offset=${offset} 已有 ${count.get().n} 条`);
-
 const tick = setInterval(() => {
   try {
     let rounds = 0;
     while (importOnce() && rounds++ < 8) { /* 一次最多追 8 批 */ }
   } catch (e) { log('import 异常', e.message); }
 }, TICK_MS);
-
-const queueTimer = setInterval(() => {
-  try { serveQueue(); } catch (e) { log('queue 异常', e.message); }
-}, QUEUE_MS);
 
 const statsTimer = setInterval(writeStats, STATS_MS);
 setTimeout(writeStats, 300);
@@ -628,9 +599,85 @@ const detectTimer = setInterval(() => {
 }, DETECT_MS);
 setTimeout(() => { try { detectWalk(); } catch {} }, 800);
 
+// ---------------------------------------------------------------- socket 服务
+//
+// systemd socket activation：LISTEN_FDS=1 时 ListenStream 的 fd 就是 3。
+// 空闲 AI_IDLE_SECS（默认 60s）后 exit(0)，socket 仍由 systemd 持有，
+// 下一次连接自动拉起 —— 这样 4GB 机上空转时不占任何内存。
+
+const SOCK_PATH = process.env.AI_WORKSPACED_SOCK || '/run/ai-host/workspaced.sock';
+const IDLE_MS = Number(process.env.AI_IDLE_SECS || 60) * 1000;
+let lastActivity = Date.now();
+
+function handleConn(raw, sock) {
+  lastActivity = Date.now();
+  try {
+    let req = {};
+    try { req = JSON.parse((raw || '').trim() || '{}'); } catch {}
+    // 任何连接都先把 spool 追平（wake 与 query 同一路径，语义简单）
+    let rounds = 0;
+    while (importOnce() && rounds++ < 8) { /* 追 8 批封顶 */ }
+    if (req.op === 'query') {
+      const res = runQuery(req);
+      if (res.error) {
+        audit({ ts: Math.floor(Date.now() / 1000), event: 'files_query_denied', reason: res.error, query: req });
+        res.items = [];
+        res.returned = 0;
+        res.has_more = false;
+        delete res.error;
+      }
+      sock.end(JSON.stringify(res) + '\n');
+    } else if (req.op === 'stats') {
+      writeStats();
+      sock.end(JSON.stringify({ ok: true }) + '\n');
+    } else {
+      // wake：导入已在上方完成，回一个小 ACK
+      sock.end('{"ok":true}\n');
+    }
+  } catch (e) {
+    log('连接处理异常', e.message);
+    try { sock.end('{"error":"internal"}\n'); } catch {}
+  }
+  lastActivity = Date.now();
+}
+
+const server = net.createServer((sock) => {
+  sock.setEncoding('utf8');
+  let buf = '';
+  sock.on('data', (d) => {
+    buf += d;
+    if (buf.length > 4 * 1024 * 1024) sock.destroy();
+  });
+  sock.on('end', () => handleConn(buf, sock));
+  sock.on('error', () => { /* 客户端提前断开不算错 */ });
+});
+
+const useActivation = process.env.LISTEN_FDS === '1' && Number(process.env.LISTEN_PID || process.pid) === process.pid;
+if (useActivation) {
+  server.listen({ fd: 3 }, () => log('socket 已就绪（systemd activation, fd=3）'));
+} else {
+  try { fs.rmSync(SOCK_PATH, { force: true }); } catch {}
+  fs.mkdirSync(path.dirname(SOCK_PATH), { recursive: true });
+  server.listen(SOCK_PATH, () => log(`socket 已监听 ${SOCK_PATH}（手动模式）`));
+}
+
+// 空闲退出：先把 spool 追平、stats 落盘，再 exit(0)
+const idleTimer = setInterval(() => {
+  if (Date.now() - lastActivity <= IDLE_MS) return;
+  try {
+    let rounds = 0;
+    while (importOnce() && rounds++ < 8) { /* 收尾追平 */ }
+  } catch {}
+  try { writeStats(); } catch {}
+  log(`空闲 ${Math.round(IDLE_MS / 1000)}s，退出（socket 仍由 systemd 持有）`);
+  try { db.close(); } catch {}
+  process.exit(0);
+}, 1000);
+
 function shutdown(sig) {
   log(`收到 ${sig}，退出`);
-  clearInterval(tick); clearInterval(queueTimer); clearInterval(statsTimer); clearInterval(detectTimer);
+  clearInterval(tick); clearInterval(statsTimer); clearInterval(detectTimer); clearInterval(idleTimer);
+  try { server.close(); } catch {}
   try { db.close(); } catch {}
   process.exit(0);
 }

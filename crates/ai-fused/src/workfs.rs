@@ -716,6 +716,8 @@ fn spool_line(op: &str, logical: &str, backend: &Path, from: Option<&str>) {
         use std::io::Write as _;
         let _ = writeln!(f, "{}", doc);
     }
+    // 唤醒索引器（socket activation）：没人连时 ai-workspaced 不常驻，0 内存
+    crate::wake_workspaced();
 }
 
 impl WorkFs {

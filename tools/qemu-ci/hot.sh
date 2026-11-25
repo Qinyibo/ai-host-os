@@ -64,13 +64,14 @@ inject() {
   $SCP -q -r "$REPO/services/dsh-plugins/plugin-fuse-os" root@127.0.0.1:/usr/local/lib/ai-host/
   $SCP -q "$REPO/os-image/systemd/units/ai-fused.service" root@127.0.0.1:/etc/systemd/system/ai-fused.service
   $SCP -q "$REPO/os-image/systemd/units/ai-workspaced.service" root@127.0.0.1:/etc/systemd/system/ai-workspaced.service
+  $SCP -q "$REPO/os-image/systemd/units/ai-workspaced.socket" root@127.0.0.1:/etc/systemd/system/ai-workspaced.socket
   $SCP -q "$REPO/os-image/systemd/units/ai-workspaced-reconcile.service" root@127.0.0.1:/etc/systemd/system/ai-workspaced-reconcile.service
   $SCP -q "$REPO/os-image/systemd/units/ai-workspaced-reconcile.timer" root@127.0.0.1:/etc/systemd/system/ai-workspaced-reconcile.timer
 }
 
 restart_services() {
   # FUSE 守护换个二进制必须先卸载旧挂载，否则 mount2 失败、/ai 变 stale
-  $SSH 'systemctl stop ai-fused 2>/dev/null; systemctl stop ai-workspaced 2>/dev/null; umount -l /work 2>/dev/null; umount -l /ai 2>/dev/null; systemctl daemon-reload; systemctl start ai-fused 2>/dev/null; systemctl start ai-workspaced 2>/dev/null; systemctl restart ai-browserd dsh-daemon 2>/dev/null; sleep 1; systemctl is-active ai-fused'
+  $SSH 'systemctl stop ai-fused 2>/dev/null; systemctl stop ai-workspaced.service ai-workspaced.socket 2>/dev/null; umount -l /work 2>/dev/null; umount -l /ai 2>/dev/null; systemctl daemon-reload; systemctl enable --now ai-workspaced.socket 2>/dev/null; systemctl start ai-fused 2>/dev/null; systemctl restart ai-browserd dsh-daemon 2>/dev/null; sleep 1; systemctl is-active ai-fused'
 }
 
 smoke() {
@@ -107,7 +108,7 @@ check "/ai/fs/quota 可读"          'grep -q task_id /ai/fs/quota'
 check "根分区 noatime"             'mount | grep -Eq "on / .*noatime"'
 
 # B2：/ai/files 三件套 + 索引新鲜度（写 /work → 200ms 内入库 → 查询命中）
-check "ai-workspaced active"        'systemctl is-active --quiet ai-workspaced'
+check "ai-workspaced.socket active" 'systemctl is-active --quiet ai-workspaced.socket'
 check "/ai/files/stats 可读"        'grep -q "\"files\"" /ai/files/stats'
 check "/ai/files/index 可读"        'test -r /ai/files/index'
 check "空 path_prefix 被拒"         '! (echo "{}" > /ai/files/query) 2>/dev/null'

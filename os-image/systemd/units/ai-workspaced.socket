@@ -1,0 +1,13 @@
+[Unit]
+Description=AI Host OS ai-workspaced socket（按需拉起文件索引守护）
+Documentation=https://github.com/ai-host-os/ai-host-os
+
+[Socket]
+ListenStream=/run/ai-host/workspaced.sock
+SocketMode=0600
+DirectoryMode=0755
+# 只唤醒、不广播：这个 socket 只给本机 root 的 ai-fused 用
+RemoveOnStop=yes
+
+[Install]
+WantedBy=sockets.target

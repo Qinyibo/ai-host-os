@@ -53,8 +53,9 @@ RUN set -eux; \
     mkdir -p /etc/systemd/system/timers.target.wants; \
     mkdir -p /etc/systemd/system/sockets.target.wants; \
     mkdir -p /ai /var/lib/ai-host/ci /var/lib/ai-host/tasks /var/lib/ai-host/browser; \
-    # B2 文件索引：SQLite 库与 spool/queue/replies 必须在镜像里就建好
-    mkdir -p /var/lib/ai-host/index/spool /var/lib/ai-host/index/queue /var/lib/ai-host/index/replies /var/lib/ai-host/work; \
+    # B2 文件索引：SQLite 库与 spool 必须在镜像里就建好；守护本身是 socket 激活，
+    # 不随开机常驻（4GB 机上空转时它不应占内存）
+    mkdir -p /var/lib/ai-host/index/spool /var/lib/ai-host/index/replies /var/lib/ai-host/work; \
     # dsh 凭证/环境放这里（demo 镜像也要有，否则用户进去 dsh 起不来会以为坏了）
     mkdir -p /etc/ai-host; \
     # ai-fused 二进制（artifacts.tar 由 build-image.sh 生成，可能是空包）
@@ -65,8 +66,8 @@ RUN set -eux; \
            /etc/systemd/system/multi-user.target.wants/ai-fused.service; \
     ln -sf /etc/systemd/system/dsh-daemon.service \
            /etc/systemd/system/multi-user.target.wants/dsh-daemon.service; \
-    ln -sf /etc/systemd/system/ai-workspaced.service \
-           /etc/systemd/system/multi-user.target.wants/ai-workspaced.service; \
+    ln -sf /etc/systemd/system/ai-workspaced.socket \
+           /etc/systemd/system/sockets.target.wants/ai-workspaced.socket; \
     ln -sf /etc/systemd/system/ai-workspaced-reconcile.timer \
            /etc/systemd/system/timers.target.wants/ai-workspaced-reconcile.timer; \
     # ai-browserd 不随机启动：它带 Chromium（~70MB 常驻），会污染空载基线；

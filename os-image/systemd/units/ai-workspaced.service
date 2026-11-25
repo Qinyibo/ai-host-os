@@ -1,8 +1,8 @@
 [Unit]
 Description=AI Host OS ai-workspaced（/work 元数据索引 + /ai/files 查询 + 反扫盘检测）
-After=ai-fused.service
-Wants=ai-fused.service
-# 没有 ai-fused 也能起（索引只依赖 backend 目录），但排在它后面避免抢 IO
+After=ai-fused.service ai-workspaced.socket
+Requires=ai-workspaced.socket
+# 没有 ai-fused 也能起（索引只依赖 backend 目录）
 ConditionPathExists=/opt/node/bin/node
 
 [Service]
@@ -12,17 +12,17 @@ Environment=PATH=/opt/node/bin:/usr/local/bin:/usr/bin:/bin
 Environment=AI_INDEX_DIR=/var/lib/ai-host/index
 Environment=AI_WORK_ROOT=/var/lib/ai-host/work
 Environment=AI_INDEX_DB=/var/lib/ai-host/index/files.db
-# 4GB 机的每一 MB 都要算：索引守护是常驻进程，把 V8 堆压到够用即可
+# 4GB 机的每一 MB 都要算：索引守护是按需进程，V8 堆压到够用即可
 Environment=NODE_OPTIONS=--max-old-space-size=32 --max-semi-space-size=2
-ExecStartPre=/bin/mkdir -p /var/lib/ai-host/index/spool /var/lib/ai-host/index/queue /var/lib/ai-host/index/replies
+# 空闲 60s 自己 exit(0)；socket 仍由 systemd 持有，下一次连接自动拉起
+Environment=AI_IDLE_SECS=60
+ExecStartPre=/bin/mkdir -p /var/lib/ai-host/index/spool /var/lib/ai-host/index/replies
 ExecStart=/opt/node/bin/node /usr/local/lib/ai-host/workspaced/workspaced.mjs
-# 索引坏了要能自己回来，但重启间隔放大：WAL 恢复慢也没关系，反正只是索引
+# 依赖 socket activation 的 fd 3；不要重定向 stdin
+StandardInput=null
+# 正常空闲退出不算失败，不重启；崩溃才拉起
 Restart=on-failure
-RestartSec=5
+RestartSec=2
 KillSignal=SIGTERM
 TimeoutStopSec=10
 NoNewPrivileges=yes
-# 不要 PrivateTmp/ProtectSystem：workspaced 要读 /work backend 与写 /var/lib/ai-host
-
-[Install]
-WantedBy=multi-user.target

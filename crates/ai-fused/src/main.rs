@@ -639,35 +639,54 @@ fn wait_reply(rid: &str, timeout: Duration) -> Option<Vec<u8>> {
 
 // ---------------------------------------------------------------- 索引查询 IPC
 //
-// /ai/files/query 是 WO 伪文件：写入 JSON 查询 → ai-workspaced 落到
-// index/queue/<rid>.json，答案写回 index/replies/<rid>.json，再由本进程
-// 在 read() 里回放给同一个路径（与 /ai/browser/new_space 的用法一致）。
+// /ai/files/query 是 WO 伪文件：写入 JSON 查询 → 通过 unix socket 发给
+// ai-workspaced（systemd socket activation：没人连就 0 内存），答案在同一连接上回传。
+// /work 的写事件也会往同一个 socket 发一个字节，唤醒索引器增量导入 spool。
 
-fn enqueue_files_query(doc: serde_json::Value) -> String {
-    let rid = format!(
-        "q_{}_{}",
-        now_secs(),
-        std::process::id() as u64 * 1000 + (now_secs() as u64 % 1000)
-    );
-    let mut doc = doc;
-    doc["request_id"] = serde_json::Value::String(rid.clone());
-    let dir = index_state().join("queue");
-    let _ = std::fs::create_dir_all(&dir);
-    let _ = std::fs::write(dir.join(format!("{rid}.json")), doc.to_string());
-    rid
+const INDEX_SOCK: &str = "/run/ai-host/workspaced.sock";
+
+/// 一次性请求：connect → 写一行 JSON → 关闭写端 → 读到 EOF。
+/// 返回 None 表示索引器没起来/超时（调用方决定降级）。
+fn ws_call(payload: &str, timeout: Duration) -> Option<String> {
+    use std::io::{Read, Write};
+    let mut s = std::os::unix::net::UnixStream::connect(INDEX_SOCK).ok()?;
+    s.set_write_timeout(Some(timeout)).ok()?;
+    s.set_read_timeout(Some(timeout)).ok()?;
+    s.write_all(payload.as_bytes()).ok()?;
+    s.write_all(b"\n").ok()?;
+    s.shutdown(std::net::Shutdown::Write).ok()?;
+    let mut out = String::new();
+    s.read_to_string(&mut out).ok()?;
+    if out.trim().is_empty() {
+        None
+    } else {
+        Some(out)
+    }
 }
 
-fn wait_files_reply(rid: &str, timeout: Duration) -> Option<Vec<u8>> {
-    let p = index_state().join("replies").join(format!("{rid}.json"));
-    let start = std::time::Instant::now();
-    while start.elapsed() < timeout {
-        if let Ok(v) = std::fs::read(&p) {
-            let _ = std::fs::remove_file(&p);
-            return Some(v);
-        }
-        std::thread::sleep(Duration::from_millis(5));
+/// 写事件唤醒：节流到 150ms 一次，避免 10 万次创建就打 10 万次 connect。
+static LAST_WAKE_MS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+pub(crate) fn wake_workspaced() {
+    let now = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_millis() as u64)
+        .unwrap_or(0);
+    let last = LAST_WAKE_MS.load(std::sync::atomic::Ordering::Relaxed);
+    if now.saturating_sub(last) < 150 {
+        return;
     }
-    None
+    LAST_WAKE_MS.store(now, std::sync::atomic::Ordering::Relaxed);
+    let _ = ws_call("{\"op\":\"wake\"}", Duration::from_secs(2));
+}
+
+fn query_files(doc: serde_json::Value) -> Option<Vec<u8>> {
+    let mut doc = doc;
+    doc["op"] = serde_json::Value::String("query".into());
+    match ws_call(&doc.to_string(), Duration::from_secs(5)) {
+        Some(s) => Some(s.into_bytes()),
+        None => None,
+    }
 }
 
 impl Filesystem for AiFs {
@@ -804,8 +823,7 @@ impl Filesystem for AiFs {
                     return;
                 }
             }
-            let rid = enqueue_files_query(parsed);
-            match wait_files_reply(&rid, Duration::from_secs(10)) {
+            match query_files(parsed) {
                 Some(bytes) => {
                     *self.files_reply.lock().unwrap() = Some(bytes);
                     reply.written(data.len() as u32);

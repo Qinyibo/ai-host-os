@@ -14,7 +14,7 @@ const REQUIRED = {
   "system/power": ["mode", "since", "lid_policy", "dpms"],
   "system/network": ["ts", "links", "im_gateway", "tailscale"],
   "tasks/summary": ["power_mode", "active_tasks", "waiting_approval", "browser_spaces", "headline", "updated_at"],
-  "browser/pool": ["ts", "active_spaces", "frozen_spaces", "ram_mb", "quota"],
+  "browser/pool": ["ts", "active_spaces", "evictable_spaces", "ram_mb", "quota"],
 };
 
 let failed = 0;
