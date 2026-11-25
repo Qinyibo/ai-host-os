@@ -5,6 +5,7 @@ import { spawn } from "node:child_process";
 import http from "node:http";
 import { writeFileSync, mkdirSync, readFileSync, readdirSync } from "node:fs";
 import { setTimeout as sleep } from "node:timers/promises";
+import zlib from "node:zlib";
 
 const N = Number(process.env.N ?? 20);
 const PORT = Number(process.env.CDP_PORT ?? 9333);
@@ -62,14 +63,70 @@ function chromeRssMb() {
 
 function serveSynth() {
   const body = readFileSync(SYNTH_PAGE);
+
+  const makePng = (size) => {
+    // 生成 size×size 的随机噪点 PNG（压缩率极低，单张 ≥1MB）
+    const w = size, h = size;
+    const raw = Buffer.alloc((w * 3 + 1) * h);
+    for (let y = 0; y < h; y++) {
+      raw[y * (w * 3 + 1)] = 0;
+      for (let x = 0; x < w * 3; x++) raw[y * (w * 3 + 1) + 1 + x] = Math.floor(Math.random() * 256);
+    }
+    const idat = zlib.deflateSync(raw, { level: 1 });
+    const chunk = (type, data) => {
+      const len = Buffer.alloc(4); len.writeUInt32BE(data.length);
+      const t = Buffer.from(type, "ascii");
+      const crcBuf = Buffer.concat([t, data]);
+      const crc = Buffer.alloc(4); crc.writeUInt32BE(crc32(crcBuf) >>> 0);
+      return Buffer.concat([len, t, data, crc]);
+    };
+    const ihdr = Buffer.alloc(13);
+    ihdr.writeUInt32BE(w, 0); ihdr.writeUInt32BE(h, 4);
+    ihdr[8] = 8; ihdr[9] = 2; ihdr[10] = 0; ihdr[11] = 0; ihdr[12] = 0;
+    return Buffer.concat([
+      Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
+      chunk("IHDR", ihdr), chunk("IDAT", idat), chunk("IEND", Buffer.alloc(0)),
+    ]);
+  };
+  const crcTable = (() => {
+    const t = new Int32Array(256);
+    for (let n = 0; n < 256; n++) {
+      let c = n;
+      for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
+      t[n] = c;
+    }
+    return t;
+  })();
+  function crc32(buf) {
+    let c = 0xffffffff;
+    for (const b of buf) c = crcTable[(c ^ b) & 0xff] ^ (c >>> 8);
+    return (c ^ 0xffffffff) >>> 0;
+  }
+  const imgs = Array.from({ length: 20 }, (_, i) => makePng(700 + i)); // 每张 ~1-2MB
+  const jsBundles = Array.from({ length: 3 }, (_, i) =>
+    Buffer.from(`window.__bundle${i} = "${"x".repeat(400 * 1024)}";`));
+  const bigJson = Buffer.from(JSON.stringify({
+    rows: Array.from({ length: 20000 }, (_, i) => ({ id: i, v: "y".repeat(80) })),
+  }));
+  const font = readFileSync("/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf", { encoding: null });
+
   const server = http.createServer((req, res) => {
-    if (req.url?.startsWith("/pressure.html")) {
-      res.writeHead(200, { "content-type": "text/html; charset=utf-8" });
-      res.end(body);
-    } else { res.writeHead(404).end("nf"); }
+    const url = req.url ?? "/";
+    if (url.startsWith("/pressure.html")) {
+      res.writeHead(200, { "content-type": "text/html; charset=utf-8" }); res.end(body); return;
+    }
+    const mi = /^\/img\/(\d+)\.png$/.exec(url);
+    if (mi) { res.writeHead(200, { "content-type": "image/png" }); res.end(imgs[Number(mi[1]) % imgs.length]); return; }
+    const mj = /^\/js\/(\d+)\.js$/.exec(url);
+    if (mj) { res.writeHead(200, { "content-type": "application/javascript" }); res.end(jsBundles[Number(mj[1]) % jsBundles.length]); return; }
+    if (url.startsWith("/font.ttf")) { res.writeHead(200, { "content-type": "font/ttf" }); res.end(font); return; }
+    if (url.startsWith("/big.json")) { res.writeHead(200, { "content-type": "application/json" }); res.end(bigJson); return; }
+    res.writeHead(404).end("nf");
   });
   return new Promise((r) => server.listen(HTTP_PORT, "127.0.0.1", () => r(server)));
 }
+
+
 
 async function main() {
   await serveSynth();
@@ -121,7 +178,7 @@ async function main() {
       try {
         const { sessionId } = await send("Target.attachToTarget", { targetId: c.targetId, flatten: true });
         const r = await send("Runtime.evaluate", {
-          expression: "JSON.stringify({title:document.title,nodes:document.querySelectorAll('*').length,resources:performance.getEntriesByType('resource').length,imgs:document.images.length,url:location.href})",
+          expression: "JSON.stringify({title:document.title,nodes:document.querySelectorAll('*').length,resources:performance.getEntriesByType('resource').length,transfer:performance.getEntriesByType('resource').reduce((s,e)=>s+(e.transferSize||0),0),imgs:document.images.length,url:location.href})",
           returnByValue: true,
         }, sessionId);
         probe.push(JSON.parse(r.result.value || "{}"));
@@ -132,8 +189,12 @@ async function main() {
     const pssLoad = chromePssMb();
     const rssLoad = chromeRssMb();
 
-    const valid = probe.length > 0 && probe.every(
-      (p) => /^https?:/.test(p.url ?? "") && Number(p.resources) > 0);
+    const valid = probe.length > 0 && probe.every((p) => {
+      const httpOk = /^https?:/.test(p.url ?? "");
+      const resOk = Number(p.resources) > 0;
+      if (sample.kind === "synthetic") return httpOk && Number(p.resources) >= 20 && Number(p.transfer) >= 20 * 1024 * 1024;
+      return httpOk && resOk;
+    });
 
     // 驱逐
     for (const id of ctxs) await send("Target.disposeBrowserContext", { browserContextId: id }).catch(() => {});

@@ -11,7 +11,7 @@ source "$(dirname "$0")/lib.sh"
 
 SKIP_BUILD=0
 MEM_MB=4096
-WITH_ROLLBACK=0
+WITH_ROLLBACK=1
 WITH_DISTRIBUTION=0
 DIST_N=5
 while [ $# -gt 0 ]; do
@@ -32,6 +32,14 @@ OUTDIR="$OUT_DIR/$RUN_ID"
 mkdir -p "$OUTDIR"
 
 log "==== QEMU-CI run $RUN_ID (mem=${MEM_MB}MB) ===="
+
+# 0) 无人值守：全链路脚本不得出现交互式等待
+UNATTENDED="$(bash "$QCI/check-unattended.sh" 2>/dev/null || echo '{"ok":false}')"
+echo "unattended=$UNATTENDED"
+case "$UNATTENDED" in
+  *'"ok":true'*) : ;;
+  *) die "检测到交互式等待：$UNATTENDED" ;;
+esac
 
 # 1) 契约
 log "[1/5] 校验 /ai/* 契约（正例 + 反例）"
@@ -149,8 +157,15 @@ assert_json "m['dsh_tasks']['peak_rss_mb'] < 600" "dsh 单任务峰值 RSS < 600
 assert_json "m['dsh_supervisor']['rss_mb'] <= 10 and m['dsh_supervisor']['rss_after_mb'] <= 10" "supervisor 常驻 ≤10MB 且不涨"
 assert_json "m['ai_fused']['mount_present'] is True" "ai-fused 挂载点存在"
 
-# 内存：单次值只作参考（RFC 的 ≤280MB 按"典型值 p50"口径理解），真正的门槛是 5 次分布
-assert_json "m['kpi']['idle_ram_le_280mb']['actual_mb'] <= 295" "单次空载 used ≤ 295MB（合理性上界）"
+# 冷启空载（唯一进 KPI）：只断言 used_cold_idle
+assert_json "m.get('used_cold_idle') is not None and m['used_cold_idle'] <= 285" "冷启空载 used_cold_idle ≤ 285MB"
+
+# Scale-to-Zero：相对冷启基线 ≤15MB、单实例、3 循环无泄漏
+if python3 -c "import json,sys; sys.exit(0 if json.load(open(sys.argv[1])).get('dsh_scale_to_zero') else 1)" "$OUTDIR/metrics.json" 2>/dev/null; then
+  assert_json "m['dsh_scale_to_zero']['dsh_processes_during_tasks'] <= 1" "Scale-to-Zero：任务期间 dsh 进程 ≤1"
+  assert_json "(m['dsh_scale_to_zero'].get('delta_after_dropcache_mb') if m['dsh_scale_to_zero'].get('delta_after_dropcache_mb') is not None else m['dsh_scale_to_zero']['delta_vs_cold_mb']) <= 15" "Scale-to-Zero：空闲回收后相对冷启基线 ≤15MB（已排除 page cache）"
+  assert_json "m['dsh_scale_to_zero']['growth_mb'] <= 10" "Scale-to-Zero：3 循环无增长"
+fi
 
 # 出网前置检查：不通就 fail，不许静默产出 chrome-error 样本
 assert_json "m.get('egress', {}).get('egress_ok') is True" "guest 出网（curl https://example.com 成功）"
@@ -158,6 +173,18 @@ assert_json "m.get('egress', {}).get('egress_ok') is True" "guest 出网（curl 
 if [ -f "$OUTDIR/metrics.json" ] && python3 -c "import json,sys; sys.exit(0 if json.load(open(sys.argv[1])).get('browser_spike') else 1)" "$OUTDIR/metrics.json"; then
   assert_json "m['browser_spike']['valid'] is True" "browser_spike 样本有效（真实 http 页面且 resources>0）"
   assert_json "m['browser_spike']['contexts'] >= 20" "browser_spike 建满 20 个 context"
+fi
+
+# /ai/browser 最小闭环：pool → new_space → evict → 再开
+if python3 -c "import json,sys; sys.exit(0 if json.load(open(sys.argv[1])).get('browser_chain') else 1)" "$OUTDIR/metrics.json" 2>/dev/null; then
+  assert_json "m['browser_chain']['ok'] is True" "/ai/browser 闭环（读 pool → 开空间 → 驱逐 → 再开）"
+  assert_json "m['browser_chain']['meta_after_evict']['state'] == 'evicted'" "驱逐后 meta.state=evicted"
+  assert_json "m['browser_chain']['pool_after_reopen']['active_spaces'] >= 1" "再开后池里有活跃空间"
+  assert_json "m['browser_chain']['cookie_persisted'] is True" "驱逐→恢复后 cookie 仍在（不丢登录态）"
+  assert_json "m['browser_chain']['evict_2']['ok'] is True" "重复驱逐幂等（不报错）"
+  assert_json "m['browser_chain']['crash_recovered'] is True" "kill -9 后 systemd 拉起并恢复服务"
+  assert_json "m['browser_chain']['idempotent_same_id'] is True" "同一 request_id 重复投递不重复建空间"
+  assert_json "bool(m['browser_chain'].get('new_space_after_crash', {}).get('space_id'))" "崩溃恢复后仍能开空间"
 fi
 
 # 引导状态（GRUB + grubenv）

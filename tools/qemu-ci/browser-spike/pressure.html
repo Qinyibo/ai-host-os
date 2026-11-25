@@ -2,37 +2,40 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<title>AI-Host-OS synthetic pressure page</title>
+<title>AI-Host-OS synthetic heavy pressure page</title>
 <style>
-  body { font-family: monospace; margin: 0; background:#111; color:#ddd; }
+  @font-face { font-family: PressureFont; src: url('/font.ttf'); }
+  body { font-family: PressureFont, monospace; margin: 0; background:#111; color:#ddd; }
   #list { height: 420px; overflow-y: auto; border: 1px solid #333; }
   .row { padding: 2px 6px; border-bottom: 1px solid #222; }
   .row:nth-child(odd) { background:#181818; }
   #cv { display:block; background:#000; }
-  .thumb { width: 160px; height: 100px; object-fit: cover; }
+  .thumb { width: 320px; height: 200px; object-fit: cover; }
 </style>
 </head>
 <body>
-<h3>pressure: 5000 nodes + virtual list + canvas + images</h3>
+<h3>pressure: 20 large images + 3 JS bundles + webfont + 2MB JSON + virtual list + canvas</h3>
 <canvas id="cv" width="900" height="180"></canvas>
 <div id="list"></div>
 <div id="imgs"></div>
+<div id="jsonOut"></div>
+<script src="/js/0.js"></script>
+<script src="/js/1.js"></script>
+<script src="/js/2.js"></script>
 <script>
-// 1) 5000 个静态节点（真实 DOM，不是虚拟）
+// 1) 5000 个静态 DOM 节点
 const frag = document.createDocumentFragment();
 for (let i = 0; i < 5000; i++) {
   const d = document.createElement('div');
   d.className = 'row';
   d.textContent = 'row ' + i + ' — lorem ipsum dolor sit amet, consectetur adipiscing elit';
-  d.dataset.i = i;
   frag.appendChild(d);
 }
 document.getElementById('list').appendChild(frag);
 
-// 2) 虚拟滚动长列表（10 万条数据，只渲染窗口内）
+// 2) 虚拟滚动长列表（10 万条）
 const data = Array.from({ length: 100000 }, (_, i) => 'virtual item ' + i);
 const vlist = document.createElement('div');
-vlist.id = 'vlist';
 vlist.style.cssText = 'height:300px;overflow-y:auto;border:1px solid #444;position:relative';
 const spacer = document.createElement('div');
 spacer.style.height = (data.length * 22) + 'px';
@@ -46,36 +49,42 @@ vlist.addEventListener('scroll', () => {
   win.innerHTML = '';
   for (let i = start; i < Math.min(start + 14, data.length); i++) {
     const r = document.createElement('div');
-    r.textContent = data[i];
-    r.style.height = '22px';
-    win.appendChild(r);
+    r.textContent = data[i]; r.style.height = '22px'; win.appendChild(r);
   }
 });
 document.body.appendChild(vlist);
 
-// 3) canvas 动画（持续 rAF）
+// 3) canvas 动画
 const cv = document.getElementById('cv');
 const g = cv.getContext('2d');
 let t = 0;
 function draw() {
-  g.fillStyle = '#000';
-  g.fillRect(0, 0, cv.width, cv.height);
+  g.fillStyle = '#000'; g.fillRect(0, 0, cv.width, cv.height);
   for (let i = 0; i < 400; i++) {
     g.fillStyle = `hsl(${(i * 7 + t) % 360},70%,50%)`;
     g.fillRect((i * 37 + t * 3) % cv.width, (i * 53 + t) % cv.height, 6, 6);
   }
-  t++;
-  requestAnimationFrame(draw);
+  t++; requestAnimationFrame(draw);
 }
 draw();
 
-// 4) 大图（占位图，用 picsum 提供真实解码压力；失败也不影响样本有效性）
-for (let i = 0; i < 8; i++) {
+// 4) 20 张 ≥1MB 真图（同一站内静态服务，走网络栈）
+const imgs = document.getElementById('imgs');
+for (let i = 0; i < 20; i++) {
   const img = document.createElement('img');
   img.className = 'thumb';
-  img.src = 'https://picsum.photos/seed/aihost' + i + '/1200/800';
-  document.getElementById('imgs').appendChild(img);
+  img.loading = 'eager';
+  img.src = '/img/' + i + '.png';
+  imgs.appendChild(img);
 }
+
+// 5) 2MB JSON 长列表接口
+fetch('/big.json').then(r => r.json()).then(j => {
+  const el = document.createElement('pre');
+  el.id = 'bigJsonLoaded';
+  el.textContent = 'json rows=' + j.rows.length;
+  document.getElementById('jsonOut').appendChild(el);
+}).catch(() => {});
 </script>
 </body>
 </html>

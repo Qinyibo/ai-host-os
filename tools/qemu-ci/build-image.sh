@@ -190,9 +190,12 @@ cp -r "$QCI/guest" "$CTX/guest"
 cp -r "$REPO/services/dsh-plugins/plugin-fuse-os" "$CTX/plugin-fuse-os"
 cp -r "$REPO/services/dsh-plugins/dsh-daemon" "$CTX/dsh-daemon"
 cp -r "$REPO/services/dsh-plugins/mock-provider" "$CTX/mock-provider"
+cp -r "$REPO/services/browser-pool" "$CTX/browser-pool"
 cp "$REPO/os-image/bin/boot-health.sh" "$CTX/boot-health.sh"
 cp -r "$REPO/tools/qemu-ci/browser-spike" "$CTX/browser-spike"
 cp "$REPO/tools/qemu-ci/net-probe.sh" "$CTX/net-probe.sh"
+cp "$REPO/tools/qemu-ci/browser-chain.sh" "$CTX/browser-chain.sh"
+cp "$REPO/tools/qemu-ci/dsh-scale-zero.sh" "$CTX/dsh-scale-zero.sh"
 # Chromium headless shell（Playwright build，BSD）：浏览器池 spike 用
 CHROME_SRC=/root/.cache/ms-playwright/chromium_headless_shell-1148/chrome-linux
 if [ -d "$CHROME_SRC" ]; then

@@ -102,7 +102,7 @@ else
 fi
 
 log "等待 guest 自动关机"
-for _ in $(seq 1 240); do kill -0 "$QEMU_PID" 2>/dev/null || break; sleep 0.5; done
+for _ in $(seq 1 1200); do kill -0 "$QEMU_PID" 2>/dev/null || break; sleep 0.5; done
 if kill -0 "$QEMU_PID" 2>/dev/null; then kill_qemu; fi
 trap - EXIT
 

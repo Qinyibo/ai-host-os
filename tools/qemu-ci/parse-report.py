@@ -43,6 +43,18 @@ def parse_sections(text: str) -> dict[str, list[str]]:
     return sections
 
 
+def parse_first_json(s: str):
+    """从一行里取第一个 JSON 对象；容忍行尾混入的噪声（serial 前缀/多余字符）。"""
+    brace = s.find("{")
+    if brace < 0:
+        return None
+    try:
+        obj, _ = json.JSONDecoder().raw_decode(s[brace:])
+        return obj if isinstance(obj, dict) else None
+    except json.JSONDecodeError:
+        return None
+
+
 def main() -> int:
     if len(sys.argv) != 2:
         print(__doc__, file=sys.stderr)
@@ -327,6 +339,25 @@ def main() -> int:
             "used_before_spike_mb": spike.get("baseline_used_mb"),
             "used_with_spike_mb": spike.get("used_after_load_mb"),
         }
+
+    # ---- /ai/browser 最小闭环 ----
+    for ln in sec.get("/ai/browser 最小闭环（pool → new_space → evict → 再开）", []):
+        doc = parse_first_json(ln.strip())
+        if doc is not None:
+            metrics["browser_chain"] = doc
+
+    # ---- Scale-to-Zero ----
+    for ln in sec.get("dsh Scale-to-Zero（3 循环，CI 压缩 idle）", []):
+        doc = parse_first_json(ln.strip())
+        if doc is not None:
+            metrics["dsh_scale_to_zero"] = doc
+
+    # 冷启空载（唯一进 KPI）与热态（仅参考）分开记
+    metrics["used_cold_idle"] = mem.get("used_mb")
+    metrics["used_warm"] = mem_after.get("used_mb")
+    sz = metrics.get("dsh_scale_to_zero") or {}
+    metrics["after_idle_mb"] = sz.get("after_idle_mb")
+    metrics["delta_vs_cold_mb"] = sz.get("delta_vs_cold_mb")
 
     # ---- uptime ----
     for line in sec.get("boot time (kernel)", []):

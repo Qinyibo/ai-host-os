@@ -58,6 +58,9 @@ sleep 1
 hr; echo "## free -m (idle, udev 已 settle)"
 free -m 2>&1 || true
 echo "udev_workers_at_idle=$(pgrep -c 'udev-worker' 2>/dev/null || echo 0)"
+# 唯一可比的冷启空载基线：后面所有内存断言都以它为准
+USED_COLD_IDLE=$(free -m | awk '/^Mem:/{print $3}')
+export USED_COLD_IDLE
 
 hr; echo "## systemd-analyze"
 systemd-analyze 2>&1 || true
@@ -167,6 +170,15 @@ for d in /proc/[0-9]*; do
 done
 echo "total_pss_mb=$total_pss"
 echo "proc_count=$(ls -d /proc/[0-9]* 2>/dev/null | wc -l)"
+
+hr; echo "## dsh Scale-to-Zero（3 循环，CI 压缩 idle）"
+if [ -x /opt/dsh/node_modules/.bin/dsh ]; then
+  SZ="$(DSH_IDLE_SECS=10 USED_COLD_IDLE=$USED_COLD_IDLE bash /usr/local/lib/ai-host/dsh-scale-zero.sh 2>/tmp/scale-zero.err | tail -1)"
+  echo "dsh_scale_to_zero=${SZ:-{\"ok\":false}}"
+  echo "scale_zero_stderr=$(tail -3 /tmp/scale-zero.err 2>/dev/null | tr '\n' '|' | cut -c1-300)"
+else
+  echo "dsh 未安装，跳过"
+fi
 
 hr; echo "## meminfo breakdown"
 for k in MemTotal MemFree MemAvailable Buffers Cached Slab SReclaimable SUnreclaim \
@@ -389,6 +401,17 @@ if [ -x /opt/chromium/chrome-linux/headless_shell ]; then
   echo "--- chromium 错误详情 ---"
   cat /var/lib/ai-host/browser-spike/result.err.txt 2>/dev/null | tail -15
   pkill -f headless_shell 2>/dev/null || true
+else
+  echo "chromium 未安装，跳过"
+fi
+
+hr; echo "## /ai/browser 最小闭环（pool → new_space → evict → 再开）"
+if [ -x /opt/chromium/chrome-linux/headless_shell ]; then
+  systemctl start ai-browserd 2>/dev/null || true
+  CHAIN="$(/opt/node/bin/node /usr/local/lib/ai-host/browser-pool/browser-chain.mjs 2>/tmp/browser-chain.err | tail -1)"
+  echo "browser_chain=${CHAIN:-{\"ok\":false}}"
+  echo "browser_chain_stderr=$(tail -3 /tmp/browser-chain.err 2>/dev/null | tr '\n' '|' | cut -c1-300)"
+  systemctl stop ai-browserd 2>/dev/null || true
 else
   echo "chromium 未安装，跳过"
 fi
