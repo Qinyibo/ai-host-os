@@ -65,6 +65,8 @@ def main() -> int:
         print(f"缺少 {serial}", file=sys.stderr)
         return 1
     text = serial.read_text(encoding="utf-8", errors="replace")
+    # 全量行：用于不依赖 section 的 KEY=VALUE 解析（btrfs 等）
+    lines = text.splitlines()
     sec = parse_sections(text)
 
     metrics: dict = {"run_id": run_dir.name}
@@ -235,6 +237,19 @@ def main() -> int:
     lsmod_count = next((ln.split("=", 1)[1] for ln in sec.get("lsmod", [])
                         if ln.startswith("module_count=")), None)
     metrics["module_count"] = int(lsmod_count) if lsmod_count and lsmod_count.isdigit() else None
+
+    def pre_kv(name: str):
+        return next((ln.split("=", 1)[1].strip() for ln in lines if ln.startswith(name + "=")), None)
+
+    _bm = pre_kv("btrfs_mounted")
+    _bs = pre_kv("btrfs_subvols") or ""
+    _subvols = [x for x in (s.strip() for s in _bs.split(",")) if x]
+    metrics["btrfs"] = {
+        "mounted": int(_bm) if _bm and _bm.isdigit() else 0,
+        "subvols": _subvols,
+        "ok": bool(_bm and _bm.isdigit() and int(_bm) >= 3 and
+                   {"@state", "@work", "@artifacts"}.issubset(set(_subvols))),
+    }
 
     # ---- 结构化字段：mock / dsh_tasks / dsh_supervisor ----
     def kv_section(section: str) -> dict:

@@ -109,3 +109,16 @@ wsl -d ai-host-build -- bash /mnt/d/AI-Host-OS/tools/qemu-ci/verify-local-demo.s
 - `docs/evidence/demo-01-login.png` —— 登录/提示符
 - `docs/evidence/demo-02-command.png` —— 键盘输入 `cat /ai/system/info` 后的真实输出
   （里面能看到 `"total_mb": 3910`、`"hostname": "ai-host-ci"`、`"kernel": "6.8.0-31-generic"`）
+
+## 镜像包清单变更（2026-11-25 起）
+
+改过 `tools/qemu-ci/build-image.sh` 里的 apt 包清单（例如新增 `btrfs-progs`）后，
+必须**带 `--force-base` 重建一次**成品 rootfs：
+
+```bash
+bash tools/qemu-ci/build-image.sh --force-base      # 或 HOT=1 ... --hot --force-base
+```
+
+原因：成品 rootfs 有缓存（`PROVISION_VER`），不加 `--force-base` 会直接复用旧包集合，
+镜像里就缺新包。CI 里已有硬断言兜底（`metrics.btrfs.ok`：没有 3 个 btrfs 子卷整轮 FAIL），
+但别靠它兜底，构建时就该带上。

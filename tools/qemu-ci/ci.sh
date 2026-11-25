@@ -156,6 +156,7 @@ assert_json "m['dsh_tasks']['rc_all_zero'] is True" "dsh 任务全部 rc=0"
 assert_json "m['dsh_tasks']['peak_rss_mb'] < 600" "dsh 单任务峰值 RSS < 600MB"
 assert_json "m['dsh_supervisor']['rss_mb'] <= 10 and m['dsh_supervisor']['rss_after_mb'] <= 10" "supervisor 常驻 ≤10MB 且不涨"
 assert_json "m['ai_fused']['mount_present'] is True" "ai-fused 挂载点存在"
+assert_json "m['btrfs']['ok'] is True" "btrfs 数据卷挂载 + @state/@work/@artifacts 三子卷"
 
 # 冷启空载（唯一进 KPI）：只断言 used_cold_idle
 assert_json "m.get('used_cold_idle') is not None and m['used_cold_idle'] <= 285" "冷启空载 used_cold_idle ≤ 285MB"

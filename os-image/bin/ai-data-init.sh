@@ -21,8 +21,13 @@ DATA_LABEL=AIHOSTDATA
 log() { echo "ai-data: $*"; }
 
 [ -b "$DEV" ] || { log "没有数据盘 $DEV，跳过（root 保持 ext4 单盘模式）"; exit 0; }
-command -v mkfs.btrfs >/dev/null 2>&1 || { log "缺少 btrfs-progs，跳过"; exit 0; }
+# 有数据盘却没有 btrfs 能力 = 配置错误，必须 fail loud（不能静默降级成"没测 btrfs 的绿"）
+command -v mkfs.btrfs >/dev/null 2>&1 || { log "FATAL: 有数据盘 $DEV 但镜像里没有 btrfs-progs"; exit 1; }
 modprobe btrfs 2>/dev/null || true
+if ! grep -qw btrfs /proc/filesystems; then
+  log "FATAL: 内核不支持 btrfs（/proc/filesystems 里没有），数据盘无法挂载"
+  exit 1
+fi
 
 # 已有挂载就别重复挂（重复调用是幂等的）
 if mountpoint -q "$STATE" 2>/dev/null && mount -t btrfs | grep -q " on $STATE "; then

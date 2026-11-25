@@ -38,7 +38,7 @@ if [ -n "${ROLLBACK_DRILL:-}" ] && [ "${DISK_IMG##*/}" = "ai-host-os-ci.img" ]; 
 fi
 
 AI_FUSED_BIN="${AI_FUSED_BIN:-$WORK/artifacts/rust-target/release/ai-fused}"
-PROVISION_VER="${PROVISION_VER:-8}"
+PROVISION_VER="${PROVISION_VER:-9}"
 
 # ---- 内容哈希缓存：输入没变就直接复用镜像，不重跑 debootstrap/podman ----
 image_inputs_hash() {
@@ -77,7 +77,7 @@ EXPORT_TAR="$WORK/build/rootfs-export.tar"
 # 两级缓存：
 #   $BASE_TAR   debootstrap 出来的纯 minbase（联网一次）
 #   $PROV_TAR   装好内核 / systemd-boot / zram 配置后的成品 rootfs
-PROVISION_VER="${PROVISION_VER:-8}"
+PROVISION_VER="${PROVISION_VER:-9}"
 BASE_TAR="$CACHE/rootfs-${SUITE}-minbase.tar"
 PROV_TAR="$CACHE/rootfs-${SUITE}-provisioned-v${PROVISION_VER}.tar"
 
