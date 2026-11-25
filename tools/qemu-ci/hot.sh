@@ -69,6 +69,10 @@ inject() {
   $SCP -q "$REPO/os-image/systemd/units/ai-fused.service" root@127.0.0.1:/etc/systemd/system/ai-fused.service
   $SCP -q "$REPO/os-image/systemd/units/ai-workspaced.service" root@127.0.0.1:/etc/systemd/system/ai-workspaced.service
   $SCP -q "$REPO/os-image/systemd/units/ai-workspaced.socket" root@127.0.0.1:/etc/systemd/system/ai-workspaced.socket
+  $SCP -q "$REPO/os-image/systemd/units/ai-data.service" root@127.0.0.1:/etc/systemd/system/ai-data.service
+  $SCP -q "$REPO/os-image/bin/ai-data-init.sh" root@127.0.0.1:/usr/local/bin/ai-data-init.sh
+  # guest 侧探针脚本也进注入清单：改断言不必重打镜像（30s 闭环）
+  $SCP -q "$REPO/tools/qemu-ci/guest/collect.sh" root@127.0.0.1:/usr/local/lib/ai-ci/collect.sh
   $SCP -q "$REPO/os-image/systemd/units/ai-workspaced-reconcile.service" root@127.0.0.1:/etc/systemd/system/ai-workspaced-reconcile.service
   $SCP -q "$REPO/os-image/systemd/units/ai-workspaced-reconcile.timer" root@127.0.0.1:/etc/systemd/system/ai-workspaced-reconcile.timer
 }
