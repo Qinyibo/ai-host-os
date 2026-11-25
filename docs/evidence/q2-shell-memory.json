@@ -1,0 +1,11 @@
+{
+  "run": "display VM 2026-11-25T22:37 (hot image, cage+pixman display verified separately)",
+  "method": "复用浏览器池同一 Chromium 实例，逐次加 target/page，统计所有 headless_shell 进程 PSS 之和",
+  "baseline_pool_chromium_pss_mb": 129,
+  "shell_only": {"pss_mb": 156, "delta_vs_baseline_mb": 27},
+  "shell_plus_1_space": {"pss_mb": 176, "delta_vs_shell_mb": 20},
+  "shell_plus_5_spaces": {"pss_mb": 233, "delta_vs_1space_mb": 57, "total_vs_baseline_mb": 104},
+  "per_space_rough_mb": 14,
+  "system_used_mb": 681,
+  "note": "页面为桌面 shell（真读 /ai/tasks）；业务空间为 example.com。中文因镜像缺 CJK 字体显示方块，字体另计。"
+}
