@@ -10,6 +10,8 @@
 //! 契约见 `schemas/contracts.json`；本程序输出必须通过对应 JSON Schema。
 //! 写入面（tasks/new、action、ctl、ui/*）在 Phase 1 一律返回 EROFS，不假装支持。
 
+mod fsmeta;
+mod workfs;
 use std::ffi::OsStr;
 use std::path::PathBuf;
 use std::sync::Mutex;
@@ -31,6 +33,8 @@ const DIR_BROWSER: u64 = 4;
 const DIR_UI: u64 = 5;
 const DIR_AUDIT: u64 = 6;
 const DIR_SPACES: u64 = 20;
+const DIR_FS: u64 = 30;
+const FILE_FS_QUOTA: u64 = 31;
 
 const FILE_INFO: u64 = 10;
 const FILE_POWER: u64 = 11;
@@ -45,6 +49,8 @@ const SPACE_BASE: u64 = 1000;
 struct AiFs {
     /// 写 /ai/browser/new_space 之后，同一路径读回执（Phase 2 最小实现）
     last_reply: Mutex<Option<Vec<u8>>>,
+    /// /work 闸门共享状态（配额/用量）
+    work: workfs::Shared,
 }
 
 fn browser_state() -> PathBuf {
@@ -235,6 +241,8 @@ fn system_info() -> serde_json::Value {
             "comp_ratio": ratio,
         });
     }
+    doc["disk"] = fsmeta::disk();
+    doc["disk"] = fsmeta::disk();
     if let Some(t) = temp_c() {
         doc["thermal"] = serde_json::json!({ "temp_c": t.round() });
     }
@@ -388,6 +396,8 @@ fn content_for(ino: u64) -> Option<Vec<u8>> {
         FILE_NETWORK => system_network(),
         FILE_SUMMARY => tasks_summary(),
         FILE_POOL => browser_pool(),
+        FILE_FS_QUOTA => fsmeta::quota(),
+        FILE_FS_QUOTA => fsmeta::quota(),
         _ => return None,
     };
     let mut bytes = serde_json::to_vec_pretty(&doc).ok()?;
@@ -455,10 +465,11 @@ fn parent_of(ino: u64) -> Option<u64> {
         return Some(if kind == 0 { DIR_SPACES } else { ino - kind });
     }
     Some(match ino {
-        DIR_SYSTEM | DIR_TASKS | DIR_BROWSER | DIR_UI | DIR_AUDIT | DIR_SPACES => ROOT,
+        DIR_SYSTEM | DIR_TASKS | DIR_BROWSER | DIR_UI | DIR_AUDIT | DIR_SPACES | DIR_FS => ROOT,
         FILE_INFO | FILE_POWER | FILE_NETWORK => DIR_SYSTEM,
         FILE_SUMMARY => DIR_TASKS,
         FILE_POOL | FILE_NEW_SPACE => DIR_BROWSER,
+        FILE_FS_QUOTA => DIR_FS,
         _ => return None,
     })
 }
@@ -478,6 +489,7 @@ fn child_ino(parent: u64, name: &OsStr) -> Option<u64> {
     }
     let hit = match parent {
         ROOT => match n {
+            "fs" => DIR_FS,
             "system" => DIR_SYSTEM,
             "tasks" => DIR_TASKS,
             "browser" => DIR_BROWSER,
@@ -493,6 +505,10 @@ fn child_ino(parent: u64, name: &OsStr) -> Option<u64> {
         },
         DIR_TASKS => match n {
             "summary" => FILE_SUMMARY,
+            _ => 0,
+        },
+        DIR_FS => match n {
+            "quota" => FILE_FS_QUOTA,
             _ => 0,
         },
         DIR_BROWSER => match n {
@@ -511,6 +527,7 @@ fn is_dir(ino: u64) -> bool {
     DIRS.iter().any(|(i, _)| *i == ino)
         || ino == ROOT
         || ino == DIR_SPACES
+    || ino == DIR_FS
         || (ino >= SPACE_BASE && (ino - SPACE_BASE) % 10 == 0)
 }
 
@@ -781,6 +798,7 @@ impl Filesystem for AiFs {
         match ino {
             ROOT => {
                 for (i, n) in [
+                    (DIR_FS, "fs"),
                     (DIR_SYSTEM, "system"),
                     (DIR_TASKS, "tasks"),
                     (DIR_BROWSER, "browser"),
@@ -800,6 +818,7 @@ impl Filesystem for AiFs {
                 }
             }
             DIR_TASKS => entries.push((FILE_SUMMARY, FileType::RegularFile, "summary".to_string())),
+            DIR_FS => entries.push((FILE_FS_QUOTA, FileType::RegularFile, "quota".to_string())),
             DIR_BROWSER => {
                 entries.push((FILE_POOL, FileType::RegularFile, "pool".to_string()));
                 entries.push((FILE_NEW_SPACE, FileType::RegularFile, "new_space".to_string()));
@@ -844,7 +863,21 @@ fn main() {
         MountOption::DefaultPermissions,
     ];
     eprintln!("ai-fused: mounting /ai/* at {mountpoint}");
-    let fs = AiFs { last_reply: Mutex::new(None) };
+    let work = workfs::new_shared(fsmeta::work_root());
+    {
+        let w = work.clone();
+        std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_secs(1));
+            if let Err(e) = workfs::mount(w, "/work") {
+                eprintln!("ai-fused: /work 挂载失败: {e}");
+            }
+        });
+    }
+    {
+        let w = work.clone();
+        std::thread::spawn(move || workfs::janitor(w, std::path::PathBuf::from("/ai/tasks")));
+    }
+    let fs = AiFs { last_reply: Mutex::new(None), work };
     if let Err(e) = fuser::mount2(fs, &mountpoint, &options) {
         eprintln!("ai-fused: 挂载失败: {e}");
         std::process::exit(1);

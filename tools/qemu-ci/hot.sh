@@ -61,6 +61,7 @@ inject() {
   $SCP -q -r "$REPO/services/browser-pool" root@127.0.0.1:/usr/local/lib/ai-host/
   $SCP -q -r "$REPO/services/dsh-plugins/dsh-daemon" root@127.0.0.1:/usr/local/lib/ai-host/dsh-daemon
   $SCP -q -r "$REPO/services/dsh-plugins/plugin-fuse-os" root@127.0.0.1:/usr/local/lib/ai-host/
+  $SCP -q "$REPO/os-image/systemd/units/ai-fused.service" root@127.0.0.1:/etc/systemd/system/ai-fused.service
 }
 
 restart_services() {
@@ -92,6 +93,16 @@ if [ -n "${sid:-}" ]; then
   check "驱逐后 state=evicted" '[ "$st" = "evicted" ]'
 fi
 
+# /work 闸门四条拒写断言（FILE-MANAGEMENT §9）
+check "顶层非 task 目录被拒"      '! mkdir /work/NOTATASK 2>/dev/null'
+check "深度>3 层被拒"             '! mkdir -p /work/t900/a/b/c/d 2>/dev/null'
+check "备份名被拒(.bak)"          '! touch /work/t900/x.bak 2>/dev/null'
+check "备份名提示进审计"           'grep -q "use /ai/fs/snapshot" /var/lib/ai-host/audit/events.jsonl 2>/dev/null'
+check "配额 200MB 生效(ENOSPC)"   '! dd if=/dev/zero of=/work/t900/big bs=1M count=201 oflag=direct 2>/dev/null'
+check "/ai/fs/quota 可读"          'grep -q task_id /ai/fs/quota'
+check "根分区 noatime"             'mount | grep -Eq "on / .*noatime"'
+echo "QUOTA $(cat /ai/fs/quota | tr -d '\n' | cut -c1-200)"
+echo "WORK_LS $(ls -la /work 2>/dev/null | head -5 | tr '\n' '|')"
 # Phase 2 里程碑链：真实站点 → snapshot → evict → 重开 + Cookie 零泄漏
 chain=$(node /usr/local/lib/ai-host/browser-pool/browser-chain.mjs 2>/tmp/chain.err | tail -1)
 echo "CHAIN $chain"

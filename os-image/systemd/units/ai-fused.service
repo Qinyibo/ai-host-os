@@ -9,7 +9,7 @@ Before=multi-user.target
 [Service]
 Type=simple
 Slice=ai-core.slice
-ExecStartPre=/bin/mkdir -p /ai
+ExecStartPre=/bin/mkdir -p /ai /work /var/lib/ai-host/work /var/lib/ai-host/audit
 ExecStart=/usr/local/bin/ai-fused /ai
 Restart=on-failure
 RestartSec=2
