@@ -1,0 +1,1 @@
+{ "path_prefix": "/work/t01/", "name_glob": "*.md", "min_size": 1024, "kind": "file", "limit": 50, "order": "mtime:desc" }

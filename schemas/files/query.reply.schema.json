@@ -1,0 +1,20 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://ai-host-os.local/schemas/files/query.reply.schema.json",
+  "title": "/ai/files/query 的返回",
+  "description": "查询结果集：最多 200 条；超限必须带 next_cursor 分页。",
+  "type": "object",
+  "required": ["items", "returned", "has_more"],
+  "additionalProperties": false,
+  "properties": {
+    "items": {
+      "type": "array",
+      "maxItems": 200,
+      "items": {"$ref": "index-line.schema.json"}
+    },
+    "returned": {"type": "integer", "minimum": 0, "maximum": 200},
+    "has_more": {"type": "boolean"},
+    "next_cursor": {"type": "string", "maxLength": 256},
+    "took_ms": {"type": "number", "minimum": 0}
+  }
+}

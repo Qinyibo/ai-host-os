@@ -1,0 +1,1 @@
+{ "snapshot_id": "snap_9f2a", "task_id": "t01", "created_at": 1795400200, "backend": "btrfs", "bytes_changed": 0, "paths": ["reports/price.md", "logs/run.log"] }

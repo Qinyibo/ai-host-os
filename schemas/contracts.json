@@ -8,144 +8,413 @@
       "mode": "ro",
       "level": "L0",
       "desc": "CPU/RAM/zram/温度/电池/硬件型号",
-      "read": {"kind": "json", "schema": "system/info.schema.json", "samples": ["system/info.json"]}
+      "read": {
+        "kind": "json",
+        "schema": "system/info.schema.json",
+        "samples": [
+          "system/info.json"
+        ]
+      }
     },
     {
       "path": "/ai/system/power",
       "mode": "rw",
       "level": "L2",
       "desc": "读当前电源态；写切换状态或合盖策略（挂起审批）",
-      "read": {"kind": "json", "schema": "system/power.read.schema.json", "samples": ["system/power.read.json"]},
-      "write": {"kind": "json", "schema": "system/power.write.schema.json", "samples": ["system/power.write.json"]}
+      "read": {
+        "kind": "json",
+        "schema": "system/power.read.schema.json",
+        "samples": [
+          "system/power.read.json"
+        ]
+      },
+      "write": {
+        "kind": "json",
+        "schema": "system/power.write.schema.json",
+        "samples": [
+          "system/power.write.json"
+        ]
+      }
     },
     {
       "path": "/ai/system/network",
       "mode": "ro",
       "level": "L0",
       "desc": "Wi-Fi / IPv6 / Tailscale IP / IM 网关在线状态",
-      "read": {"kind": "json", "schema": "system/network.schema.json", "samples": ["system/network.json"]}
+      "read": {
+        "kind": "json",
+        "schema": "system/network.schema.json",
+        "samples": [
+          "system/network.json"
+        ]
+      }
     },
     {
       "path": "/ai/system/clipboard",
       "mode": "rw",
       "level": "L1",
       "desc": "系统剪贴板纯文本读写",
-      "read": {"kind": "text", "contract": "clipboard", "samples": ["system/clipboard.txt"]},
-      "write": {"kind": "text", "contract": "clipboard", "samples": ["system/clipboard.write.txt"]}
+      "read": {
+        "kind": "text",
+        "contract": "clipboard",
+        "samples": [
+          "system/clipboard.txt"
+        ]
+      },
+      "write": {
+        "kind": "text",
+        "contract": "clipboard",
+        "samples": [
+          "system/clipboard.write.txt"
+        ]
+      }
     },
     {
       "path": "/ai/tasks/summary",
       "mode": "ro",
       "level": "L0",
       "desc": "聚合摘要，点阵看板直读（inotify 推送）",
-      "read": {"kind": "json", "schema": "tasks/summary.schema.json", "samples": ["tasks/summary.json"]}
+      "read": {
+        "kind": "json",
+        "schema": "tasks/summary.schema.json",
+        "samples": [
+          "tasks/summary.json"
+        ]
+      }
     },
     {
       "path": "/ai/tasks/new",
       "mode": "wo",
       "level": "L1",
       "desc": "写入任务 JSON 创建新任务，返回 task_id",
-      "write": {"kind": "json", "schema": "tasks/new.schema.json", "samples": ["tasks/new.json"]},
-      "reply": {"kind": "json", "schema": "tasks/new.reply.schema.json", "samples": ["tasks/new.reply.json"]}
+      "write": {
+        "kind": "json",
+        "schema": "tasks/new.schema.json",
+        "samples": [
+          "tasks/new.json"
+        ]
+      },
+      "reply": {
+        "kind": "json",
+        "schema": "tasks/new.reply.schema.json",
+        "samples": [
+          "tasks/new.reply.json"
+        ]
+      }
     },
     {
       "path": "/ai/tasks/{task_id}/status",
       "mode": "ro",
       "level": "L0",
       "desc": "state / step / elapsed_sec",
-      "read": {"kind": "json", "schema": "tasks/status.schema.json", "samples": ["tasks/status.json"]}
+      "read": {
+        "kind": "json",
+        "schema": "tasks/status.schema.json",
+        "samples": [
+          "tasks/status.json"
+        ]
+      }
     },
     {
       "path": "/ai/tasks/{task_id}/log",
       "mode": "ro",
       "level": "L0",
       "desc": "流式追尾日志（tail -f）",
-      "read": {"kind": "text", "contract": "task_log", "samples": ["tasks/log.txt"]}
+      "read": {
+        "kind": "text",
+        "contract": "task_log",
+        "samples": [
+          "tasks/log.txt"
+        ]
+      }
     },
     {
       "path": "/ai/tasks/{task_id}/ctl",
       "mode": "wo",
       "level": "L1",
       "desc": "pause / resume / cancel / approve:<req_id>",
-      "write": {"kind": "json", "schema": "tasks/ctl.schema.json", "samples": ["tasks/ctl.json"]}
+      "write": {
+        "kind": "json",
+        "schema": "tasks/ctl.schema.json",
+        "samples": [
+          "tasks/ctl.json"
+        ]
+      }
     },
     {
       "path": "/ai/browser/pool",
       "mode": "ro",
       "level": "L0",
       "desc": "活跃空间数、总内存占用、可用配额",
-      "read": {"kind": "json", "schema": "browser/pool.schema.json", "samples": ["browser/pool.json"]}
+      "read": {
+        "kind": "json",
+        "schema": "browser/pool.schema.json",
+        "samples": [
+          "browser/pool.json"
+        ]
+      }
     },
     {
       "path": "/ai/browser/new_space",
       "mode": "wo",
       "level": "L1",
       "desc": "写 profile/模式，返回 space_id 与 lease_id",
-      "write": {"kind": "json", "schema": "browser/new_space.schema.json", "samples": ["browser/new_space.json"]},
-      "reply": {"kind": "json", "schema": "browser/new_space.reply.schema.json", "samples": ["browser/new_space.reply.json"]}
+      "write": {
+        "kind": "json",
+        "schema": "browser/new_space.schema.json",
+        "samples": [
+          "browser/new_space.json"
+        ]
+      },
+      "reply": {
+        "kind": "json",
+        "schema": "browser/new_space.reply.schema.json",
+        "samples": [
+          "browser/new_space.reply.json"
+        ]
+      }
     },
     {
       "path": "/ai/browser/spaces/{space_id}/meta",
       "mode": "ro",
       "level": "L0",
       "desc": "url / title / mode / owner_task_id",
-      "read": {"kind": "json", "schema": "browser/space.meta.schema.json", "samples": ["browser/space.meta.json"]}
+      "read": {
+        "kind": "json",
+        "schema": "browser/space.meta.schema.json",
+        "samples": [
+          "browser/space.meta.json"
+        ]
+      }
     },
     {
       "path": "/ai/browser/spaces/{space_id}/snapshot",
       "mode": "ro",
       "level": "L0",
       "desc": "高密度文本 DOM 快照（带短 Ref ID，500–1500 tokens）",
-      "read": {"kind": "text", "contract": "snapshot", "samples": ["browser/space.snapshot.txt"]}
+      "read": {
+        "kind": "text",
+        "contract": "snapshot",
+        "samples": [
+          "browser/space.snapshot.txt"
+        ]
+      }
     },
     {
       "path": "/ai/browser/spaces/{space_id}/action",
       "mode": "wo",
       "level": "L1",
       "desc": "单轮多步 JSON 指令，阻塞/轮询返回执行结果",
-      "write": {"kind": "json", "schema": "browser/space.action.schema.json", "samples": ["browser/space.action.json"]}
+      "write": {
+        "kind": "json",
+        "schema": "browser/space.action.schema.json",
+        "samples": [
+          "browser/space.action.json"
+        ]
+      }
     },
     {
       "path": "/ai/browser/spaces/{space_id}/result",
       "mode": "ro",
       "level": "L0",
       "desc": "最近一次 action 的结构化结果与报错",
-      "read": {"kind": "json", "schema": "browser/space.result.schema.json", "samples": ["browser/space.result.json"]}
+      "read": {
+        "kind": "json",
+        "schema": "browser/space.result.schema.json",
+        "samples": [
+          "browser/space.result.json"
+        ]
+      }
     },
     {
       "path": "/ai/browser/spaces/{space_id}/ctl",
       "mode": "wo",
       "level": "L1",
       "desc": "show / hide / freeze / close",
-      "write": {"kind": "json", "schema": "browser/space.ctl.schema.json", "samples": ["browser/space.ctl.json"]}
+      "write": {
+        "kind": "json",
+        "schema": "browser/space.ctl.schema.json",
+        "samples": [
+          "browser/space.ctl.json"
+        ]
+      }
     },
     {
       "path": "/ai/ui/cursor_state",
       "mode": "wo",
       "level": "L1",
       "desc": "idle/thinking/working/alert，驱动液态鼠标",
-      "write": {"kind": "json", "schema": "ui/cursor_state.schema.json", "samples": ["ui/cursor_state.json"]}
+      "write": {
+        "kind": "json",
+        "schema": "ui/cursor_state.schema.json",
+        "samples": [
+          "ui/cursor_state.json"
+        ]
+      }
     },
     {
       "path": "/ai/ui/notify",
       "mode": "wo",
       "level": "L1",
       "desc": "通知 JSON，桌面浮层 + IM 机器人",
-      "write": {"kind": "json", "schema": "ui/notify.schema.json", "samples": ["ui/notify.json"]}
+      "write": {
+        "kind": "json",
+        "schema": "ui/notify.schema.json",
+        "samples": [
+          "ui/notify.json"
+        ]
+      }
     },
     {
       "path": "/ai/ui/ambient_message",
       "mode": "wo",
       "level": "L1",
       "desc": "一行点阵看板自定义提示语",
-      "write": {"kind": "text", "contract": "ambient_message", "samples": ["ui/ambient_message.txt"]}
+      "write": {
+        "kind": "text",
+        "contract": "ambient_message",
+        "samples": [
+          "ui/ambient_message.txt"
+        ]
+      }
     },
     {
       "path": "/ai/audit/events.jsonl",
       "mode": "append",
       "level": "L0",
       "desc": "只追加审计日志，每行一个 JSON 事件",
-      "append": {"kind": "jsonl", "schema": "audit/event.schema.json", "samples": ["audit/events.jsonl"]}
+      "append": {
+        "kind": "jsonl",
+        "schema": "audit/event.schema.json",
+        "samples": [
+          "audit/events.jsonl"
+        ]
+      }
+    },
+    {
+      "path": "/ai/fs/snapshot",
+      "mode": "wo",
+      "level": "L1",
+      "desc": "请求任务工作区快照；备份是系统能力，agent 不能自己复制文件",
+      "write": {
+        "kind": "json",
+        "schema": "fs/snapshot.schema.json",
+        "samples": [
+          "fs/snapshot.json"
+        ]
+      },
+      "reply": {
+        "kind": "json",
+        "schema": "fs/snapshot.reply.schema.json",
+        "samples": [
+          "fs/snapshot.reply.json"
+        ]
+      }
+    },
+    {
+      "path": "/ai/fs/restore",
+      "mode": "wo",
+      "level": "L2",
+      "desc": "从快照恢复（覆盖写，需审批）",
+      "write": {
+        "kind": "json",
+        "schema": "fs/restore.schema.json",
+        "samples": [
+          "fs/restore.json"
+        ]
+      }
+    },
+    {
+      "path": "/ai/fs/quota",
+      "mode": "ro",
+      "level": "L0",
+      "desc": "任务工作区配额（≤200MB / ≤2000 inode）",
+      "read": {
+        "kind": "json",
+        "schema": "fs/quota.schema.json",
+        "samples": [
+          "fs/quota.json"
+        ]
+      }
+    },
+    {
+      "path": "/ai/fs/snapshots",
+      "mode": "ro",
+      "level": "L0",
+      "desc": "快照列表（倒序，最多 200 条）",
+      "read": {
+        "kind": "json",
+        "schema": "fs/snapshots.schema.json",
+        "samples": [
+          "fs/snapshots.json"
+        ]
+      }
+    },
+    {
+      "path": "/ai/artifacts/promote",
+      "mode": "wo",
+      "level": "L1",
+      "desc": "把工作区文件晋升为不可变产物（内容寻址 + 引用计数）",
+      "write": {
+        "kind": "json",
+        "schema": "artifacts/promote.schema.json",
+        "samples": [
+          "artifacts/promote.json"
+        ]
+      },
+      "reply": {
+        "kind": "json",
+        "schema": "artifacts/promote.reply.schema.json",
+        "samples": [
+          "artifacts/promote.reply.json"
+        ]
+      }
+    },
+    {
+      "path": "/ai/files/index",
+      "mode": "ro",
+      "level": "L0",
+      "desc": "最近索引记录（JSONL，默认 200 条）",
+      "read": {
+        "kind": "jsonl",
+        "schema": "files/index-line.schema.json",
+        "samples": [
+          "files/index.jsonl"
+        ]
+      }
+    },
+    {
+      "path": "/ai/files/query",
+      "mode": "wo",
+      "level": "L1",
+      "desc": "结构化查询 DSL（path_prefix 必填、limit ≤200、cursor 分页）",
+      "write": {
+        "kind": "json",
+        "schema": "files/query.schema.json",
+        "samples": [
+          "files/query.json"
+        ]
+      },
+      "reply": {
+        "kind": "json",
+        "schema": "files/query.reply.schema.json",
+        "samples": [
+          "files/query.reply.json"
+        ]
+      }
+    },
+    {
+      "path": "/ai/files/stats",
+      "mode": "ro",
+      "level": "L0",
+      "desc": "索引统计：总量 / 按任务 / 去重节省 / 新鲜度",
+      "read": {
+        "kind": "json",
+        "schema": "files/stats.schema.json",
+        "samples": [
+          "files/stats.json"
+        ]
+      }
     }
   ]
 }

@@ -1,0 +1,30 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://ai-host-os.local/schemas/files/stats.schema.json",
+  "title": "/ai/files/stats",
+  "description": "索引统计（RO, L0）：总量 / 按任务 / 去重节省 / 索引新鲜度（FILE-MANAGEMENT §12.3）。",
+  "type": "object",
+  "required": ["files", "total_mb", "index_lag_s"],
+  "additionalProperties": false,
+  "properties": {
+    "files": {"type": "integer", "minimum": 0},
+    "total_mb": {"type": "number", "minimum": 0},
+    "by_task": {
+      "type": "array",
+      "maxItems": 100,
+      "items": {
+        "type": "object",
+        "required": ["task_id", "files", "mb"],
+        "additionalProperties": false,
+        "properties": {
+          "task_id": {"$ref": "../ai-common.schema.json#/$defs/task_id"},
+          "files": {"type": "integer", "minimum": 0},
+          "mb": {"type": "number", "minimum": 0}
+        }
+      }
+    },
+    "dedupe_saved_mb": {"type": "number", "minimum": 0},
+    "index_lag_s": {"type": "integer", "minimum": 0, "description": "最新写事件到入库的延迟"},
+    "last_reconcile_at": {"$ref": "../ai-common.schema.json#/$defs/epoch_seconds"}
+  }
+}

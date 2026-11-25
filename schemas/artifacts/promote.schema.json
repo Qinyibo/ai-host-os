@@ -1,0 +1,24 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://ai-host-os.local/schemas/artifacts/promote.schema.json",
+  "title": "/ai/artifacts/promote (写)",
+  "description": "把工作区文件晋升为不可变产物（WO, L1）。内容寻址：同一 sha256 只存一份，引用计数增加（FILE-MANAGEMENT §3/§5）。",
+  "type": "object",
+  "required": ["task_id", "source_path"],
+  "additionalProperties": false,
+  "properties": {
+    "task_id": {"$ref": "../ai-common.schema.json#/$defs/task_id"},
+    "source_path": {
+      "type": "string",
+      "maxLength": 512,
+      "description": "相对 /work/<task_id> 的路径，或绝对 /work/... 路径",
+      "pattern": "^(/work/|[^/]).*$"
+    },
+    "tags": {
+      "type": "array",
+      "maxItems": 8,
+      "items": {"type": "string", "maxLength": 32, "pattern": "^[a-z0-9_-]+$"}
+    },
+    "owner_task_id": {"$ref": "../ai-common.schema.json#/$defs/task_id"}
+  }
+}

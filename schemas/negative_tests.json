@@ -8,7 +8,11 @@
       "power_mode": "ambient",
       "active_tasks": 1,
       "waiting_approval": 0,
-      "browser_spaces": {"active": 1, "frozen": 0, "ram_mb": 100},
+      "browser_spaces": {
+        "active": 1,
+        "frozen": 0,
+        "ram_mb": 100
+      },
       "headline": []
     }
   },
@@ -21,7 +25,11 @@
       "power_mode": "deep_sleep",
       "active_tasks": 0,
       "waiting_approval": 0,
-      "browser_spaces": {"active": 0, "frozen": 0, "ram_mb": 0},
+      "browser_spaces": {
+        "active": 0,
+        "frozen": 0,
+        "ram_mb": 0
+      },
       "headline": [],
       "updated_at": 1795400200
     }
@@ -35,7 +43,11 @@
       "power_mode": "active",
       "active_tasks": 0,
       "waiting_approval": 0,
-      "browser_spaces": {"active": 0, "frozen": 0, "ram_mb": 0},
+      "browser_spaces": {
+        "active": 0,
+        "frozen": 0,
+        "ram_mb": 0
+      },
       "headline": [],
       "updated_at": 1795400200,
       "gpu_load": 1
@@ -50,9 +62,19 @@
       "power_mode": "active",
       "active_tasks": 1,
       "waiting_approval": 0,
-      "browser_spaces": {"active": 1, "frozen": 0, "ram_mb": 90},
+      "browser_spaces": {
+        "active": 1,
+        "frozen": 0,
+        "ram_mb": 90
+      },
       "headline": [
-        {"id": "t01", "label": "competitor price scan", "step": "1/5", "elapsed_s": 3, "state": "running"}
+        {
+          "id": "t01",
+          "label": "competitor price scan",
+          "step": "1/5",
+          "elapsed_s": 3,
+          "state": "running"
+        }
       ],
       "updated_at": 1795400200
     }
@@ -62,27 +84,109 @@
     "path": "/ai/browser/spaces/sp_01/action",
     "side": "write",
     "expect": "url",
-    "doc": {"lease_id": "lease_9f2a", "steps": [{"op": "navigate"}]}
+    "doc": {
+      "lease_id": "lease_9f2a",
+      "steps": [
+        {
+          "op": "navigate"
+        }
+      ]
+    }
   },
   {
     "name": "action 引用非法 ref 格式",
     "path": "/ai/browser/spaces/sp_01/action",
     "side": "write",
     "expect": "valid under any",
-    "doc": {"lease_id": "lease_9f2a", "steps": [{"op": "click", "ref": "element-14"}]}
+    "doc": {
+      "lease_id": "lease_9f2a",
+      "steps": [
+        {
+          "op": "click",
+          "ref": "element-14"
+        }
+      ]
+    }
   },
   {
     "name": "ctl 的 approve 缺 req_id",
     "path": "/ai/tasks/t01/ctl",
     "side": "write",
     "expect": "req_id",
-    "doc": {"op": "approve"}
+    "doc": {
+      "op": "approve"
+    }
   },
   {
     "name": "power set_mode 缺 mode",
     "path": "/ai/system/power",
     "side": "write",
     "expect": "mode",
-    "doc": {"op": "set_mode"}
+    "doc": {
+      "op": "set_mode"
+    }
+  },
+  {
+    "name": "files query 缺 path_prefix（禁止全库扫）",
+    "path": "/ai/files/query",
+    "side": "write",
+    "expect": "path_prefix",
+    "doc": {
+      "name_glob": "*.log"
+    }
+  },
+  {
+    "name": "files query limit 超 200",
+    "path": "/ai/files/query",
+    "side": "write",
+    "expect": "200",
+    "doc": {
+      "path_prefix": "/work/t01/",
+      "limit": 999
+    }
+  },
+  {
+    "name": "restore 未 confirm",
+    "path": "/ai/fs/restore",
+    "side": "write",
+    "expect": "confirm",
+    "doc": {
+      "task_id": "t01",
+      "snapshot_id": "snap_9f2a"
+    }
+  },
+  {
+    "name": "snapshot task_id 非法",
+    "path": "/ai/fs/snapshot",
+    "side": "write",
+    "expect": "does not match",
+    "doc": {
+      "task_id": "TASK-1"
+    }
+  },
+  {
+    "name": "promote tag 非法字符",
+    "path": "/ai/artifacts/promote",
+    "side": "write",
+    "expect": "tags",
+    "doc": {
+      "task_id": "t01",
+      "source_path": "a.md",
+      "tags": [
+        "Bad Tag"
+      ]
+    }
+  },
+  {
+    "name": "fs quota 缺 max_mb",
+    "path": "/ai/fs/quota",
+    "side": "read",
+    "expect": "max_mb",
+    "doc": {
+      "task_id": "t01",
+      "used_mb": 1,
+      "inodes": 1,
+      "max_inodes": 2000
+    }
   }
 ]

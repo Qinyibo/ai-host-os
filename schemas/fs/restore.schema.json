@@ -1,0 +1,20 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://ai-host-os.local/schemas/fs/restore.schema.json",
+  "title": "/ai/fs/restore (写)",
+  "description": "从快照恢复（WO, L2 覆盖写，需审批）。RFC §4.3。",
+  "type": "object",
+  "required": ["task_id", "snapshot_id", "confirm"],
+  "additionalProperties": false,
+  "properties": {
+    "task_id": {"$ref": "../ai-common.schema.json#/$defs/task_id"},
+    "snapshot_id": {"type": "string", "pattern": "^snap_[0-9a-z]{4,32}$"},
+    "confirm": {"const": true, "description": "覆盖写必须显式确认，防误恢复"},
+    "paths": {
+      "type": "array",
+      "maxItems": 50,
+      "items": {"type": "string", "maxLength": 512}
+    },
+    "req_id": {"$ref": "../ai-common.schema.json#/$defs/req_id"}
+  }
+}

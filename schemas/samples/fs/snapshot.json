@@ -1,0 +1,6 @@
+{
+  "task_id": "t01",
+  "label": "before-refactor",
+  "paths": ["reports/price.md", "logs/run.log"],
+  "reason": "准备大改前留一份可回滚点"
+}

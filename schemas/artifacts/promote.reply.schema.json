@@ -1,0 +1,17 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://ai-host-os.local/schemas/artifacts/promote.reply.schema.json",
+  "title": "/ai/artifacts/promote 的返回",
+  "description": "晋升回执：内容寻址 + 去重计数（FILE-MANAGEMENT §9 验收 5）。",
+  "type": "object",
+  "required": ["ok", "sha256", "artifact_path", "refcount"],
+  "additionalProperties": false,
+  "properties": {
+    "ok": {"type": "boolean"},
+    "sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+    "artifact_path": {"type": "string", "pattern": "^/artifacts/[0-9a-f]{64}$"},
+    "dedupe_hit": {"type": "boolean", "description": "true=内容已存在，只加引用计数"},
+    "refcount": {"type": "integer", "minimum": 1},
+    "size_mb": {"type": "number", "minimum": 0}
+  }
+}

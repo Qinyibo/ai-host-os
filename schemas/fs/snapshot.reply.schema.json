@@ -1,0 +1,17 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://ai-host-os.local/schemas/fs/snapshot.reply.schema.json",
+  "title": "/ai/fs/snapshot 的返回",
+  "description": "快照回执：O(1) 快照后端（btrfs/qgroup 或 tar 兜底），只记录改动量。",
+  "type": "object",
+  "required": ["snapshot_id", "task_id", "created_at", "backend"],
+  "additionalProperties": false,
+  "properties": {
+    "snapshot_id": {"type": "string", "pattern": "^snap_[0-9a-z]{4,32}$"},
+    "task_id": {"$ref": "../ai-common.schema.json#/$defs/task_id"},
+    "created_at": {"$ref": "../ai-common.schema.json#/$defs/epoch_seconds"},
+    "backend": {"type": "string", "enum": ["btrfs", "tar"], "description": "ext4 过渡期用 tar 兜底"},
+    "bytes_changed": {"type": "integer", "minimum": 0},
+    "paths": {"type": "array", "items": {"type": "string", "maxLength": 512}}
+  }
+}

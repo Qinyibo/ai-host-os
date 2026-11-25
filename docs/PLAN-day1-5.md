@@ -99,6 +99,13 @@ journald 错误 0 行、三棵 cgroup slice 限额全部生效。前两条 Phase
 1. 资源重型压力页 PSS（≥20 张真图 / JS bundle / 2MB JSON）——上限样本；
 2. **按域名 Cookie 隔离**（白名单外零泄漏 + 可用率 ≥90%）：先方案后实现；
 3. `/ai/browser/pool` + `new_space`/`ctl` 落地（已完成最小闭环，见下）。
+4. **文件管理子系统**（`docs/specs/FILE-MANAGEMENT.md`，D14）：
+   - **A（已完成）**：`/ai/fs/{snapshot,restore,quota,snapshots}`、`/ai/artifacts/promote`、
+     `/ai/files/{index,query,stats}` 契约 + 正例/反例；`system/info.disk` 水位字段；
+   - **B（进行中）**：`/work/<task>/` 写入闸门（深度 3 层、命名黑名单、200MB/2000 inode、TTL 10 分钟）、
+     `/ai/fs/quota`、`system/info.disk`、SQLite 索引（WAL，写事件驱动）+ 反扫盘三层（能力/限流/检测）、
+     `noatime` 强制、夜间增量对账；
+   - C（CAS 去重 / btrfs 快照）留到 Phase 3。
 
 ### Phase 2 追加 DoD
 

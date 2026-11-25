@@ -1,0 +1,1 @@
+{ "items": [ { "path": "/work/t01/reports/price.md", "inode": 4242, "size": 2048, "mtime": 1795400200, "ctime": 1795400190, "kind": "file", "mime": "text/markdown", "task_id": "t01", "tags": ["report"], "refcount": 1 } ], "returned": 1, "has_more": false, "took_ms": 3.2 }

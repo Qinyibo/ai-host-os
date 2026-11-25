@@ -1,0 +1,1 @@
+{ "files": 1024, "total_mb": 88.5, "by_task": [ { "task_id": "t01", "files": 40, "mb": 12.5 } ], "dedupe_saved_mb": 21.0, "index_lag_s": 0, "last_reconcile_at": 1795400000 }

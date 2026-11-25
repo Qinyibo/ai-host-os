@@ -1,0 +1,26 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://ai-host-os.local/schemas/files/query.schema.json",
+  "title": "/ai/files/query (写)",
+  "description": "结构化查询 DSL（WO, L1），替代 find/ls -R。硬约束：path_prefix 必填、limit ≤200、超限必须分页（FILE-MANAGEMENT §12.3）。",
+  "type": "object",
+  "required": ["path_prefix"],
+  "additionalProperties": false,
+  "properties": {
+    "path_prefix": {
+      "type": "string",
+      "minLength": 2,
+      "maxLength": 512,
+      "description": "必填，禁止空前缀全库扫；如 /work/t01/ 或 /artifacts/"
+    },
+    "name_glob": {"type": "string", "maxLength": 128, "examples": ["*.log", "report-*.md"]},
+    "min_size": {"type": "integer", "minimum": 0},
+    "max_size": {"type": "integer", "minimum": 0},
+    "kind": {"type": "string", "enum": ["file", "dir", "symlink"]},
+    "tag": {"type": "string", "maxLength": 32},
+    "task_id": {"$ref": "../ai-common.schema.json#/$defs/task_id"},
+    "limit": {"type": "integer", "minimum": 1, "maximum": 200, "default": 50},
+    "order": {"type": "string", "enum": ["mtime:desc", "mtime:asc", "size:desc", "path:asc"], "default": "mtime:desc"},
+    "cursor": {"type": "string", "maxLength": 256, "description": "上一页返回的 next_cursor"}
+  }
+}

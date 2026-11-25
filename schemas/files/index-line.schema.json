@@ -1,0 +1,22 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://ai-host-os.local/schemas/files/index-line.schema.json",
+  "title": "/ai/files/index 的单行（JSONL）",
+  "description": "SQLite WAL 索引里的一条记录（FILE-MANAGEMENT §12.2），按 JSONL 输出，默认最近 200 条。",
+  "type": "object",
+  "required": ["path", "size", "mtime", "kind"],
+  "additionalProperties": false,
+  "properties": {
+    "path": {"type": "string", "maxLength": 1024},
+    "inode": {"type": "integer", "minimum": 0},
+    "size": {"type": "integer", "minimum": 0},
+    "mtime": {"$ref": "../ai-common.schema.json#/$defs/epoch_seconds"},
+    "ctime": {"$ref": "../ai-common.schema.json#/$defs/epoch_seconds"},
+    "kind": {"type": "string", "enum": ["file", "dir", "symlink"]},
+    "mime": {"type": "string", "maxLength": 128},
+    "sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+    "task_id": {"$ref": "../ai-common.schema.json#/$defs/task_id"},
+    "tags": {"type": "array", "maxItems": 8, "items": {"type": "string", "maxLength": 32}},
+    "refcount": {"type": "integer", "minimum": 0}
+  }
+}

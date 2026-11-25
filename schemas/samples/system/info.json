@@ -26,10 +26,21 @@
   "thermal": {
     "temp_c": 52.0,
     "zones": [
-      {"name": "x86_pkg_temp", "temp_c": 52.0}
+      {
+        "name": "x86_pkg_temp",
+        "temp_c": 52.0
+      }
     ]
   },
   "battery": {
     "present": false
+  },
+  "disk": {
+    "total_mb": 6144,
+    "used_mb": 2048,
+    "avail_mb": 4096,
+    "level": "ok",
+    "work_used_mb": 12.5,
+    "work_pool_mb": 2048
   }
 }
