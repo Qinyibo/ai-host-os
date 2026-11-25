@@ -86,12 +86,19 @@ journald 错误 0 行、三棵 cgroup slice 限额全部生效。前两条 Phase
 技术选型与许可证核查见 [`ARCH-CANDIDATES.md`](ARCH-CANDIDATES.md)；
 液态指针的完整交互规格见 [`specs/LIQUID-CURSOR.md`](specs/LIQUID-CURSOR.md)。
 
-### Phase 2 新增两个 spike（各限 1 天、有界、失败就停）
+### Phase 2 新增一个 spike（限 1 天、有界、失败就停）
+
+> 外部评审修订：**取消 Lightpanda / Servo 轻量引擎探索轨**（不评估），浏览器只保留 Chromium+CDP 一条轨。
 
 | Spike | 目标 | 判据 | 产出 |
 | --- | --- | --- | --- |
-| **A. 轻量引擎基准** | Lightpanda(AGPL) vs Chromium headless 在 4GB 下的内存/兼容性 | 同跑 3 站点（登录型 SPA / 无限滚动 / 表单提交）各 10 次；省 ≥40% 内存且 ≥2 站可用 → 纳入省内存轨，否则只记录不采用 | `docs/spikes/lightpanda-vs-chromium.md`（一页数据 + 结论） |
 | **B. 登录态共享** | ego-lite(MIT) 能否实现"按域名最小投影"（RFC §5.1/§10.1） | 白名单外 Cookie 0 泄漏 + 登录态可用率 ≥90% → 采用；否则回落自研 Domain-scoped Clone | `docs/spikes/ego-lite-login-sharing.md` + 与自研成本对比 |
+
+### Phase 2 交付顺序（评审后重排）
+
+1. 资源重型压力页 PSS（≥20 张真图 / JS bundle / 2MB JSON）——上限样本；
+2. **按域名 Cookie 隔离**（白名单外零泄漏 + 可用率 ≥90%）：先方案后实现；
+3. `/ai/browser/pool` + `new_space`/`ctl` 落地（已完成最小闭环，见下）。
 
 ### Phase 2 追加 DoD
 
