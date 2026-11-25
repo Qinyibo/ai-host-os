@@ -96,6 +96,7 @@ if [ "$MEMDIST" = "1" ]; then
   echo "module_count=$(lsmod 2>/dev/null | tail -n +2 | wc -l)"
   echo "btrfs_mounted=$(mount -t btrfs 2>/dev/null | wc -l)"
   echo "btrfs_subvols=$(btrfs subvolume list /var/lib/ai-host 2>/dev/null | awk '{print $NF}' | sort | tr '\n' ',' | sed 's/,$//')"
+echo "btrfs_metadata_ratio=$(btrfs filesystem usage /var/lib/ai-host 2>/dev/null | awk -F: '/Metadata ratio/{gsub(/ /,"",$2);print $2}' | head -1)"
   if mount | grep -Eq 'on / .*noatime'; then echo "root_noatime=yes"; else echo "root_noatime=no"; fi
   echo "grubenv=$(grub-editenv /boot/efi/boot/grub/grubenv list 2>/dev/null | tr '\n' ' ')"
   echo "boot_slot=$(grep -o 'ai_slot=[AB]' /proc/cmdline 2>/dev/null | head -1 | cut -d= -f2)"
@@ -303,6 +304,7 @@ lsmod 2>/dev/null | head -25 || true
 echo "module_count=$(lsmod 2>/dev/null | tail -n +2 | wc -l)"
 echo "btrfs_mounted=$(mount -t btrfs 2>/dev/null | wc -l)"
 echo "btrfs_subvols=$(btrfs subvolume list /var/lib/ai-host 2>/dev/null | awk '{print $NF}' | sort | tr '\n' ',' | sed 's/,$//')"
+echo "btrfs_metadata_ratio=$(btrfs filesystem usage /var/lib/ai-host 2>/dev/null | awk -F: '/Metadata ratio/{gsub(/ /,"",$2);print $2}' | head -1)"
 
 DSH_BIN=/opt/dsh/node_modules/.bin/dsh
 export PATH=/opt/node/bin:$PATH

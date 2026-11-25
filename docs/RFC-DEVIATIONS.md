@@ -207,5 +207,8 @@
   子卷 `@state`→`/var/lib/ai-host`、`@work`→`/var/lib/ai-host/work`（FUSE /work 闸门覆盖在其上）、
   `@artifacts`→`/artifacts`；挂载参数 `noatime,compress=zstd:1,space_cache=v2`；
   qgroup 上限 `@work` 2GB / `@artifacts` 4GB，水位仍按 80% 只读 / 90% 停任务。
+- **metadata profile**：`mkfs.btrfs -m single -d single`。单盘上 DUP 不是冗余——同一块物理盘写两份，
+  盘坏时两份一起丢，只白占一倍元数据空间。实测 20,000 个 100B 小文件：`Used` 21.46MB → 10.65MB（省 50.4%）。
+  **将来上多盘 / RAID1 时改回 DUP/RAID1**（这是有意的取舍，不是疏忽）。
 - **不做**：root 切 btrfs、Phase 3 合成器、远程访问。
 - **状态**：已定（本轮实现）

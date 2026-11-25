@@ -37,7 +37,9 @@ fi
 
 if ! blkid -p -o value -s TYPE "$DEV" 2>/dev/null | grep -q btrfs; then
   log "首次使用，格式化 $DEV（btrfs）"
-  mkfs.btrfs -f -L "$DATA_LABEL" "$DEV" >/dev/null || { log "mkfs.btrfs 失败"; exit 1; }
+  # 单盘上 DUP 不是冗余（同一物理盘写两份，盘坏一起丢），实测 20k 小文件省 50.4% 元数据空间；
+  # 将来上多盘 RAID1 时改回 DUP/RAID1（见 docs/RFC-DEVIATIONS.md D16）。
+  mkfs.btrfs -f -m single -d single -L "$DATA_LABEL" "$DEV" >/dev/null || { log "mkfs.btrfs 失败"; exit 1; }
 fi
 
 mkdir -p "$TMP"

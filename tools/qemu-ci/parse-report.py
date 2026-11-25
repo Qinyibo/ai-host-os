@@ -244,9 +244,15 @@ def main() -> int:
     _bm = pre_kv("btrfs_mounted")
     _bs = pre_kv("btrfs_subvols") or ""
     _subvols = [x for x in (s.strip() for s in _bs.split(",")) if x]
+    _mr = pre_kv("btrfs_metadata_ratio")
+    try:
+        _ratio = float(_mr) if _mr else None
+    except ValueError:
+        _ratio = None
     metrics["btrfs"] = {
         "mounted": int(_bm) if _bm and _bm.isdigit() else 0,
         "subvols": _subvols,
+        "metadata_ratio": _ratio,
         "ok": bool(_bm and _bm.isdigit() and int(_bm) >= 3 and
                    {"@state", "@work", "@artifacts"}.issubset(set(_subvols))),
     }
