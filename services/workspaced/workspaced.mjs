@@ -525,6 +525,7 @@ function runQuery(q) {
 
 function writeStats() {
   try {
+    refreshSnapshotCost();
     const n = count.get().n;
     const total = db.prepare('SELECT COALESCE(SUM(size),0) AS b FROM files').get().b;
     const byTask = db.prepare(`SELECT task_id, COUNT(*) AS files, COALESCE(SUM(size),0) AS b
@@ -646,6 +647,107 @@ function btrfsSnapshotSupported() {
   return spawnSync('btrfs', ['--version'], { timeout: 5000 }).status === 0;
 }
 
+// ---------------------------------------------------------------- 快照保留策略
+//
+// 每次快照 O(1)、增量≈0 —— 正因为便宜，无限累积也不会被立刻发现，直到统计卡满。
+// 所以硬性保留：默认最近 5 个 + 24h TTL；超出即删子卷并写审计 snapshot.pruned。
+// 可被请求里的 keep_last / ttl_s 覆盖（运行时字段，默认值来自 env）。
+
+const SNAP_KEEP = Number(process.env.AI_SNAP_KEEP || 5);
+const SNAP_TTL_S = Number(process.env.AI_SNAP_TTL_S || 86400);
+
+function subvolExclusiveKb(dir) {
+  const r = spawnSync('btrfs', ['qgroup', 'show', '-reF', '--raw', dir], { timeout: 5000 });
+  for (const line of String(r.stdout || '').split('\n')) {
+    const f = line.trim().split(/\s+/);
+    if (f.length >= 3 && /^0\/\d+$/.test(f[0])) {
+      const v = Number(f[2]);
+      if (Number.isFinite(v)) return Math.round(v / 1024);
+    }
+  }
+  return 0;
+}
+
+/// 删除一个快照产物（btrfs 子卷先取消只读，tar 删归档）
+function removeSnapshotArtifacts(s) {
+  if (s.backend === 'btrfs') {
+    const dir = path.join(SNAP_BTRFS_DIR, s.snapshot_id);
+    if (fs.existsSync(dir)) {
+      spawnSync('btrfs', ['property', 'set', '-ts', dir, 'ro', 'false'], { timeout: 10000 });
+      const r = spawnSync('btrfs', ['subvolume', 'delete', dir], { timeout: 30000 });
+      if (r.status !== 0) return String(r.stderr || '').slice(0, 160) || 'btrfs subvolume delete 失败';
+    }
+  } else {
+    try { fs.rmSync(path.join(SNAP_DIR, `${s.snapshot_id}.tar.zst`), { force: true }); } catch {}
+  }
+  try { fs.rmSync(path.join(SNAP_DIR, `${s.snapshot_id}.manifest.json`), { force: true }); } catch {}
+  try {
+    db.prepare('DELETE FROM files WHERE tags LIKE ?').run(`%"snapshot:${s.snapshot_id}"%`);
+  } catch {}
+  return null;
+}
+
+function pruneSnapshots(keepIn, ttlIn) {
+  const keep = Math.max(1, Math.min(50, Number(keepIn) || SNAP_KEEP));
+  const ttlS = Math.max(60, Number(ttlIn) || SNAP_TTL_S);
+  const idx = readJsonSafe(SNAP_INDEX, { total: 0, snapshots: [] });
+  const now = Math.floor(Date.now() / 1000);
+  const sorted = idx.snapshots.slice().sort((a, b) => b.created_at - a.created_at);
+  const kept = [];
+  const toPrune = [];
+  sorted.forEach((s, i) => {
+    const expired = now - s.created_at > ttlS;
+    if (i < keep && !expired) kept.push(s);
+    else toPrune.push(s);
+  });
+  if (!toPrune.length) return { pruned: 0, kept: kept.length };
+
+  const prunedIds = [];
+  const failed = [];
+  for (const s of toPrune) {
+    const err = removeSnapshotArtifacts(s);
+    if (err) { failed.push(s); log(`快照清理失败 ${s.snapshot_id}: ${err}`); }
+    else prunedIds.push(s.snapshot_id);
+  }
+  const next = sorted.filter((s) => kept.includes(s) || failed.includes(s));
+  idx.snapshots = next;
+  idx.total = next.length;
+  writeJsonAtomic(SNAP_INDEX, idx);
+  if (prunedIds.length) {
+    audit({
+      ts: now, event: 'snapshot.pruned', count: prunedIds.length, ids: prunedIds,
+      keep, ttl_s: ttlS, failed: failed.length,
+    });
+    log(`快照清理：删除 ${prunedIds.length} 个（保留 ${kept.length}，Ttl ${ttlS}s）`);
+  }
+  return { pruned: prunedIds.length, kept: kept.length, failed: failed.length };
+}
+
+/// 把每个快照的 entries / exclusive_kb 刷新进 index.json（/ai/fs/snapshots 与 quota 都能看到成本）
+function refreshSnapshotCost() {
+  const idx = readJsonSafe(SNAP_INDEX, { total: 0, snapshots: [] });
+  let changed = false;
+  for (const s of idx.snapshots) {
+    const m = readJsonSafe(path.join(SNAP_DIR, `${s.snapshot_id}.manifest.json`), null);
+    const entries = m && Array.isArray(m.entries) ? m.entries.length : (s.entries || 0);
+    let exclKb;
+    if (s.backend === 'btrfs') {
+      exclKb = subvolExclusiveKb(path.join(SNAP_BTRFS_DIR, s.snapshot_id));
+    } else {
+      try {
+        exclKb = Math.round(fs.statSync(path.join(SNAP_DIR, `${s.snapshot_id}.tar.zst`)).size / 1024);
+      } catch { exclKb = s.exclusive_kb || 0; }
+    }
+    if (s.entries !== entries || s.exclusive_kb !== exclKb) {
+      s.entries = entries;
+      s.exclusive_kb = exclKb;
+      changed = true;
+    }
+  }
+  if (changed) writeJsonAtomic(SNAP_INDEX, idx);
+  return idx;
+}
+
 function readJsonSafe(p, dflt) {
   try { return JSON.parse(fs.readFileSync(p, 'utf8')); } catch { return dflt; }
 }
@@ -707,10 +809,13 @@ function snapshot(req) {
     idx.snapshots.unshift({
       snapshot_id: id, task_id: task, created_at: created, backend: 'btrfs',
       bytes_changed: files.reduce((s, f) => s + f.size, 0), label: req.label || undefined,
+      entries: files.length, exclusive_kb: subvolExclusiveKb(dest),
     });
     idx.total = idx.snapshots.length;
     idx.snapshots = idx.snapshots.slice(0, 200);
     writeJsonAtomic(SNAP_INDEX, idx);
+    // 保留策略：默认最近 5 个 + 24h TTL（可被请求字段覆盖）
+    const pruned = pruneSnapshots(req.keep_last, req.ttl_s);
     const now = Math.floor(Date.now() / 1000);
     for (const f of files) {
       upsert.run(`/work/${task}/${f.rel}`, 0, f.size, f.mtime, f.mtime, 'file',
@@ -719,8 +824,9 @@ function snapshot(req) {
     upsertMeta.run('last_event_ts', String(now));
     upsertMeta.run('last_import_at', String(now));
     audit({ ts: now, event: 'snapshot.created', snapshot_id: id, task_id: task, entries: files.length,
-      bytes: files.reduce((s, f) => s + f.size, 0), archive: dest, backend: 'btrfs', took_ms: Math.round(took_ms * 10) / 10 });
-    log(`btrfs 快照 ${id}：${files.length} 个文件，${took_ms.toFixed(1)}ms`);
+      bytes: files.reduce((s, f) => s + f.size, 0), archive: dest, backend: 'btrfs', took_ms: Math.round(took_ms * 10) / 10,
+      pruned: pruned.pruned, retained: pruned.kept });
+    log(`btrfs 快照 ${id}：${files.length} 个文件，${took_ms.toFixed(1)}ms（清理 ${pruned.pruned} 个）`);
     return {
       snapshot_id: id, task_id: task, created_at: created, backend: 'btrfs',
       bytes_changed: files.reduce((s, f) => s + f.size, 0),
@@ -763,10 +869,12 @@ function snapshot(req) {
   idx.snapshots.unshift({
     snapshot_id: id, task_id: task, created_at: created, backend: 'tar',
     bytes_changed: files.reduce((s, f) => s + f.size, 0), label: req.label || undefined,
+    entries: files.length, exclusive_kb: Math.round(fs.statSync(arch).size / 1024),
   });
   idx.total = idx.snapshots.length;
   idx.snapshots = idx.snapshots.slice(0, 200);
   writeJsonAtomic(SNAP_INDEX, idx);
+  const prunedTar = pruneSnapshots(req.keep_last, req.ttl_s);
 
   const now = Math.floor(Date.now() / 1000);
   for (const f of files) {
@@ -776,7 +884,8 @@ function snapshot(req) {
   upsertMeta.run('last_event_ts', String(now));
   upsertMeta.run('last_import_at', String(now));
   audit({ ts: now, event: 'snapshot.created', snapshot_id: id, task_id: task, entries: files.length,
-    bytes: manifest.entries.reduce((s, e) => s + e.size, 0), archive: arch, backend: 'tar' });
+    bytes: manifest.entries.reduce((s, e) => s + e.size, 0), archive: arch, backend: 'tar',
+    pruned: prunedTar.pruned, retained: prunedTar.kept });
   return {
     snapshot_id: id, task_id: task, created_at: created, backend: 'tar',
     bytes_changed: manifest.entries.reduce((s, e) => s + e.size, 0),

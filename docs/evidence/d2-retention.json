@@ -1,0 +1,45 @@
+{
+  "run": "hot VM (btrfs data disk) 2026-11-25T16:33+08:00",
+  "retention": {
+    "policy": {"keep_last_default": 5, "ttl_s_default": 86400, "override_fields": ["keep_last", "ttl_s"]},
+    "ten_snapshots": {
+      "created": 10,
+      "total_ms": 389,
+      "avg_ms": 39,
+      "kept": 5,
+      "index_total": 5,
+      "subvolumes": 8,
+      "note": "3 个基础子卷（@state/@work/@artifacts）+ 5 个保留快照 = 8"
+    },
+    "prune_audit": {"event": "snapshot.pruned", "count": 1, "keep": 5, "ttl_s": 86400, "failed": 0},
+    "keep_last_override": {"request": {"keep_last": 1}, "result_total": 1}
+  },
+  "snapshot_cost": {
+    "fields": ["created_at", "backend", "entries", "exclusive_kb"],
+    "quota": {"snapshots_count": 5, "snapshots_exclusive_kb": 80},
+    "reconciliation": {
+      "snapshots_exclusive_sum_kb": 80,
+      "btrfs_used_bytes": 6299648,
+      "note": "5 个快照内容完全相同 → 数据块全部与 @work 共享，qgroup 独占≈0（80KB 为元数据）；Used 6.3MB 主要是 @work 本体数据"
+    },
+    "exclusive_growth_demo": {
+      "keep_last": 1,
+      "exclusive_kb_before": 16,
+      "exclusive_kb_after_rewriting_8MB": 276,
+      "note": "只留 1 个快照后改写原文件，旧块仅由快照持有 → 独占量从 16KB 涨到 276KB（zstd 压缩后）"
+    }
+  },
+  "restore_after_prune": {
+    "newest_snapshot": "snap_2ab720745279",
+    "reply": {"ok": true, "restored": 4, "index_lag_s": 0, "backend": "btrfs"},
+    "sha256_equal": true
+  },
+  "metadata_dup_vs_single": {
+    "workload": "20000 个 100B 小文件（1G 文件镜像，compress=zstd:1）",
+    "dup": {"used_bytes": 21463040, "metadata_used": "10.22MiB", "metadata_ratio": 2.0},
+    "single": {"used_bytes": 10649600, "metadata_used": "10.14MiB", "metadata_ratio": 1.0},
+    "saving": {"bytes": 10813440, "percent": 50.4},
+    "note": "单盘上 DUP 让元数据占双份物理块；改 mkfs.btrfs -m single 实测省 10.8MB（50.4%），代价是元数据失去冗余"
+  },
+  "hot_round": {"assertions_pass": 33, "fail": 0, "seconds": 29}
+}

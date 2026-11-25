@@ -4,14 +4,53 @@
   "title": "/ai/fs/quota",
   "description": "任务工作区配额（RO, L0）。硬指标：单任务 ≤200MB / ≤2000 inode（FILE-MANAGEMENT §0/§2）。",
   "type": "object",
-  "required": ["task_id", "used_mb", "max_mb", "inodes", "max_inodes"],
+  "required": [
+    "task_id",
+    "used_mb",
+    "max_mb",
+    "inodes",
+    "max_inodes"
+  ],
   "additionalProperties": false,
   "properties": {
-    "task_id": {"$ref": "../ai-common.schema.json#/$defs/task_id"},
-    "used_mb": {"type": "number", "minimum": 0},
-    "max_mb": {"type": "integer", "minimum": 1, "default": 200},
-    "inodes": {"type": "integer", "minimum": 0},
-    "max_inodes": {"type": "integer", "minimum": 1, "default": 2000},
-    "quota_backend": {"type": "string", "enum": ["btrfs-qgroup", "fuse"], "description": "qgroup 失效时退化为 FUSE 计数"}
+    "task_id": {
+      "$ref": "../ai-common.schema.json#/$defs/task_id"
+    },
+    "used_mb": {
+      "type": "number",
+      "minimum": 0
+    },
+    "max_mb": {
+      "type": "integer",
+      "minimum": 1,
+      "default": 200
+    },
+    "inodes": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "max_inodes": {
+      "type": "integer",
+      "minimum": 1,
+      "default": 2000
+    },
+    "quota_backend": {
+      "type": "string",
+      "enum": [
+        "btrfs-qgroup",
+        "fuse"
+      ],
+      "description": "qgroup 失效时退化为 FUSE 计数"
+    },
+    "snapshots_count": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "当前保留的快照数量（受保留策略约束，默认 ≤5）"
+    },
+    "snapshots_exclusive_kb": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "所有快照的 qgroup 独占量之和（KB），用于一眼看出备份在吃多少盘"
+    }
   }
 }

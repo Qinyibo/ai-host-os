@@ -1,1 +1,1 @@
-{ "task_id": "t01", "used_mb": 12.5, "max_mb": 200, "inodes": 43, "max_inodes": 2000, "quota_backend": "fuse" }
+{"task_id": "t01", "used_mb": 12.5, "max_mb": 200, "inodes": 43, "max_inodes": 2000, "quota_backend": "fuse", "snapshots_count": 5, "snapshots_exclusive_kb": 2048}

@@ -141,6 +141,13 @@ if [ -n "${csid:-}" ]; then
   check "restore 成功"              'grep -q "\"ok\":true" /ai/fs/restore'
 fi
 check "snapshots 列表可读"          'grep -q "snapshot_id" /ai/fs/snapshots'
+check "snapshots 含成本字段"        'grep -q "exclusive_kb" /ai/fs/snapshots'
+check "/ai/fs/quota 含快照成本"     'grep -q "snapshots_exclusive_kb" /ai/fs/quota'
+# 保留策略：连打 6 个快照，保留数必须 <=5 且出现 prune 审计
+for i in 1 2 3 4 5 6; do echo '{"task_id":"t900"}' > /ai/fs/snapshot 2>/dev/null; done
+snapn=$(node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{try{console.log(JSON.parse(s).total||0)}catch{console.log(-1)}})' < /ai/fs/snapshots 2>/dev/null)
+check "快照保留 <=5（实际 ${snapn}）" '[ "${snapn:-99}" -le 5 ]'
+check "有 snapshot.pruned 审计"      'grep -q "snapshot.pruned" /var/lib/ai-host/audit/events.jsonl'
 echo cstage-probe > /work/t900/promote_probe.txt 2>/dev/null
 echo '{"task_id":"t900","source_path":"promote_probe.txt"}' > /ai/artifacts/promote 2>/dev/null
 check "promote 第一次成功"          'grep -q "\"ok\":true" /ai/artifacts/promote'

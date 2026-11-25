@@ -4,17 +4,42 @@
   "title": "/ai/fs/snapshot (写)",
   "description": "请求一次任务工作区快照（WO, L1）。备份是系统能力，agent 只能调用、不能自己复制文件。见 docs/specs/FILE-MANAGEMENT.md §3/§7。",
   "type": "object",
-  "required": ["task_id"],
+  "required": [
+    "task_id"
+  ],
   "additionalProperties": false,
   "properties": {
-    "task_id": {"$ref": "../ai-common.schema.json#/$defs/task_id"},
-    "label": {"type": "string", "maxLength": 64, "pattern": "^[A-Za-z0-9_-]+$"},
+    "task_id": {
+      "$ref": "../ai-common.schema.json#/$defs/task_id"
+    },
+    "label": {
+      "type": "string",
+      "maxLength": 64,
+      "pattern": "^[A-Za-z0-9_-]+$"
+    },
     "paths": {
       "type": "array",
       "maxItems": 50,
       "description": "要快照的相对路径（相对 /work/<task_id>）；缺省=整个任务目录",
-      "items": {"type": "string", "maxLength": 512}
+      "items": {
+        "type": "string",
+        "maxLength": 512
+      }
     },
-    "reason": {"type": "string", "maxLength": 300}
+    "reason": {
+      "type": "string",
+      "maxLength": 300
+    },
+    "keep_last": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 50,
+      "description": "覆盖默认保留个数（默认 5）"
+    },
+    "ttl_s": {
+      "type": "integer",
+      "minimum": 60,
+      "description": "覆盖默认 TTL 秒数（默认 86400）"
+    }
   }
 }
