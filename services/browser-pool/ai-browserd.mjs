@@ -19,6 +19,36 @@ const AUDIT = process.env.BROWSER_AUDIT ?? "/var/lib/ai-host/audit/events.jsonl"
 const PORT = Number(process.env.CDP_PORT ?? 9334);
 const CHROME = process.env.CHROME ?? "/opt/chromium/chrome-linux/headless_shell";
 const USER_DIR = process.env.CHROME_PROFILE ?? "/var/lib/ai-host/browser/profile";
+
+// 出网兜底：宿主若跑着本地代理（fake-ip），guest 的普通 DNS 会拿到 198.18.x 假地址，
+// Chromium 就会停在 chrome-error://。这里用 DoH 直接解析真实 A 记录，再用
+// --host-resolver-rules 覆盖掉坏 DNS，做到"宿主代理开不开都能跑"。
+const DOH_URL = process.env.DOH_URL ?? "https://1.1.1.1/dns-query";
+const RESOLVER_DOMAINS = (process.env.RESOLVER_DOMAINS ??
+  "excalidraw.com,example.com,www.example.com,app.diagrams.net")
+  .split(",").map((s) => s.trim()).filter(Boolean);
+const FAKE_IP_RE = /^198\.18\./;
+
+async function dohResolveA(name) {
+  try {
+    const r = await fetch(`${DOH_URL}?name=${encodeURIComponent(name)}&type=A`, {
+      headers: { accept: "application/dns-json" },
+      signal: AbortSignal.timeout(5000),
+    });
+    const j = await r.json();
+    const ips = (j.Answer ?? []).filter((a) => a.type === 1).map((a) => a.data);
+    return ips.find((ip) => !FAKE_IP_RE.test(ip)) ?? null;
+  } catch { return null; }
+}
+
+async function buildResolverRules() {
+  const maps = [];
+  await Promise.all(RESOLVER_DOMAINS.map(async (d) => {
+    const ip = await dohResolveA(d);
+    if (ip) maps.push(`MAP ${d} ${ip}`);
+  }));
+  return maps.join(",");
+}
 const POLL_MS = Number(process.env.POLL_MS ?? 500);
 const CDP_TIMEOUT_MS = Number(process.env.CDP_TIMEOUT_MS ?? 30000);
 
@@ -34,6 +64,9 @@ function audit(action, detail = {}) {
 }
 
 const spaces = new Map();
+// new_space 幂等表：request_id -> 首次返回的 reply（上限 MEMO_MAX，超出淘汰最旧）
+const REQUEST_MEMO = new Map();
+const MEMO_MAX = 200;
 let seq = 0;
 const pending = new Map();
 let ws = null;
@@ -72,11 +105,20 @@ function send(method, params = {}, sessionId) {
 }
 
 async function connectCdp() {
-  child = spawn(CHROME, [
+  const chromeArgs = [
     `--remote-debugging-port=${PORT}`, `--user-data-dir=${USER_DIR}`,
     "--no-sandbox", "--disable-gpu", "--disable-dev-shm-usage",
-    "--disable-background-networking", "--headless", "about:blank",
-  ], { stdio: ["ignore", "ignore", "pipe"] });
+    "--disable-background-networking", "--headless",
+  ];
+  const resolverRules = await buildResolverRules();
+  if (resolverRules) {
+    chromeArgs.push(`--host-resolver-rules=${resolverRules}`);
+    log("resolver rules", resolverRules);
+  } else {
+    log("resolver rules", "(none, 使用 guest DNS)");
+  }
+  chromeArgs.push("about:blank");
+  child = spawn(CHROME, chromeArgs, { stdio: ["ignore", "ignore", "pipe"] });
   child.stderr.on("data", () => {});
   child.on("exit", (c, s) => { log("chromium exited", c, s); audit("chromium.exit", { code: c, signal: s }); });
 
@@ -160,6 +202,12 @@ async function restoreStorageState(sid, s) {
 }
 
 async function handleNewSpace(req) {
+  // 幂等：同一个 idempotency_key（调用方 request_id）重复投递，返回第一次的结果，不重复建空间
+  const memoKey = req.idempotency_key ?? req.request_id;
+  if (memoKey) {
+    const memo = REQUEST_MEMO.get(memoKey);
+    if (memo) return { ...memo, idempotent: true };
+  }
   const space_id = makeId("sp_");
   const lease_id = makeId("lease_");
   const url = req.url ?? "about:blank";
@@ -195,13 +243,18 @@ async function handleNewSpace(req) {
   });
   flush();
   audit("space.created", { space_id, url, mode: req.mode ?? "headless", profile: req.profile ?? "isolated", cloned: injected });
-  return {
+  const reply = {
     ok: true, space_id, lease_id, mode: req.mode ?? "headless",
     created_at: now(), lease_expires_at: now() + 60,
     state: spaces.get(space_id).state,
     profile: req.profile ?? "isolated",
     cloned_cookies: injected,
   };
+  if (memoKey) {
+    REQUEST_MEMO.set(memoKey, reply);
+    if (REQUEST_MEMO.size > MEMO_MAX) REQUEST_MEMO.delete(REQUEST_MEMO.keys().next().value);
+  }
+  return reply;
 }
 
 async function handleCtl(space_id, cmd) {

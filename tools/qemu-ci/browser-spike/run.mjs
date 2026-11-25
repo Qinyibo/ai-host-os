@@ -130,11 +130,31 @@ function serveSynth() {
 
 async function main() {
   await serveSynth();
-  const child = spawn(CHROME, [
+  const spikeArgs = [
     `--remote-debugging-port=${PORT}`, `--user-data-dir=${USER_DIR}`,
     "--no-sandbox", "--disable-gpu", "--disable-dev-shm-usage",
-    "--disable-background-networking", "--headless", "about:blank",
-  ], { stdio: ["ignore", "ignore", "pipe"] });
+    "--disable-background-networking", "--headless",
+  ];
+  // 与 ai-browserd 一致：宿主 DNS 被本地代理 fake-ip 污染时，用 DoH 解析真实 IP 并覆盖
+  try {
+    const DOH = process.env.DOH_URL ?? "https://1.1.1.1/dns-query";
+    const domains = (process.env.RESOLVER_DOMAINS ?? "excalidraw.com,example.com,app.diagrams.net,www.example.com")
+      .split(",").map((s) => s.trim()).filter(Boolean);
+    const maps = [];
+    await Promise.all(domains.map(async (d) => {
+      try {
+        const r = await fetch(`${DOH}?name=${encodeURIComponent(d)}&type=A`, {
+          headers: { accept: "application/dns-json" }, signal: AbortSignal.timeout(5000),
+        });
+        const j = await r.json();
+        const ip = (j.Answer ?? []).filter((a) => a.type === 1).map((a) => a.data).find((x) => !/^198\.18\./.test(x));
+        if (ip) maps.push(`MAP ${d} ${ip}`);
+      } catch { /* ignore */ }
+    }));
+    if (maps.length) spikeArgs.push(`--host-resolver-rules=${maps.join(",")}`);
+  } catch { /* ignore */ }
+  spikeArgs.push("about:blank");
+  const child = spawn(CHROME, spikeArgs, { stdio: ["ignore", "ignore", "pipe"] });
   const childErr = [];
   child.stderr.on("data", (d) => { childErr.push(d.toString()); if (childErr.length > 40) childErr.shift(); });
 
