@@ -9,6 +9,10 @@ Before=multi-user.target
 [Service]
 Type=simple
 Slice=ai-core.slice
+# 先清掉上一次残留的死挂载（ai-fused 若被 kill，/ai 与 /work 会变成
+# "Transport endpoint is not connected"，这时 mkdir 会失败，导致服务永远起不来）
+ExecStartPre=-/bin/umount -l /work
+ExecStartPre=-/bin/umount -l /ai
 ExecStartPre=/bin/mkdir -p /ai /work /var/lib/ai-host/work /var/lib/ai-host/audit
 ExecStart=/usr/local/bin/ai-fused /ai
 Restart=on-failure

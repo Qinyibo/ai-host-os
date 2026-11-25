@@ -66,7 +66,7 @@ inject() {
 
 restart_services() {
   # FUSE 守护换个二进制必须先卸载旧挂载，否则 mount2 失败、/ai 变 stale
-  $SSH 'systemctl stop ai-fused 2>/dev/null; umount -l /ai 2>/dev/null; systemctl daemon-reload; systemctl start ai-fused 2>/dev/null; systemctl restart ai-browserd dsh-daemon 2>/dev/null; sleep 1; systemctl is-active ai-fused'
+  $SSH 'systemctl stop ai-fused 2>/dev/null; umount -l /work 2>/dev/null; umount -l /ai 2>/dev/null; systemctl daemon-reload; systemctl start ai-fused 2>/dev/null; systemctl restart ai-browserd dsh-daemon 2>/dev/null; sleep 1; systemctl is-active ai-fused'
 }
 
 smoke() {
