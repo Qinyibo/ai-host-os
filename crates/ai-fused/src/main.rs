@@ -472,6 +472,7 @@ fn child_ino(parent: u64, name: &OsStr) -> Option<u64> {
         return match n {
             "meta" => Some(parent + 1),
             "ctl" => Some(parent + 2),
+            "snapshot" => Some(parent + 3),
             _ => None,
         };
     }
@@ -526,6 +527,15 @@ fn is_ctl_ino(ino: u64) -> bool {
     ino >= SPACE_BASE && (ino - SPACE_BASE) % 10 == 2
 }
 
+fn is_snapshot_ino(ino: u64) -> bool {
+    ino >= SPACE_BASE && (ino - SPACE_BASE) % 10 == 3
+}
+
+fn space_snapshot_bytes(ino: u64) -> Option<Vec<u8>> {
+    let (name, _kind) = space_of_inode(ino)?;
+    std::fs::read(browser_state().join("spaces").join(&name).join("snapshot")).ok()
+}
+
 fn enqueue_request(doc: serde_json::Value) -> String {
     let rid = format!("req_{}", now_secs());
     let mut doc = doc;
@@ -571,6 +581,7 @@ impl Filesystem for AiFs {
                     } else {
                         content_for(ino)
                             .or_else(|| space_meta_bytes(ino))
+                            .or_else(|| space_snapshot_bytes(ino))
                             .map(|c| c.len() as u64)
                             .unwrap_or(0)
                     };
@@ -594,7 +605,7 @@ impl Filesystem for AiFs {
                 .map(|b| b.len() as u64)
                 .unwrap_or(0);
             reply.attr(&TTL, &file_attr(ino, size));
-        } else if let Some(bytes) = content_for(ino).or_else(|| space_meta_bytes(ino)) {
+        } else if let Some(bytes) = content_for(ino).or_else(|| space_meta_bytes(ino)).or_else(|| space_snapshot_bytes(ino)) {
             reply.attr(&TTL, &file_attr(ino, bytes.len() as u64));
         } else if is_ctl_ino(ino) {
             reply.attr(&TTL, &file_attr(ino, 0));
@@ -614,7 +625,7 @@ impl Filesystem for AiFs {
             }
             return;
         }
-        if content_for(ino).is_none() && space_meta_bytes(ino).is_none() && !write_target {
+        if content_for(ino).is_none() && space_meta_bytes(ino).is_none() && space_snapshot_bytes(ino).is_none() && !write_target {
             reply.error(libc::ENOENT);
             return;
         }
@@ -729,7 +740,7 @@ impl Filesystem for AiFs {
                 .unwrap()
                 .clone()
                 .unwrap_or_else(|| b"{}".to_vec())
-        } else if let Some(b) = space_meta_bytes(ino) {
+        } else if let Some(b) = space_meta_bytes(ino).or_else(|| space_snapshot_bytes(ino)) {
             b
         } else if let Some(b) = content_for(ino) {
             b
@@ -798,6 +809,7 @@ impl Filesystem for AiFs {
                 if ino >= SPACE_BASE && (ino - SPACE_BASE) % 10 == 0 {
                     entries.push((ino + 1, FileType::RegularFile, "meta".to_string()));
                     entries.push((ino + 2, FileType::RegularFile, "ctl".to_string()));
+                    entries.push((ino + 3, FileType::RegularFile, "snapshot".to_string()));
                 }
             }
         }

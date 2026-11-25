@@ -95,6 +95,16 @@ async function connectCdp() {
   log("chromium ready", version.Browser);
 }
 
+const MAIN_JAR = path.join(STATE, "main-profile.json");
+function readMainJar() {
+  try { return JSON.parse(fs.readFileSync(MAIN_JAR, "utf8")).cookies ?? []; } catch { return []; }
+}
+function writeMainJar(cookies) { writeJsonAtomic(MAIN_JAR, { cookies, saved_at: now() }); }
+function domainMatches(cookieDomain, allowed) {
+  const c = String(cookieDomain ?? "").replace(/^\./, "").toLowerCase();
+  const a = String(allowed ?? "").replace(/^\./, "").toLowerCase();
+  return !!c && !!a && (c === a || c.endsWith("." + a));
+}
 function poolDoc() {
   const all = [...spaces.values()];
   return {
@@ -155,6 +165,23 @@ async function handleNewSpace(req) {
   const url = req.url ?? "about:blank";
   const { browserContextId } = await send("Target.createBrowserContext", { disposeOnDetach: false });
   const { targetId } = await send("Target.createTarget", { url: "about:blank", browserContextId });
+
+  // 登录态最小投影：profile=main-clone 时只注入白名单域名的 cookie（RFC §5.1/§10.1）
+  let injected = 0;
+  if (req.profile === "main-clone") {
+    const allow = Array.isArray(req.domain_allowlist) ? req.domain_allowlist : [];
+    if (allow.length) {
+      const jar = readMainJar();
+      const picked = jar.filter((c) => allow.some((d) => domainMatches(c.domain, d)));
+      if (picked.length) {
+        try {
+          await send("Storage.setCookies", { cookies: picked, browserContextId });
+          injected = picked.length;
+        } catch (e) { audit("space.clone_failed", { space_id, error: e.message }); }
+      }
+    }
+  }
+
   if (url && url !== "about:blank") {
     send("Target.attachToTarget", { targetId, flatten: true })
       .then(({ sessionId }) => send("Page.navigate", { url }, sessionId))
@@ -164,20 +191,90 @@ async function handleNewSpace(req) {
     lease_id, browserContextId, targetId, url,
     state: req.mode === "visible" ? "active-visible" : "warm-headless",
     owner_task_id: req.owner_task_id, created_at: now(), title: "",
+    profile: req.profile ?? "isolated", domain_allowlist: req.domain_allowlist ?? [], cloned_cookies: injected,
   });
   flush();
-  audit("space.created", { space_id, url, mode: req.mode ?? "headless" });
+  audit("space.created", { space_id, url, mode: req.mode ?? "headless", profile: req.profile ?? "isolated", cloned: injected });
   return {
     ok: true, space_id, lease_id, mode: req.mode ?? "headless",
     created_at: now(), lease_expires_at: now() + 60,
     state: spaces.get(space_id).state,
+    profile: req.profile ?? "isolated",
+    cloned_cookies: injected,
   };
 }
 
 async function handleCtl(space_id, cmd) {
+  if (cmd.op === "seed_main_cookie") {
+    const jar = readMainJar();
+    const cookie = {
+      name: cmd.name ?? "main_session",
+      value: cmd.value ?? "1",
+      domain: cmd.domain ?? "example.com",
+      path: "/",
+    };
+    const idx = jar.findIndex((c) => c.name === cookie.name && c.domain === cookie.domain);
+    if (idx >= 0) jar[idx] = cookie; else jar.push(cookie);
+    writeMainJar(jar);
+    audit("profile.cookie_seeded", { domain: cookie.domain, name: cookie.name });
+    return { ok: true, jar_size: jar.length, domain: cookie.domain };
+  }
   const s = spaces.get(space_id);
   if (!s) return { ok: false, error: "SPACE_NOT_FOUND" };
   switch (cmd.op) {
+    case "seed_main_cookie": {
+      const jar = readMainJar();
+      const cookie = {
+        name: cmd.name ?? "main_session",
+        value: cmd.value ?? "1",
+        domain: cmd.domain ?? "example.com",
+        path: "/",
+      };
+      const idx = jar.findIndex((c) => c.name === cookie.name && c.domain === cookie.domain);
+      if (idx >= 0) jar[idx] = cookie; else jar.push(cookie);
+      writeMainJar(jar);
+      audit("profile.cookie_seeded", { domain: cookie.domain, name: cookie.name });
+      return { ok: true, jar_size: jar.length, domain: cookie.domain };
+    }
+    case "snapshot": {
+      if (!s.browserContextId || !s.targetId) return { ok: false, error: "EVICTED" };
+      try {
+        let sid = s.sessionId;
+        if (!sid) {
+          sid = (await send("Target.attachToTarget", { targetId: s.targetId, flatten: true })).sessionId;
+          s.sessionId = sid;
+        }
+        await send("Page.enable", {}, sid);
+        const expr = `(() => {
+          const sel = 'a,button,input,textarea,select,[role="button"],[role="link"],[role="tab"],[role="menuitem"]';
+          const els = [...document.querySelectorAll(sel)].filter((e) => {
+            const r = e.getBoundingClientRect(); const st = getComputedStyle(e);
+            return r.width > 0 && r.height > 0 && st.visibility !== 'hidden' && st.display !== 'none';
+          }).slice(0, 200);
+          const nodes = els.map((e, i) => ({
+            ref: 'e' + (i + 1),
+            role: (e.getAttribute('role') || e.tagName.toLowerCase()).toLowerCase(),
+            name: (e.innerText || e.value || e.getAttribute('aria-label') || e.getAttribute('placeholder') || '').trim().replace(/\\s+/g, ' ').slice(0, 80),
+            value: (e.value || '').slice(0, 80),
+          }));
+          return JSON.stringify({ url: location.href, title: document.title.slice(0, 120), nodes });
+        })()`;
+        const r = await send("Runtime.evaluate", { expression: expr, returnByValue: true }, sid);
+        const doc = JSON.parse(r.result.value || "{}");
+        const lines = [
+          `# snapshot space=${space_id} url=${doc.url} title="${String(doc.title).replace(/"/g, "'")}" nodes=${doc.nodes.length} tokens=${Math.ceil(JSON.stringify(doc.nodes).length / 4)} truncated=false`,
+        ];
+        for (const n of doc.nodes) {
+          const val = n.value ? ` value="${n.value.replace(/"/g, "'")}"` : "";
+          lines.push(`${n.ref} ${n.role} "${n.name.replace(/"/g, "'")}"${val}`);
+        }
+        const text = lines.join("\n") + "\n";
+        writeJsonAtomic(path.join(SPACES, space_id, "snapshot.json"), { text, ts: now() });
+        fs.writeFileSync(path.join(SPACES, space_id, "snapshot"), text);
+        audit("space.snapshot", { space_id, nodes: doc.nodes.length });
+        return { ok: true, space_id, nodes: doc.nodes.length, tokens: Math.ceil(text.length / 4), url: doc.url };
+      } catch (e) { return { ok: false, error: e.message }; }
+    }
     case "seed_cookie": {
       if (!s.browserContextId) return { ok: false, error: "NO_CONTEXT" };
       const cookie = { name: cmd.name ?? "aihost", value: cmd.value ?? "1", domain: "example.com", path: "/" };

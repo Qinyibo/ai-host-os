@@ -91,6 +91,12 @@ if [ -n "${sid:-}" ]; then
   st=$(node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{try{console.log(JSON.parse(s).state||"")}catch{console.log("")}})' < "/ai/browser/spaces/$sid/meta")
   check "驱逐后 state=evicted" '[ "$st" = "evicted" ]'
 fi
+
+# Phase 2 里程碑链：真实站点 → snapshot → evict → 重开 + Cookie 零泄漏
+chain=$(node /usr/local/lib/ai-host/browser-pool/browser-chain.mjs 2>/tmp/chain.err | tail -1)
+echo "CHAIN $chain"
+check "里程碑链（真实站点+snapshot+重开+cookie 零泄漏）" 'echo "$chain" | grep -q "\"ok\":true"'
+if ! echo "$chain" | grep -q '"ok":true'; then echo "CHAIN_ERR $(tail -2 /tmp/chain.err | tr '\n' '|')"; fi
 exit $fail
 EOF
 }

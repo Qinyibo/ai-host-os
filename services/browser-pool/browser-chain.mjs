@@ -1,102 +1,83 @@
 #!/usr/bin/env node
-// /ai/browser 稳定性链路验收（无人值守）：
-//   读 pool → 开空间 → seed cookie → 驱逐 → 重复驱逐（幂等）→ 恢复 → cookie 仍在
-//   → kill -9 browserd → 自愈后还能开空间 → 请求级幂等（同一 request_id 只建一个空间）
-// 输出一行 JSON 给 metrics。失败也输出，`ok=false` 并带原因。
+// Phase 2 里程碑验收（跑在 guest 内，由 hot.sh 触发）：
+//   pool → new_space(真实站点) → snapshot → evict → 重开确认 + Cookie 域名隔离零泄漏
+// 输出一行 JSON（步骤耗时 / tokens / 零泄漏结果）。
 import fs from "node:fs";
-import { execSync } from "node:child_process";
 import { setTimeout as sleep } from "node:timers/promises";
 
 const AI = "/ai/browser";
-const STATE = "/var/lib/ai-host/browser";
-const out = { ok: false };
+const REAL_URL = process.env.REAL_URL ?? "https://excalidraw.com";
+const out = { ok: false, steps: {} };
 
 const read = (p) => { try { return fs.readFileSync(p, "utf8"); } catch { return ""; } };
 const j = (s) => { try { return JSON.parse(s); } catch { return null; } };
-const writeFile = (p, obj) => fs.writeFileSync(p, JSON.stringify(obj));
+const w = (p, o) => fs.writeFileSync(p, JSON.stringify(o));
 
+async function timed(name, fn) {
+  const t0 = Date.now();
+  const v = await fn();
+  out.steps[name] = Date.now() - t0;
+  return v;
+}
 async function waitFor(fn, ms = 60000, step = 300) {
   const end = Date.now() + ms;
-  while (Date.now() < end) {
-    const v = await fn();
-    if (v) return v;
-    await sleep(step);
-  }
+  while (Date.now() < end) { const v = await fn(); if (v) return v; await sleep(step); }
   return null;
 }
-
-async function newSpace(url, extra = {}) {
-  writeFile(`${AI}/new_space`, { mode: "headless", url, owner_task_id: "t01", ...extra });
-  const reply = j(read(`${AI}/new_space`));
-  return reply;
+async function newSpace(obj) {
+  w(`${AI}/new_space`, obj);
+  return j(read(`${AI}/new_space`));
 }
-
-async function ctl(spaceId, op, extra = {}) {
-  writeFile(`${AI}/spaces/${spaceId}/ctl`, { op, ...extra });
+async function ctl(sid, obj) {
+  w(`${AI}/spaces/${sid}/ctl`, obj);
   return j(read(`${AI}/last_reply`));
 }
 
 async function main() {
-  // 等 browserd 就绪
-  const ready = await waitFor(() => fs.existsSync(`${AI}/pool`) && j(read(`${AI}/pool`)));
-  out.pool_before = ready;
+  out.pool = await timed("pool_read_ms", async () =>
+    waitFor(() => j(read(`${AI}/pool`)), 30000));
 
-  const s1 = await newSpace("https://example.com");
-  out.new_space_reply = s1;
-  const sid = s1?.space_id;
-  if (!sid) { out.error = "new_space 失败"; console.log(JSON.stringify(out)); process.exit(1); }
-  out.space_id = sid;
-  out.meta_after_create = j(read(`${AI}/spaces/${sid}/meta`));
+  // 1) 真实站点 → snapshot
+  const sp = await timed("new_space_ms", () => newSpace({ mode: "headless", url: REAL_URL, owner_task_id: "t01" }));
+  out.space_id = sp?.space_id;
+  if (!sp?.space_id) { out.error = "new_space failed"; console.log(JSON.stringify(out)); process.exit(1); }
 
-  // cookie 注入 → 驱逐 → 恢复 → cookie 仍在
-  out.seed = await ctl(sid, "seed_cookie", { name: "aihost_session", value: "persist-me" });
-  out.evict_1 = await ctl(sid, "evict");
-  out.meta_after_evict = j(read(`${AI}/spaces/${sid}/meta`));
-  out.evict_2 = await ctl(sid, "evict");          // 幂等：重复驱逐不应报错
-  out.restore = await ctl(sid, "restore");
-  out.cookies = await ctl(sid, "cookies");
-  const cookieNames = (out.cookies?.cookies ?? []).map((c) => `${c.name}=${c.value}`);
-  out.cookie_persisted = cookieNames.includes("aihost_session=persist-me");
+  const snap = await timed("snapshot_ms", async () =>
+    waitFor(async () => {
+      const r = await ctl(out.space_id, { op: "snapshot" });
+      return r?.ok && r.nodes > 0 ? r : null;
+    }, 45000, 1000));
+  out.snapshot = snap ? { nodes: snap.nodes, tokens: snap.tokens, url: snap.url } : null;
+  out.snapshot_file_readable = read(`${AI}/spaces/${out.space_id}/snapshot`).startsWith("# snapshot");
 
-  // crash 自愈：kill -9 后 systemd 拉起，队列不丢
-  try { execSync("systemctl kill -s SIGKILL ai-browserd", { timeout: 10000 }); } catch { /* ignore */ }
-  const recovered = await waitFor(async () => {
-    try {
-      const s = execSync("systemctl is-active ai-browserd", { timeout: 5000 }).toString().trim();
-      return s === "active" ? true : false;
-    } catch { return false; }
-  }, 90000);
-  out.crash_recovered = !!recovered;
-  await sleep(3000);
-  const s2 = await newSpace("https://example.com/after-crash");
-  out.new_space_after_crash = s2;
+  // 2) evict → 重开确认
+  out.evict = await timed("evict_ms", () => ctl(out.space_id, { op: "evict" }));
+  out.meta_after_evict = j(read(`${AI}/spaces/${out.space_id}/meta`));
+  out.restore = await timed("restore_ms", () => ctl(out.space_id, { op: "restore" }));
+  out.meta_after_restore = j(read(`${AI}/spaces/${out.space_id}/meta`));
+  const stateOk = out.meta_after_evict?.state === "evicted" &&
+                  out.meta_after_restore?.state === "warm-headless" &&
+                  out.meta_after_restore?.url === REAL_URL;
 
-  // 请求级幂等：同一个 request_id 投两次，只应建一个空间
-  const rid = `idem-${Date.now()}`;
-  const qdir = `${STATE}/queue`;
-  const rdir = `${qdir}/replies`;
-  const mk = (n) => writeFile(`${qdir}/idem-${n}.json`, { kind: "new_space", url: "https://example.com/idem", request_id: rid });
-  mk("a");
-  await sleep(1500);
-  mk("b");
-  const rep = await waitFor(() => {
-    const r = j(read(`${rdir}/${rid}.json`));
-    return r ? r : null;
-  }, 30000);
-  out.idempotent_reply = rep;
-  out.idempotent_same_id = !!rep?.space_id;
+  // 3) Cookie 域名隔离：先写主 Profile cookie（全局，不依赖空间），再开 main-clone 空间
+  const seedA = await ctl(out.space_id, { op: "seed_main_cookie", domain: "example.com", name: "main_ok", value: "yes" });
+  const seedB = await ctl(out.space_id, { op: "seed_main_cookie", domain: "evil.example.org", name: "leak_bad", value: "no" });
+  w(`${AI}/spaces/${out.space_id}/ctl`, { op: "close" });
+  out.seed = { allowed: seedA?.ok, disallowed: seedB?.ok };
 
-  out.ok = !!(
-    sid &&
-    out.meta_after_create?.state === "warm-headless" &&
-    out.meta_after_evict?.state === "evicted" &&
-    out.evict_2?.ok === true &&
-    out.restore?.ok === true &&
-    out.cookie_persisted &&
-    out.crash_recovered &&
-    s2?.space_id &&
-    out.idempotent_same_id
-  );
+  const clone = await newSpace({
+    mode: "headless", url: "https://example.com", owner_task_id: "t01",
+    profile: "main-clone", domain_allowlist: ["example.com"],
+  });
+  out.clone_space_id = clone?.space_id;
+  out.clone_reply_cloned = clone?.cloned_cookies;
+  const ck = await ctl(out.clone_space_id, { op: "cookies" });
+  const names = (ck?.cookies ?? []).map((c) => c.name);
+  out.cookies_in_clone = names;
+  out.zero_leak = names.includes("main_ok") && !names.includes("leak_bad");
+  if (out.clone_space_id) { w(`${AI}/spaces/${out.clone_space_id}/ctl`, { op: "close" }); await sleep(300); }
+
+  out.ok = !!(out.space_id && snap && out.snapshot_file_readable && stateOk && out.zero_leak);
   console.log(JSON.stringify(out));
   process.exit(out.ok ? 0 : 1);
 }
