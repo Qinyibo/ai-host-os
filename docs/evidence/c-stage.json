@@ -1,0 +1,42 @@
+{
+  "run": "hot VM (ai-host-os-hot.img) L1, 2026-11-25T14:47+08:00",
+  "snapshot": {
+    "endpoint": "/ai/fs/snapshot",
+    "snapshot_id": "snap_4723af8f0174",
+    "backend": "tar",
+    "entries": 55,
+    "bytes_changed": 2097487,
+    "archive": "/var/lib/ai-host/snapshots/snap_4723af8f0174.tar.zst",
+    "archive_size_bytes": 2098353
+  },
+  "restore": {
+    "endpoint": "/ai/fs/restore",
+    "confirm": true,
+    "reply": {"ok": true, "snapshot_id": "snap_4723af8f0174", "task_id": "t900", "restored": 55, "index_lag_s": 0},
+    "roundtrip_sha256_before": "fad63e79ff0fec370741d7d45814148705b9b4b66729b39cb3c2cb2b4b8f378e",
+    "roundtrip_sha256_after": "fad63e79ff0fec370741d7d45814148705b9b4b66729b39cb3c2cb2b4b8f378e",
+    "roundtrip_equal": true,
+    "blob_size_before": 2097152,
+    "blob_size_after": 2097152,
+    "index_lag_s_after_restore": 0
+  },
+  "promote": {
+    "endpoint": "/ai/artifacts/promote",
+    "sha256": "cec1e4afcf655dfe75885604b1378675e9d43a2f11e59970c6e969e7cd19b899",
+    "artifact_path": "/artifacts/cec1e4afcf655dfe75885604b1378675e9d43a2f11e59970c6e969e7cd19b899",
+    "first": {"dedupe_hit": false, "refcount": 1},
+    "second": {"dedupe_hit": true, "refcount": 2},
+    "artifacts_dir_bytes_before": 0,
+    "artifacts_dir_bytes_after": 2097348,
+    "source_size_bytes": 2097152,
+    "hardlink_nlink": 2,
+    "disk_growth_for_two_promotes": "一份（2MB），第二次只加引用计数"
+  },
+  "audit_events": [
+    {"event": "snapshot.created", "snapshot_id": "snap_4723af8f0174", "entries": 55},
+    {"event": "snapshot.restored", "snapshot_id": "snap_4723af8f0174", "files": 55},
+    {"event": "artifact.promoted", "refcount": 1, "dedupe_hit": false},
+    {"event": "artifact.promoted", "refcount": 2, "dedupe_hit": true}
+  ],
+  "hot_round": {"assertions_pass": 28, "fail": 0, "seconds": 29}
+}

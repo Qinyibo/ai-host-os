@@ -52,6 +52,13 @@ const FILE_FILES_QUERY: u64 = 33;
 const FILE_FILES_INDEX: u64 = 34;
 const FILE_FILES_STATS: u64 = 35;
 
+// C 阶段：快照 / 恢复 / 产物晋升（ext4 tar 兜底 + CAS）
+const DIR_ARTIFACTS: u64 = 36;
+const FILE_FS_SNAPSHOT: u64 = 37;
+const FILE_FS_RESTORE: u64 = 38;
+const FILE_FS_SNAPSHOTS: u64 = 39;
+const FILE_PROMOTE: u64 = 40;
+
 struct AiFs {
     /// 写 /ai/browser/new_space 之后，同一路径读回执（Phase 2 最小实现）
     last_reply: Mutex<Option<Vec<u8>>>,
@@ -84,7 +91,29 @@ fn files_stats_bytes() -> Vec<u8> {
 
 /// 写入口：写完读同一路径拿回执
 fn is_write_entry(ino: u64) -> bool {
-    ino == FILE_NEW_SPACE || ino == FILE_LAST_REPLY || ino == FILE_FILES_QUERY || is_ctl_ino(ino)
+    ino == FILE_NEW_SPACE
+        || ino == FILE_LAST_REPLY
+        || ino == FILE_FILES_QUERY
+        || ino == FILE_FS_SNAPSHOT
+        || ino == FILE_FS_RESTORE
+        || ino == FILE_PROMOTE
+        || is_ctl_ino(ino)
+}
+
+/// 转发给 ai-workspaced 的 fs 动作（写入口）
+fn fs_op(ino: u64) -> Option<&'static str> {
+    match ino {
+        FILE_FS_SNAPSHOT => Some("snapshot"),
+        FILE_FS_RESTORE => Some("restore"),
+        FILE_PROMOTE => Some("promote"),
+        _ => None,
+    }
+}
+
+/// /ai/fs/snapshots：workspaced 维护的列表文件
+fn snapshots_bytes() -> Vec<u8> {
+    std::fs::read("/var/lib/ai-host/snapshots/index.json")
+        .unwrap_or_else(|_| b"{\"total\":0,\"snapshots\":[]}\n".to_vec())
 }
 
 fn space_names() -> Vec<String> {
@@ -429,6 +458,7 @@ fn content_for(ino: u64) -> Option<Vec<u8>> {
         FILE_FS_QUOTA => fsmeta::quota(),
         FILE_FILES_INDEX => return Some(files_index_bytes()),
         FILE_FILES_STATS => return Some(files_stats_bytes()),
+        FILE_FS_SNAPSHOTS => return Some(snapshots_bytes()),
         _ => return None,
     };
     let mut bytes = serde_json::to_vec_pretty(&doc).ok()?;
@@ -440,7 +470,7 @@ fn content_for(ino: u64) -> Option<Vec<u8>> {
 fn reply_bytes(fs: &AiFs, ino: u64) -> Option<Vec<u8>> {
     if ino == FILE_FILES_QUERY {
         fs.files_reply.lock().ok().and_then(|g| g.clone())
-    } else if ino == FILE_NEW_SPACE || ino == FILE_LAST_REPLY || is_ctl_ino(ino) {
+    } else if ino == FILE_NEW_SPACE || ino == FILE_LAST_REPLY || is_ctl_ino(ino) || fs_op(ino).is_some() {
         fs.last_reply.lock().ok().and_then(|g| g.clone())
     } else {
         None
@@ -507,11 +537,12 @@ fn parent_of(ino: u64) -> Option<u64> {
         return Some(if kind == 0 { DIR_SPACES } else { ino - kind });
     }
     Some(match ino {
-        DIR_SYSTEM | DIR_TASKS | DIR_BROWSER | DIR_UI | DIR_AUDIT | DIR_SPACES | DIR_FS | DIR_FILES => ROOT,
+        DIR_SYSTEM | DIR_TASKS | DIR_BROWSER | DIR_UI | DIR_AUDIT | DIR_SPACES | DIR_FS | DIR_FILES | DIR_ARTIFACTS => ROOT,
         FILE_INFO | FILE_POWER | FILE_NETWORK => DIR_SYSTEM,
         FILE_SUMMARY => DIR_TASKS,
         FILE_POOL | FILE_NEW_SPACE | FILE_LAST_REPLY => DIR_BROWSER,
-        FILE_FS_QUOTA => DIR_FS,
+        FILE_FS_QUOTA | FILE_FS_SNAPSHOT | FILE_FS_RESTORE | FILE_FS_SNAPSHOTS => DIR_FS,
+        FILE_PROMOTE => DIR_ARTIFACTS,
         FILE_FILES_QUERY | FILE_FILES_INDEX | FILE_FILES_STATS => DIR_FILES,
         _ => return None,
     })
@@ -534,6 +565,7 @@ fn child_ino(parent: u64, name: &OsStr) -> Option<u64> {
         ROOT => match n {
             "fs" => DIR_FS,
             "files" => DIR_FILES,
+            "artifacts" => DIR_ARTIFACTS,
             "system" => DIR_SYSTEM,
             "tasks" => DIR_TASKS,
             "browser" => DIR_BROWSER,
@@ -553,6 +585,13 @@ fn child_ino(parent: u64, name: &OsStr) -> Option<u64> {
         },
         DIR_FS => match n {
             "quota" => FILE_FS_QUOTA,
+            "snapshot" => FILE_FS_SNAPSHOT,
+            "restore" => FILE_FS_RESTORE,
+            "snapshots" => FILE_FS_SNAPSHOTS,
+            _ => 0,
+        },
+        DIR_ARTIFACTS => match n {
+            "promote" => FILE_PROMOTE,
             _ => 0,
         },
         DIR_FILES => match n {
@@ -579,6 +618,7 @@ fn is_dir(ino: u64) -> bool {
         || ino == DIR_SPACES
     || ino == DIR_FS
         || ino == DIR_FILES
+        || ino == DIR_ARTIFACTS
         || (ino >= SPACE_BASE && (ino - SPACE_BASE) % 10 == 0)
 }
 
@@ -809,6 +849,20 @@ impl Filesystem for AiFs {
             return;
         };
 
+        if let Some(op) = fs_op(ino) {
+            // 快照/恢复可能跑几十秒：超时给足，失败必须明确报错
+            let mut doc = parsed;
+            doc["op"] = serde_json::Value::String(op.into());
+            match ws_call(&doc.to_string(), Duration::from_secs(120)) {
+                Some(resp) => {
+                    *self.last_reply.lock().unwrap() = Some(resp.into_bytes());
+                    reply.written(data.len() as u32);
+                }
+                None => reply.error(libc::ETIMEDOUT),
+            }
+            return;
+        }
+
         if ino == FILE_FILES_QUERY {
             // 查询 DSL 在 FUSE 层先做硬校验（path_prefix 必填、limit ≤200），
             // 不让空前缀/超限请求进到索引守护，杜绝全库扫。
@@ -917,6 +971,7 @@ impl Filesystem for AiFs {
                 for (i, n) in [
                     (DIR_FS, "fs"),
                     (DIR_FILES, "files"),
+                    (DIR_ARTIFACTS, "artifacts"),
                     (DIR_SYSTEM, "system"),
                     (DIR_TASKS, "tasks"),
                     (DIR_BROWSER, "browser"),
@@ -936,7 +991,13 @@ impl Filesystem for AiFs {
                 }
             }
             DIR_TASKS => entries.push((FILE_SUMMARY, FileType::RegularFile, "summary".to_string())),
-            DIR_FS => entries.push((FILE_FS_QUOTA, FileType::RegularFile, "quota".to_string())),
+            DIR_FS => {
+                entries.push((FILE_FS_QUOTA, FileType::RegularFile, "quota".to_string()));
+                entries.push((FILE_FS_SNAPSHOT, FileType::RegularFile, "snapshot".to_string()));
+                entries.push((FILE_FS_RESTORE, FileType::RegularFile, "restore".to_string()));
+                entries.push((FILE_FS_SNAPSHOTS, FileType::RegularFile, "snapshots".to_string()));
+            }
+            DIR_ARTIFACTS => entries.push((FILE_PROMOTE, FileType::RegularFile, "promote".to_string())),
             DIR_FILES => {
                 entries.push((FILE_FILES_QUERY, FileType::RegularFile, "query".to_string()));
                 entries.push((FILE_FILES_INDEX, FileType::RegularFile, "index".to_string()));

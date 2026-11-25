@@ -127,6 +127,20 @@ check "写 /work 后 4s 内可查到（$ok）" '[ "$ok" = 1 ]'
 echo "FILES_STATS $(cat /ai/files/stats | tr -d '\n' | cut -c1-220)"
 echo "FILES_QUERY $(cat /ai/files/query | tr -d '\n' | cut -c1-220)"
 # 反扫盘检测器：FUSE 遍历计数与 cgroup io.stat 必须可读
+# C 阶段：snapshot -> restore 往返 + promote 幂等
+echo '{"task_id":"t900"}' > /ai/fs/snapshot 2>/dev/null
+csid=$(node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{try{console.log(JSON.parse(s).snapshot_id||"")}catch{console.log("")}})' < /ai/fs/snapshot 2>/dev/null)
+check "snapshot 返回 snapshot_id"   '[ -n "${csid:-}" ]'
+if [ -n "${csid:-}" ]; then
+  echo "{\"task_id\":\"t900\",\"snapshot_id\":\"$csid\",\"confirm\":true}" > /ai/fs/restore 2>/dev/null
+  check "restore 成功"              'grep -q "\"ok\":true" /ai/fs/restore'
+fi
+check "snapshots 列表可读"          'grep -q "snapshot_id" /ai/fs/snapshots'
+echo cstage-probe > /work/t900/promote_probe.txt 2>/dev/null
+echo '{"task_id":"t900","source_path":"promote_probe.txt"}' > /ai/artifacts/promote 2>/dev/null
+check "promote 第一次成功"          'grep -q "\"ok\":true" /ai/artifacts/promote'
+echo '{"task_id":"t900","source_path":"promote_probe.txt"}' > /ai/artifacts/promote 2>/dev/null
+check "promote 幂等（dedupe_hit）"  'grep -q "\"dedupe_hit\":true" /ai/artifacts/promote'
 check "检测器 fuse-ops 就绪"        '[ -s /var/lib/ai-host/index/fuse-ops.json ]'
 check "cgroup io.stat 可读"         '[ -r /sys/fs/cgroup/ai.slice/ai-core.slice/io.stat ]'
 echo "QUOTA $(cat /ai/fs/quota | tr -d '\n' | cut -c1-200)"

@@ -13,6 +13,9 @@
 import fs from 'node:fs';
 import net from 'node:net';
 import path from 'node:path';
+import crypto from 'node:crypto';
+import zlib from 'node:zlib';
+import { spawnSync } from 'node:child_process';
 import { DatabaseSync } from 'node:sqlite';
 
 const INDEX_DIR = process.env.AI_INDEX_DIR || '/var/lib/ai-host/index';
@@ -599,6 +602,202 @@ const detectTimer = setInterval(() => {
 }, DETECT_MS);
 setTimeout(() => { try { detectWalk(); } catch {} }, 800);
 
+// ---------------------------------------------------------------- C 阶段：快照 / 恢复 / 产物晋升
+//
+// 四区模型（FILE-MANAGEMENT §3）：/work 可变区 → snapshot 备份 → /artifacts 不可变区。
+// ext4 过渡期用 tar + zstd 兜底；btrfs 只留后端字段（backend=btrfs），暂不实现。
+// 三个动作都写审计 + 索引，restore 后把 index_lag_s 归零。
+
+const SNAP_DIR = process.env.AI_SNAP_DIR || '/var/lib/ai-host/snapshots';
+const CAS_DIR = process.env.AI_CAS_DIR || '/var/lib/ai-host/artifacts';
+const SNAP_INDEX = path.join(SNAP_DIR, 'index.json');
+const CAS_INDEX = path.join(CAS_DIR, 'index.json');
+
+fs.mkdirSync(SNAP_DIR, { recursive: true });
+fs.mkdirSync(CAS_DIR, { recursive: true });
+
+function readJsonSafe(p, dflt) {
+  try { return JSON.parse(fs.readFileSync(p, 'utf8')); } catch { return dflt; }
+}
+function writeJsonAtomic(p, obj) {
+  const tmp = `${p}.tmp.${process.pid}`;
+  fs.writeFileSync(tmp, JSON.stringify(obj));
+  fs.renameSync(tmp, p);
+}
+function sha256File(p) {
+  return crypto.createHash('sha256').update(fs.readFileSync(p)).digest('hex');
+}
+function walkFiles(base, rel = '') {
+  const out = [];
+  let entries = [];
+  try { entries = fs.readdirSync(path.join(base, rel), { withFileTypes: true }); } catch { return out; }
+  for (const e of entries) {
+    const r = rel ? `${rel}/${e.name}` : e.name;
+    const abs = path.join(base, r);
+    let st;
+    try { st = fs.lstatSync(abs); } catch { continue; }
+    if (st.isDirectory()) out.push(...walkFiles(base, r));
+    else if (st.isFile()) out.push({ rel: r, abs, size: st.size, mtime: Math.floor(st.mtimeMs / 1000) });
+  }
+  return out;
+}
+
+function snapshot(req) {
+  const task = String(req.task_id || '');
+  if (!/^t[0-9a-z_]{1,31}$/.test(task)) return { error: 'EINVAL: task_id 非法' };
+  const base = path.join(WORK_ROOT, task);
+  if (!fs.existsSync(base)) return { error: 'ENOENT: /work/' + task };
+  const wanted = Array.isArray(req.paths) && req.paths.length ? req.paths : null;
+  let files = walkFiles(base);
+  if (wanted) {
+    const set = new Set(wanted.map((p) => String(p).replace(/^\/+/, '')));
+    files = files.filter((f) => [...set].some((w) => f.rel === w || f.rel.startsWith(w + '/')));
+  }
+  if (!files.length) return { error: 'ENOENT: 快照范围内没有文件' };
+  const id = 'snap_' + crypto.randomBytes(6).toString('hex');
+  const created = Math.floor(Date.now() / 1000);
+  const tarPath = path.join(SNAP_DIR, `${id}.tar`);
+  const arch = path.join(SNAP_DIR, `${id}.tar.zst`);
+
+  // 先打 tar（整目录时用 .，避免 10 万个参数），再用 node:zlib 的 zstd 压
+  const args = ['-cf', tarPath, '-C', base];
+  if (wanted) args.push(...wanted.map((p) => String(p).replace(/^\/+/, '')));
+  else args.push('.');
+  const r = spawnSync('tar', args, { timeout: 120000 });
+  if (r.status !== 0) {
+    try { fs.rmSync(tarPath, { force: true }); } catch {}
+    return { error: 'EIO: tar 失败: ' + String(r.stderr || '').slice(0, 200) };
+  }
+  try {
+    const raw = fs.readFileSync(tarPath);
+    fs.writeFileSync(arch, zlib.zstdCompressSync(raw, {
+      params: { [zlib.constants.ZSTD_c_compressionLevel]: 3 },
+    }));
+  } finally {
+    try { fs.rmSync(tarPath, { force: true }); } catch {}
+  }
+
+  const manifest = {
+    snapshot_id: id,
+    task_id: task,
+    created_at: created,
+    backend: 'tar',
+    label: req.label || null,
+    reason: req.reason || null,
+    entries: files.map((f) => ({ path: `/work/${task}/${f.rel}`, size: f.size, sha256: sha256File(f.abs), mtime: f.mtime })),
+  };
+  writeJsonAtomic(path.join(SNAP_DIR, `${id}.manifest.json`), manifest);
+
+  const idx = readJsonSafe(SNAP_INDEX, { total: 0, snapshots: [] });
+  idx.snapshots.unshift({
+    snapshot_id: id, task_id: task, created_at: created, backend: 'tar',
+    bytes_changed: files.reduce((s, f) => s + f.size, 0), label: req.label || undefined,
+  });
+  idx.total = idx.snapshots.length;
+  idx.snapshots = idx.snapshots.slice(0, 200);
+  writeJsonAtomic(SNAP_INDEX, idx);
+
+  const now = Math.floor(Date.now() / 1000);
+  for (const f of files) {
+    upsert.run(`/work/${task}/${f.rel}`, 0, f.size, f.mtime, f.mtime, 'file',
+      mimeOf(f.rel), task, JSON.stringify([`snapshot:${id}`].slice(0, 8)), 1, now);
+  }
+  upsertMeta.run('last_event_ts', String(now));
+  upsertMeta.run('last_import_at', String(now));
+  audit({ ts: now, event: 'snapshot.created', snapshot_id: id, task_id: task, entries: files.length,
+    bytes: manifest.entries.reduce((s, e) => s + e.size, 0), archive: arch, backend: 'tar' });
+  return {
+    snapshot_id: id, task_id: task, created_at: created, backend: 'tar',
+    bytes_changed: manifest.entries.reduce((s, e) => s + e.size, 0),
+    paths: files.slice(0, 50).map((f) => `/work/${task}/${f.rel}`),
+  };
+}
+
+function restore(req) {
+  const task = String(req.task_id || '');
+  const id = String(req.snapshot_id || '');
+  if (req.confirm !== true) return { error: 'EINVAL: restore 必须带 confirm:true' };
+  const metaP = path.join(SNAP_DIR, `${id}.manifest.json`);
+  const meta = readJsonSafe(metaP, null);
+  if (!meta) return { error: 'ENOENT: 快照不存在 ' + id };
+  if (meta.task_id !== task) return { error: 'EINVAL: 快照不属于该任务' };
+  const arch = path.join(SNAP_DIR, `${id}.tar.zst`);
+  const tarPath = path.join(SNAP_DIR, `${id}.restore.tar`);
+  try {
+    fs.writeFileSync(tarPath, zlib.zstdDecompressSync(fs.readFileSync(arch)));
+    const base = path.join(WORK_ROOT, task);
+    fs.mkdirSync(base, { recursive: true });
+    const args = ['-xf', tarPath, '-C', base];
+    if (Array.isArray(req.paths) && req.paths.length) args.push(...req.paths.map((p) => String(p).replace(/^\/+/, '')));
+    const r = spawnSync('tar', args, { timeout: 120000 });
+    if (r.status !== 0) return { error: 'EIO: tar -xf 失败: ' + String(r.stderr || '').slice(0, 200) };
+  } finally {
+    try { fs.rmSync(tarPath, { force: true }); } catch {}
+  }
+  // 恢复后把库里的行对齐（文件由 tar 直接写 backend，不经过 FUSE 事件）
+  const now = Math.floor(Date.now() / 1000);
+  let n = 0;
+  for (const e of meta.entries) {
+    const rel = e.path.replace(`/work/${task}/`, '');
+    const abs = path.join(WORK_ROOT, task, rel);
+    let st;
+    try { st = fs.statSync(abs); } catch { continue; }
+    upsert.run(e.path, Number(st.ino), st.size, Math.floor(st.mtimeMs / 1000), Math.floor(st.mtimeMs / 1000),
+      'file', mimeOf(e.path), task, '[]', 1, now);
+    n++;
+  }
+  upsertMeta.run('last_event_ts', String(now));
+  upsertMeta.run('last_import_at', String(now));
+  audit({ ts: now, event: 'snapshot.restored', snapshot_id: id, task_id: task, files: n });
+  return { ok: true, snapshot_id: id, task_id: task, restored: n, index_lag_s: 0 };
+}
+
+function promote(req) {
+  const task = String(req.task_id || '');
+  if (!/^t[0-9a-z_]{1,31}$/.test(task)) return { error: 'EINVAL: task_id 非法' };
+  const src = String(req.source_path || '');
+  const abs = src.startsWith('/work/') ? backendOf(src) : path.join(WORK_ROOT, task, src);
+  if (!abs) return { error: 'EINVAL: source_path 非法' };
+  let st;
+  try { st = fs.statSync(abs); } catch { return { error: 'ENOENT: ' + src }; }
+  if (!st.isFile()) return { error: 'EINVAL: 只支持普通文件' };
+  const sha = sha256File(abs);
+  const casFile = path.join(CAS_DIR, sha);
+  const idx = readJsonSafe(CAS_INDEX, { items: {} });
+  const prev = idx.items[sha];
+  const now = Math.floor(Date.now() / 1000);
+  let dedupe = false;
+  if (prev && fs.existsSync(casFile)) {
+    dedupe = true;
+  } else {
+    const tmp = `${casFile}.tmp.${process.pid}`;
+    try {
+      // 同一文件系统优先硬链接，真正不额外占空间
+      try { fs.linkSync(abs, tmp); } catch { fs.copyFileSync(abs, tmp); }
+      fs.chmodSync(tmp, 0o444);
+      fs.renameSync(tmp, casFile);
+    } finally {
+      try { fs.rmSync(tmp, { force: true }); } catch {}
+    }
+  }
+  const refcount = (prev ? prev.refcount : 0) + 1;
+  idx.items[sha] = {
+    refcount, size: st.size, first_promoted_at: prev ? prev.first_promoted_at : now,
+    last_promoted_at: now,
+    tasks: [...new Set([...(prev ? prev.tasks || [] : []), req.owner_task_id || task])].slice(0, 50),
+    tags: req.tags || (prev ? prev.tags : []) || [],
+  };
+  writeJsonAtomic(CAS_INDEX, idx);
+  upsert.run(`/artifacts/${sha}`, 0, st.size, now, now, 'file',
+    mimeOf(src), req.owner_task_id || task, JSON.stringify((req.tags || []).slice(0, 8)), refcount, now);
+  audit({ ts: now, event: 'artifact.promoted', sha256: sha, task_id: task, source: src,
+    size: st.size, refcount, dedupe_hit: dedupe });
+  return {
+    ok: true, sha256: sha, artifact_path: `/artifacts/${sha}`,
+    dedupe_hit: dedupe, refcount, size_mb: Math.round((st.size / 1048576) * 10) / 10,
+  };
+}
+
 // ---------------------------------------------------------------- socket 服务
 //
 // systemd socket activation：LISTEN_FDS=1 时 ListenStream 的 fd 就是 3。
@@ -627,6 +826,12 @@ function handleConn(raw, sock) {
         delete res.error;
       }
       sock.end(JSON.stringify(res) + '\n');
+    } else if (req.op === 'snapshot') {
+      sock.end(JSON.stringify(snapshot(req)) + '\n');
+    } else if (req.op === 'restore') {
+      sock.end(JSON.stringify(restore(req)) + '\n');
+    } else if (req.op === 'promote') {
+      sock.end(JSON.stringify(promote(req)) + '\n');
     } else if (req.op === 'stats') {
       writeStats();
       sock.end(JSON.stringify({ ok: true }) + '\n');
