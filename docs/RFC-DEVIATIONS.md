@@ -172,3 +172,13 @@
 | D8 | 移除 systemd-resolved | QEMU 阶段保持静态 resolv.conf；**真机 + Tailscale MagicDNS 联调时允许恢复 resolved**，不为 5MB 牺牲 Wi-Fi/DHCP/Tailscale 稳定性 |
 | D11 | 三档几何（CDP / AT-SPI2 / 无形变） | **砍掉 AT-SPI2**：v1 两档——自家 UI/CDP 几何 + 第三方窗口纯形变；AT-SPI2 降为 v2 可选增强 |
 | 范围 | Lightpanda / Servo 第三条引擎轨；继续抠 11.5MB 级用户态内存 | **两条都停**。下一步优先：① 资源重型压力页 PSS 测试 ② Phase 2 按域名 Cookie 隔离 |
+
+---
+
+## D14. 新增：文件管理子系统（RFC §4 未覆盖）
+
+- **RFC**：§4 只定义 /ai/* 虚拟目录树，没有"AI 往哪写文件"的规范，也没有配额、TTL、去重、备份策略。
+- **问题**：AI 会无限制建目录、cp -r 做全量备份，磁盘不可控。
+- **现在**：新增 docs/specs/FILE-MANAGEMENT.md 定死四区模型（/ai 接口区、/work/<task> 唯一自由写区、/var/lib/ai-host 状态区、/artifacts 内容寻址区）+ FUSE 层强制配额/深度/命名 + 快照代替复制 + CAS 去重 + 磁盘水位阀门。
+- **偏移**：RFC §3.1 的 ext4 布局在 Phase 3 改为 btrfs subvolume（qgroup 配额、zstd 压缩、O(1) 快照）。
+- **状态**：已定（契约与实现待落，见该文件 §11）
