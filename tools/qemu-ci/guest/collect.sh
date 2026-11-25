@@ -308,7 +308,10 @@ echo "btrfs_subvols=$(btrfs subvolume list /var/lib/ai-host 2>/dev/null | awk '{
 echo "btrfs_metadata_ratio=$(btrfs filesystem usage /var/lib/ai-host 2>/dev/null | awk -F: '/Metadata ratio/{gsub(/ /,"",$2);print $2}' | head -1)"
 
 hr; echo "## 快照保留策略（打 6 个应只剩 5，且出现 prune 审计）"
-if [ -d /work/t900 ] && [ -r /ai/fs/snapshot ]; then
+if [ -r /ai/fs/snapshot ]; then
+  # 主 run 此前不建 /work/t900，这里自造一个（这本身也是 FUSE 写入路径的实测）
+  mkdir -p /work/t900 2>/dev/null
+  echo snap-probe > /work/t900/snap_probe.txt 2>/dev/null
   for _i in 1 2 3 4 5 6; do echo '{"task_id":"t900"}' > /ai/fs/snapshot 2>/dev/null; done
   _tot=$(/opt/node/bin/node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{try{console.log(JSON.parse(s).total||0)}catch{console.log(-1)}})' < /ai/fs/snapshots 2>/dev/null)
   _exc=$(/opt/node/bin/node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{try{const j=JSON.parse(s);console.log(j.snapshots.reduce((a,b)=>a+(b.exclusive_kb||0),0))}catch{console.log(-1)}})' < /ai/fs/snapshots 2>/dev/null)
