@@ -665,13 +665,14 @@ fn wait_files_reply(rid: &str, timeout: Duration) -> Option<Vec<u8>> {
             let _ = std::fs::remove_file(&p);
             return Some(v);
         }
-        std::thread::sleep(Duration::from_millis(20));
+        std::thread::sleep(Duration::from_millis(5));
     }
     None
 }
 
 impl Filesystem for AiFs {
     fn lookup(&mut self, _req: &Request<'_>, parent: u64, name: &OsStr, reply: ReplyEntry) {
+        bump_traversal();
         match child_ino(parent, name) {
             Some(ino) => {
                 if is_dir(ino) {
@@ -696,6 +697,7 @@ impl Filesystem for AiFs {
     }
 
     fn getattr(&mut self, _req: &Request<'_>, ino: u64, _fh: Option<u64>, reply: ReplyAttr) {
+        bump_traversal();
         if is_dir(ino) {
             reply.attr(&TTL, &dir_attr(ino));
         } else if is_write_entry(ino) {
@@ -777,6 +779,7 @@ impl Filesystem for AiFs {
         _lock: Option<u64>,
         reply: ReplyWrite,
     ) {
+        bump_io();
         if offset != 0 {
             reply.error(libc::EINVAL);
             return;
@@ -856,6 +859,7 @@ impl Filesystem for AiFs {
         _lock: Option<u64>,
         reply: ReplyData,
     ) {
+        bump_io();
         let bytes = if is_write_entry(ino) {
             reply_bytes(self, ino).unwrap_or_else(|| b"{}".to_vec())
         } else if let Some(b) = space_meta_bytes(ino).or_else(|| space_snapshot_bytes(ino)) {
@@ -885,6 +889,7 @@ impl Filesystem for AiFs {
         offset: i64,
         mut reply: ReplyDirectory,
     ) {
+        bump_traversal();
         let mut entries: Vec<(u64, FileType, String)> = vec![
             (ino, FileType::Directory, ".".to_string()),
             (parent_of(ino).unwrap_or(ino), FileType::Directory, "..".to_string()),
@@ -946,6 +951,41 @@ impl Filesystem for AiFs {
         }
         reply.ok();
     }
+}
+
+// ---- 反扫盘：FUSE 侧 inode 遍历计数 ----
+//
+// "inode 遍历 >5 万次/10s" 这个信号 io.stat 里没有（它只有块层字节/IOPS），
+// 所以由 FUSE 层自己数：lookup/getattr/readdir 每次 +1，每 5s 落盘给
+// ai-workspaced 的检测器读。计数器只增不减，检测器算差分。
+static OP_TRAVERSAL: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+static OP_IO: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+pub(crate) fn bump_traversal() {
+    OP_TRAVERSAL.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+}
+
+pub(crate) fn bump_io() {
+    OP_IO.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// 每 5s 把 FUSE 计数写进 index/fuse-ops.json（workspaced 读它算 10s 差分）
+fn fuse_ops_writer() {
+    std::thread::spawn(|| loop {
+        std::thread::sleep(Duration::from_secs(5));
+        let doc = serde_json::json!({
+            "traversal": OP_TRAVERSAL.load(std::sync::atomic::Ordering::Relaxed),
+            "io_ops": OP_IO.load(std::sync::atomic::Ordering::Relaxed),
+            "pid": std::process::id(),
+            "ts": now_secs(),
+        });
+        let dir = index_state();
+        let _ = std::fs::create_dir_all(&dir);
+        let tmp = dir.join("fuse-ops.json.tmp");
+        if std::fs::write(&tmp, doc.to_string()).is_ok() {
+            let _ = std::fs::rename(&tmp, dir.join("fuse-ops.json"));
+        }
+    });
 }
 
 // ---- 生命周期：信号 → 优雅卸载 → 退出 ----
@@ -1094,6 +1134,8 @@ fn main() {
         }
     };
     eprintln!("ai-fused: mounted /work");
+    // 反扫盘：FUSE 遍历计数落盘（workspaced 每 5s 读差分）
+    fuse_ops_writer();
     {
         let w = work.clone();
         std::thread::spawn(move || workfs::janitor(w, std::path::PathBuf::from("/ai/tasks")));

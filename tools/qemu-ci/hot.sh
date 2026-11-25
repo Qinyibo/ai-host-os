@@ -64,6 +64,8 @@ inject() {
   $SCP -q -r "$REPO/services/dsh-plugins/plugin-fuse-os" root@127.0.0.1:/usr/local/lib/ai-host/
   $SCP -q "$REPO/os-image/systemd/units/ai-fused.service" root@127.0.0.1:/etc/systemd/system/ai-fused.service
   $SCP -q "$REPO/os-image/systemd/units/ai-workspaced.service" root@127.0.0.1:/etc/systemd/system/ai-workspaced.service
+  $SCP -q "$REPO/os-image/systemd/units/ai-workspaced-reconcile.service" root@127.0.0.1:/etc/systemd/system/ai-workspaced-reconcile.service
+  $SCP -q "$REPO/os-image/systemd/units/ai-workspaced-reconcile.timer" root@127.0.0.1:/etc/systemd/system/ai-workspaced-reconcile.timer
 }
 
 restart_services() {
@@ -123,6 +125,9 @@ done
 check "写 /work 后 4s 内可查到（$ok）" '[ "$ok" = 1 ]'
 echo "FILES_STATS $(cat /ai/files/stats | tr -d '\n' | cut -c1-220)"
 echo "FILES_QUERY $(cat /ai/files/query | tr -d '\n' | cut -c1-220)"
+# 反扫盘检测器：FUSE 遍历计数与 cgroup io.stat 必须可读
+check "检测器 fuse-ops 就绪"        '[ -s /var/lib/ai-host/index/fuse-ops.json ]'
+check "cgroup io.stat 可读"         '[ -r /sys/fs/cgroup/ai.slice/ai-core.slice/io.stat ]'
 echo "QUOTA $(cat /ai/fs/quota | tr -d '\n' | cut -c1-200)"
 echo "WORK_LS $(ls -la /work 2>/dev/null | head -5 | tr '\n' '|')"
 # Phase 2 里程碑链：真实站点 → snapshot → evict → 重开 + Cookie 零泄漏

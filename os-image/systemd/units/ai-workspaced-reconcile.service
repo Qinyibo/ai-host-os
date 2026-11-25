@@ -1,0 +1,22 @@
+[Unit]
+Description=AI Host OS 文件索引增量对账（只比 mtime 变化子树，单次 ≤30s）
+After=ai-workspaced.service
+ConditionPathExists=/opt/node/bin/node
+
+[Service]
+Type=oneshot
+Slice=ai-core.slice
+Environment=AI_INDEX_DIR=/var/lib/ai-host/index
+Environment=AI_WORK_ROOT=/var/lib/ai-host/work
+Environment=AI_INDEX_DB=/var/lib/ai-host/index/files.db
+Environment=AI_RECONCILE_BUDGET_MS=30000
+# ionice -c3 -n7：idle 类 + lowest 优先级，绝不和前台任务抢磁盘
+ExecStart=/usr/bin/ionice -c3 -n7 /opt/node/bin/node /usr/local/lib/ai-host/workspaced/workspaced.mjs --reconcile
+Nice=19
+IOSchedulingClass=idle
+IOSchedulingPriority=7
+TimeoutStartSec=120
+NoNewPrivileges=yes
+
+[Install]
+WantedBy=multi-user.target

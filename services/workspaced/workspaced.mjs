@@ -28,8 +28,35 @@ const AUDIT_FILE = '/var/lib/ai-host/audit/events.jsonl';
 const BATCH_MAX = 512;
 const TICK_MS = 200;
 const STATS_MS = 5000;
-const QUEUE_MS = 100;
+const QUEUE_MS = 10;
 const MAX_BROWSE = 50000;
+
+// ---- 反扫盘三层（FILE-MANAGEMENT §12.4）----
+// 能力层：dsh 插件只给 fs_search(query)（不在本进程）；
+// 限流层：本进程把 ai-core.slice 的 io.max 降到 50MB/s；
+// 检测层：每 5s 采 io.stat + FUSE 遍历计数，10s 窗口超限即写审计。
+const CORE_CGROUP = process.env.AI_CORE_CGROUP || '/sys/fs/cgroup/ai.slice/ai-core.slice';
+const IO_STAT = path.join(CORE_CGROUP, 'io.stat');
+const IO_MAX = path.join(CORE_CGROUP, 'io.max');
+const FUSE_OPS = path.join(INDEX_DIR, 'fuse-ops.json');
+const DETECT_MS = 5000;
+const WINDOW_MS = 10000;
+const WALK_BYTES_LIMIT = 500 * 1024 * 1024;   // 10s 读 >500MB
+const WALK_OPS_LIMIT = 50000;                 // 10s inode 遍历 >5 万次
+const THROTTLE_BPS = 50 * 1024 * 1024;        // 触发后 50MB/s
+const THROTTLE_SECS = Number(process.env.AI_THROTTLE_SECS || 60);  // 限流保持时间
+
+let throttleTimer = null;
+
+function restoreThrottle(dev) {
+  try {
+    fs.writeFileSync(IO_MAX, `${dev} rbps=max wbps=max\n`);
+    audit({ ts: Math.floor(Date.now() / 1000), event: 'io_max_restored', device: dev });
+    log('io.max 已恢复（max）');
+  } catch (e) {
+    audit({ ts: Math.floor(Date.now() / 1000), event: 'io_max_restore_failed', error: String(e.message || e) });
+  }
+}
 
 for (const d of [INDEX_DIR, path.dirname(SPOOL), QUEUE, REPLIES]) {
   fs.mkdirSync(d, { recursive: true });
@@ -113,6 +140,166 @@ function audit(obj) {
     fs.mkdirSync(path.dirname(AUDIT_FILE), { recursive: true });
     fs.appendFileSync(AUDIT_FILE, JSON.stringify(obj) + '\n');
   } catch { /* 审计失败不能拖垮索引 */ }
+}
+
+// ---------------------------------------------------------------- 反扫盘检测
+
+let ioWindow = [];
+let lastWalkAudit = 0;
+
+function ioStatSnapshot() {
+  try {
+    const txt = fs.readFileSync(IO_STAT, 'utf8');
+    let rbytes = 0, rios = 0;
+    const devs = [];
+    for (const line of txt.split('\n')) {
+      const t = line.trim();
+      if (!t) continue;
+      const [dev, ...pairs] = t.split(/\s+/);
+      if (!/^\d+:\d+$/.test(dev || '')) continue;
+      devs.push(dev);
+      for (const kv of pairs) {
+        const [k, v] = kv.split('=');
+        if (k === 'rbytes') rbytes += Number(v) || 0;
+        if (k === 'rios') rios += Number(v) || 0;
+      }
+    }
+    return { rbytes, rios, devs };
+  } catch {
+    return null;
+  }
+}
+
+function fuseTraversal() {
+  try {
+    return Number(JSON.parse(fs.readFileSync(FUSE_OPS, 'utf8')).traversal) || 0;
+  } catch {
+    return 0;
+  }
+}
+
+function applyThrottle(dev) {
+  if (!dev) return false;
+  try {
+    fs.writeFileSync(IO_MAX, `${dev} rbps=${THROTTLE_BPS} wbps=${THROTTLE_BPS}\n`);
+    if (throttleTimer) clearTimeout(throttleTimer);
+    // 限流是刹车，不是永久罚站：THROTTLE_SECS 后自动恢复，并写审计
+    throttleTimer = setTimeout(() => restoreThrottle(dev), THROTTLE_SECS * 1000);
+    return true;
+  } catch (e) {
+    audit({ ts: Math.floor(Date.now() / 1000), event: 'io_max_failed', error: String(e.message || e) });
+    return false;
+  }
+}
+
+function detectWalk() {
+  const io = ioStatSnapshot();
+  const trav = fuseTraversal();
+  const now = Date.now();
+  if (io) ioWindow.push({ ts: now, rbytes: io.rbytes, rios: io.rios, traversal: trav, devs: io.devs });
+  ioWindow = ioWindow.filter((s) => now - s.ts <= WINDOW_MS + 2000);
+  if (ioWindow.length < 2) return;
+  const first = ioWindow[0];
+  const span = now - first.ts;
+  if (span < 8000) return;
+  const dBytes = (io ? io.rbytes : first.rbytes) - first.rbytes;
+  const dRios = (io ? io.rios : first.rios) - first.rios;
+  const dTraversal = trav - first.traversal;
+  const byteHit = dBytes > WALK_BYTES_LIMIT;
+  const opHit = dTraversal > WALK_OPS_LIMIT || dRios > WALK_OPS_LIMIT;
+  if (!byteHit && !opHit) return;
+  if (now - lastWalkAudit < 30000) return;     // 同一次扫盘不刷屏
+  lastWalkAudit = now;
+  const basis = [];
+  if (byteHit) basis.push('read_bytes');
+  if (dTraversal > WALK_OPS_LIMIT) basis.push('fuse_traversal');
+  if (dRios > WALK_OPS_LIMIT) basis.push('read_iops');
+  const throttled = applyThrottle((io && io.devs && io.devs[0]) || (first.devs && first.devs[0]));
+  audit({
+    ts: Math.floor(now / 1000),
+    event: 'walk_detected',
+    basis,
+    window_s: Math.round(span / 1000),
+    read_bytes: dBytes,
+    read_ios: dRios,
+    fuse_traversal_ops: dTraversal,
+    cgroup: CORE_CGROUP,
+    io_max_applied: throttled,
+    io_max_bps: throttled ? THROTTLE_BPS : null,
+  });
+  if (throttled) log(`walk_detected（${basis.join('+')}），io.max 已降到 50MB/s`);
+}
+
+// ---------------------------------------------------------------- 夜间增量对账
+//
+// 只比 mtime 变化子树：目录 mtime 与索引一致 → 整棵子树直接跳过，绝不整盘 walk。
+// 单次预算默认 30s，超时即退出并写审计（下次继续，可续跑）。
+
+function reconcile() {
+  const budget = Number(process.env.AI_RECONCILE_BUDGET_MS || 30000);
+  const t0 = Date.now();
+  let scanned = 0, skipped = 0, fixed = 0, removed = 0, missingDirs = 0, timedOut = false;
+  // 只遍历「索引里的目录」（不是文件）：每个目录 stat 一次，mtime 没变就跳过整棵子树。
+  // 这样每次对账的成本 ≈ 目录数，与文件数无关，绝不整盘 walk。
+  const dirs = db.prepare("SELECT path FROM files WHERE kind='dir' ORDER BY path").all();
+  const pick = db.prepare('SELECT size,mtime,kind FROM files WHERE path=?');
+  const dirChildren = db.prepare("SELECT path FROM files WHERE path LIKE ? ESCAPE '\\'");
+  const updDirMtime = db.prepare('UPDATE files SET mtime=? WHERE path=?');
+  for (const { path: d } of dirs) {
+    if (Date.now() - t0 > budget) { timedOut = true; break; }
+    const backend = backendOf(d);
+    let st;
+    try { st = fs.statSync(backend); } catch {
+      delTree.run(d, escapeLike(d) + '/%');
+      missingDirs++; removed++;
+      continue;
+    }
+    const prevDir = pick.get(d);
+    const mt = Math.floor(st.mtimeMs / 1000);
+    if (prevDir && Math.abs(Number(prevDir.mtime) - mt) <= 1) { skipped++; continue; }
+    let entries = [];
+    try { entries = fs.readdirSync(backend, { withFileTypes: true }); } catch { continue; }
+    scanned++;
+    const seen = new Set();
+    for (const e of entries) {
+      const abs = path.join(backend, e.name);
+      const logical = d === '/work' ? `/work/${e.name}` : `${d}/${e.name}`;
+      seen.add(logical);
+      let lst;
+      try { lst = fs.lstatSync(abs); } catch { continue; }
+      const kind = lst.isDirectory() ? 'dir' : (lst.isSymbolicLink() ? 'symlink' : 'file');
+      const emt = Math.floor(lst.mtimeMs / 1000);
+      const prev = pick.get(logical);
+      if (!prev || Number(prev.size) !== lst.size || Number(prev.mtime) !== emt || prev.kind !== kind) {
+        upsert.run(logical, Number(lst.ino), lst.isDirectory() ? 0 : lst.size, emt, emt,
+          kind, mimeOf(logical), taskOf(logical), '[]', 1, Date.now() / 1000);
+        fixed++;
+      }
+    }
+    // 只清理这一层消失的子项（更深层由子目录自己的 mtime 变化负责）
+    for (const r of dirChildren.all(escapeLike(d) + '/%')) {
+      const rel = r.path.slice(d.length + 1);
+      if (!rel.includes('/') && !seen.has(r.path)) { delOne.run(r.path); removed++; }
+    }
+    updDirMtime.run(mt, d);
+  }
+  const duration = Date.now() - t0;
+  if (!timedOut) upsertMeta.run('last_reconcile_at', String(Math.floor(Date.now() / 1000)));
+  const result = {
+    ts: Math.floor(Date.now() / 1000),
+    event: 'reconcile_done',
+    scanned_dirs: scanned,
+    skipped_subtrees: skipped,
+    fixed_rows: fixed,
+    removed_rows: removed,
+    missing_dirs: missingDirs,
+    duration_ms: duration,
+    budget_ms: budget,
+    timed_out: timedOut,
+  };
+  audit(result);
+  log(`对账完成：读 ${scanned} 目录 / 跳过 ${skipped} / 修正 ${fixed} / 删除 ${removed} / ${duration}ms timed_out=${timedOut}`);
+  return timedOut ? 2 : 0;
 }
 
 // ---------------------------------------------------------------- spool 导入
@@ -405,6 +592,21 @@ function writeStats() {
 // ---------------------------------------------------------------- 主循环
 
 const started = Date.now();
+
+// 手动/定时对账模式：跑完就退出，不启动任何定时器
+if (process.argv.includes('--reconcile')) {
+  try {
+    bootstrap();
+    const rc = reconcile();
+    try { writeStats(); } catch {}
+    db.close();
+    process.exit(rc);
+  } catch (e) {
+    audit({ ts: Math.floor(Date.now() / 1000), event: 'reconcile_crash', error: String(e.message || e) });
+    process.exit(1);
+  }
+}
+
 bootstrap();
 log(`启动：db=${DB_PATH} offset=${offset} 已有 ${count.get().n} 条`);
 
@@ -421,10 +623,14 @@ const queueTimer = setInterval(() => {
 
 const statsTimer = setInterval(writeStats, STATS_MS);
 setTimeout(writeStats, 300);
+const detectTimer = setInterval(() => {
+  try { detectWalk(); } catch (e) { log('detect 异常', e.message); }
+}, DETECT_MS);
+setTimeout(() => { try { detectWalk(); } catch {} }, 800);
 
 function shutdown(sig) {
   log(`收到 ${sig}，退出`);
-  clearInterval(tick); clearInterval(queueTimer); clearInterval(statsTimer);
+  clearInterval(tick); clearInterval(queueTimer); clearInterval(statsTimer); clearInterval(detectTimer);
   try { db.close(); } catch {}
   process.exit(0);
 }

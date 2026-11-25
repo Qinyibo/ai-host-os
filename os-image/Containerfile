@@ -67,6 +67,8 @@ RUN set -eux; \
            /etc/systemd/system/multi-user.target.wants/dsh-daemon.service; \
     ln -sf /etc/systemd/system/ai-workspaced.service \
            /etc/systemd/system/multi-user.target.wants/ai-workspaced.service; \
+    ln -sf /etc/systemd/system/ai-workspaced-reconcile.timer \
+           /etc/systemd/system/timers.target.wants/ai-workspaced-reconcile.timer; \
     # ai-browserd 不随机启动：它带 Chromium（~70MB 常驻），会污染空载基线；
     # 需要时由探针/上层 systemctl start 拉起。
     # mock-provider 故意不开机自启：它常驻约 40MB，会污染空载内存基线。

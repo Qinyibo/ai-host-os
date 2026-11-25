@@ -1,0 +1,3 @@
+{"files": 100000, "queries": 200, "walk_detected": 1,
+ "walk_audit": {"ts": 1795582005, "event": "walk_detected", "basis": ["fuse_traversal"], "window_s": 10, "read_bytes": 0, "read_ios": 0, "fuse_traversal_ops": 68769, "cgroup": "/sys/fs/cgroup/ai.slice/ai-core.slice", "io_max_applied": true, "io_max_bps": 52428800},
+ "io_max": "253:0 rbps=52428800 wbps=52428800 riops=max wiops=max", "query_bench": {"n":200,"p50":11.25,"p95":22.99,"p99":27.86,"max":28.16,"errors":0}, "create_secs": 9}

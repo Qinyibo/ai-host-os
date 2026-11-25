@@ -26,6 +26,22 @@ const BLOCK: u32 = 512;
 const MAX_DEPTH: usize = 3;
 const MAX_BYTES: u64 = 200 * 1024 * 1024;
 const MAX_INODES: u64 = 2000;
+
+/// 配额默认 200MB / 2000 inode。仅为了压测索引规模（10 万文件）允许用环境变量
+/// 临时放宽，默认行为与 FILE-MANAGEMENT §9 一致。
+fn max_bytes() -> u64 {
+    std::env::var("AI_WORK_MAX_BYTES")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(MAX_BYTES)
+}
+
+fn max_inodes() -> u64 {
+    std::env::var("AI_WORK_MAX_INODES")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(MAX_INODES)
+}
 const TTL_SECS: u64 = 600;
 
 fn now_secs() -> i64 {
@@ -203,7 +219,7 @@ impl WorkFs {
         let u = st.usage.entry(task.to_string()).or_default();
         let new_bytes = (u.bytes as i64 + bytes_delta).max(0) as u64;
         let new_inodes = (u.inodes as i64 + inode_delta).max(0) as u64;
-        if new_bytes > MAX_BYTES || new_inodes > MAX_INODES {
+        if new_bytes > max_bytes() || new_inodes > max_inodes() {
             return false;
         }
         u.bytes = new_bytes;
@@ -257,6 +273,7 @@ fn reply_err(reply: ReplyEmpty, code: i32) {
 
 impl Filesystem for WorkFs {
     fn lookup(&mut self, _req: &Request<'_>, parent: u64, name: &OsStr, reply: ReplyEntry) {
+        crate::bump_traversal();
         let Some(pp) = self.path_of(parent) else {
             return reply.error(libc::ENOENT);
         };
@@ -278,6 +295,7 @@ impl Filesystem for WorkFs {
     }
 
     fn getattr(&mut self, _req: &Request<'_>, ino: u64, _fh: Option<u64>, reply: ReplyAttr) {
+        crate::bump_traversal();
         let Some(p) = self.path_of(ino) else {
             return reply.error(libc::ENOENT);
         };
@@ -412,6 +430,7 @@ impl Filesystem for WorkFs {
         _lock: Option<u64>,
         reply: ReplyData,
     ) {
+        crate::bump_io();
         use std::io::{Read, Seek, SeekFrom};
         let Some(p) = self.path_of(ino) else {
             return reply.error(libc::ENOENT);
@@ -442,6 +461,7 @@ impl Filesystem for WorkFs {
         _lock: Option<u64>,
         reply: ReplyWrite,
     ) {
+        crate::bump_io();
         use std::io::{Seek, SeekFrom, Write};
         let Some(p) = self.path_of(ino) else {
             return reply.error(libc::ENOENT);
@@ -568,6 +588,7 @@ impl Filesystem for WorkFs {
         offset: i64,
         mut reply: ReplyDirectory,
     ) {
+        crate::bump_traversal();
         let Some(p) = self.path_of(ino) else {
             return reply.error(libc::ENOENT);
         };

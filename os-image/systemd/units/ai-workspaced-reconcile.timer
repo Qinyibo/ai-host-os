@@ -1,0 +1,11 @@
+[Unit]
+Description=AI Host OS 夜间索引对账（每日 03:30，随机延迟 ≤10 分钟）
+
+[Timer]
+OnCalendar=*-*-* 03:30:00
+RandomizedDelaySec=600
+Persistent=true
+Unit=ai-workspaced-reconcile.service
+
+[Install]
+WantedBy=timers.target
