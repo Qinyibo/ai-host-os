@@ -671,7 +671,14 @@ pub fn run_janitor(shared: &Shared, ai_tasks: &Path) {
     }
 }
 
-pub fn mount(shared: Shared, mountpoint: &str) -> std::io::Result<()> {
+/// 挂载 /work 并返回 (会话线程, 卸载句柄)。
+///
+/// 与 `fuser::mount2` 的区别：这里把 `SessionUnmounter` 交出去，调用方可以在收到
+/// SIGTERM 时先卸 /work 再卸 /ai，而不是带着两个死挂载直接退进程。
+pub fn mount_session(
+    shared: Shared,
+    mountpoint: &str,
+) -> std::io::Result<(std::thread::JoinHandle<std::io::Result<()>>, fuser::SessionUnmounter)> {
     std::fs::create_dir_all(mountpoint)?;
     let options = vec![
         MountOption::FSName("ai-work".to_string()),
@@ -680,5 +687,20 @@ pub fn mount(shared: Shared, mountpoint: &str) -> std::io::Result<()> {
         MountOption::NoSuid,
         MountOption::DefaultPermissions,
     ];
-    fuser::mount2(WorkFs { state: shared }, mountpoint, &options)
+    let mut session = fuser::Session::new(WorkFs { state: shared }, mountpoint, &options)?;
+    let unmounter = session.unmount_callable();
+    let handle = std::thread::spawn(move || session.run());
+    Ok((handle, unmounter))
+}
+
+/// 阻塞式挂载（脚本/单测用）：等价于 mount_session + join。
+pub fn mount(shared: Shared, mountpoint: &str) -> std::io::Result<()> {
+    let (handle, _unmounter) = mount_session(shared, mountpoint)?;
+    match handle.join() {
+        Ok(r) => r,
+        Err(_) => Err(std::io::Error::new(
+            std::io::ErrorKind::Other,
+            "/work FUSE 会话线程 panic",
+        )),
+    }
 }

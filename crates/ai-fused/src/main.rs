@@ -848,13 +848,109 @@ impl Filesystem for AiFs {
     }
 }
 
+// ---- 生命周期：信号 → 优雅卸载 → 退出 ----
+//
+// 背景：ai-fused 被 kill -9 / SIGTERM 直接退进程时，/ai 与 /work 会留下
+// "Transport endpoint is not connected" 的死挂载，下一次启动的 mkdir 失败，
+// systemd 无限重启。这里用自管道把信号从处理函数带到普通线程，按
+// /work → /ai 的顺序卸载，卸载失败再兜底 lazy umount。
+
+static SIGNAL_FD: std::sync::atomic::AtomicI32 = std::sync::atomic::AtomicI32::new(-1);
+
+extern "C" fn on_shutdown_signal(sig: libc::c_int) {
+    let fd = SIGNAL_FD.load(std::sync::atomic::Ordering::Relaxed);
+    if fd >= 0 {
+        let b = [sig as u8];
+        // async-signal-safe：只 write 一个字节；写端非阻塞，管道满也不阻塞
+        unsafe {
+            libc::write(fd, b.as_ptr() as *const libc::c_void, 1);
+        }
+    }
+}
+
+fn errno_of(e: &std::io::Error) -> i32 {
+    e.raw_os_error().unwrap_or(0)
+}
+
+/// mountpoint 当前是否还挂着（读 /proc/self/mountinfo 第 5 列）
+fn is_mounted(mp: &str) -> bool {
+    let Ok(s) = std::fs::read_to_string("/proc/self/mountinfo") else {
+        return false;
+    };
+    s.lines().any(|l| {
+        l.split(" - ")
+            .next()
+            .and_then(|pre| pre.split_whitespace().nth(4))
+            .map(|p| p == mp)
+            .unwrap_or(false)
+    })
+}
+
+fn lazy_umount(mp: &str) {
+    match std::process::Command::new("/bin/umount").arg("-l").arg(mp).status() {
+        Ok(s) if s.success() => eprintln!("ai-fused: lazy umount {mp} 成功"),
+        Ok(s) => eprintln!("ai-fused: lazy umount {mp} 失败: exit={:?}", s.code()),
+        Err(e) => eprintln!("ai-fused: lazy umount {mp} 失败: errno={} {e}", errno_of(&e)),
+    }
+}
+
+/// 卸一个挂载点：先用 SessionUnmounter（会让 run() 循环退出），
+/// 2 秒内没摘掉就兜底 `umount -l`，保证不把死挂载留给下一次启动。
+fn unmount_one(name: &str, mp: &str, unmounter: &mut fuser::SessionUnmounter) {
+    if let Err(e) = unmounter.unmount() {
+        eprintln!("ai-fused: 卸载 {name} 失败: errno={} {e}", errno_of(&e));
+    }
+    for _ in 0..20 {
+        if !is_mounted(mp) {
+            eprintln!("ai-fused: 已卸载 {name} ({mp})");
+            return;
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    eprintln!("ai-fused: {name} 2s 内未摘除，改用 lazy umount ({mp})");
+    lazy_umount(mp);
+}
+
+/// 装 SIGTERM/SIGINT/SIGHUP 处理：返回管道读端，写端存进静态变量。
+fn install_shutdown_signals() -> std::io::Result<libc::c_int> {
+    let mut fds = [0 as libc::c_int; 2];
+    if unsafe { libc::pipe(fds.as_mut_ptr()) } != 0 {
+        return Err(std::io::Error::last_os_error());
+    }
+    let (rfd, wfd) = (fds[0], fds[1]);
+    unsafe {
+        let fl = libc::fcntl(wfd, libc::F_GETFL);
+        if fl >= 0 {
+            libc::fcntl(wfd, libc::F_SETFL, fl | libc::O_NONBLOCK);
+        }
+        libc::signal(libc::SIGTERM, on_shutdown_signal as libc::sighandler_t);
+        libc::signal(libc::SIGINT, on_shutdown_signal as libc::sighandler_t);
+        libc::signal(libc::SIGHUP, on_shutdown_signal as libc::sighandler_t);
+    }
+    SIGNAL_FD.store(wfd, std::sync::atomic::Ordering::Relaxed);
+    Ok(rfd)
+}
+
 fn main() {
     let args: Vec<String> = std::env::args().collect();
     let mountpoint = args.get(1).cloned().unwrap_or_else(|| "/ai".to_string());
     if let Err(e) = std::fs::create_dir_all(&mountpoint) {
-        eprintln!("ai-fused: 无法创建挂载点 {mountpoint}: {e}");
+        eprintln!(
+            "ai-fused: 无法创建挂载点 {mountpoint}: errno={} {e}",
+            errno_of(&e)
+        );
         std::process::exit(1);
     }
+
+    // 信号管道必须在挂载之前就位：挂了再装会漏掉启动窗口里的 SIGTERM
+    let shutdown_rfd = match install_shutdown_signals() {
+        Ok(fd) => fd,
+        Err(e) => {
+            eprintln!("ai-fused: 安装信号处理失败: errno={} {e}", errno_of(&e));
+            std::process::exit(1);
+        }
+    };
+
     let options = vec![
         MountOption::FSName("ai-fused".to_string()),
         MountOption::Subtype("ai".to_string()),
@@ -862,24 +958,103 @@ fn main() {
         MountOption::NoSuid,
         MountOption::DefaultPermissions,
     ];
+
+    // 顺序固定：先 /ai，成功后再 /work。反过来 /work 的 janitor 会去读 /ai/tasks。
     eprintln!("ai-fused: mounting /ai/* at {mountpoint}");
     let work = workfs::new_shared(fsmeta::work_root());
-    {
-        let w = work.clone();
-        std::thread::spawn(move || {
-            std::thread::sleep(Duration::from_secs(1));
-            if let Err(e) = workfs::mount(w, "/work") {
-                eprintln!("ai-fused: /work 挂载失败: {e}");
-            }
-        });
-    }
+    let fs = AiFs {
+        last_reply: Mutex::new(None),
+        work: work.clone(),
+    };
+    let mut ai_session = match fuser::Session::new(fs, &mountpoint, &options) {
+        Ok(s) => s,
+        Err(e) => {
+            eprintln!(
+                "ai-fused: 挂载 {mountpoint} 失败: errno={} {e}",
+                errno_of(&e)
+            );
+            std::process::exit(1);
+        }
+    };
+    eprintln!("ai-fused: mounted /ai at {mountpoint}");
+    let mut ai_unmount_waiter = ai_session.unmount_callable();
+    let mut ai_unmount_main = ai_session.unmount_callable();
+
+    let (work_thread, mut work_unmount_waiter) = match workfs::mount_session(work.clone(), "/work") {
+        Ok(v) => v,
+        Err(e) => {
+            // 回滚：/ai 已经挂上，不能留半挂载
+            eprintln!(
+                "ai-fused: 挂载 /work 失败: errno={} {e}；回滚卸载 {mountpoint}",
+                errno_of(&e)
+            );
+            unmount_one("/ai", &mountpoint, &mut ai_unmount_main);
+            std::process::exit(1);
+        }
+    };
+    eprintln!("ai-fused: mounted /work");
     {
         let w = work.clone();
         std::thread::spawn(move || workfs::janitor(w, std::path::PathBuf::from("/ai/tasks")));
     }
-    let fs = AiFs { last_reply: Mutex::new(None), work };
-    if let Err(e) = fuser::mount2(fs, &mountpoint, &options) {
-        eprintln!("ai-fused: 挂载失败: {e}");
-        std::process::exit(1);
+
+    // 等待信号的线程：唯一负责「先 /work 后 /ai」的优雅卸载
+    let (done_tx, done_rx) = std::sync::mpsc::channel::<()>();
+    let shutdown_seen = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    {
+        let mp = mountpoint.clone();
+        let seen = shutdown_seen.clone();
+        std::thread::spawn(move || {
+            let mut buf = [0u8; 1];
+            loop {
+                let n = unsafe {
+                    libc::read(shutdown_rfd, buf.as_mut_ptr() as *mut libc::c_void, 1)
+                };
+                if n >= 0 {
+                    break;
+                }
+                let e = std::io::Error::last_os_error();
+                if e.kind() == std::io::ErrorKind::Interrupted {
+                    continue;
+                }
+                eprintln!("ai-fused: 信号管道读取失败: errno={} {e}", errno_of(&e));
+                break;
+            }
+            seen.store(true, std::sync::atomic::Ordering::SeqCst);
+            eprintln!(
+                "ai-fused: 收到信号 {}，开始优雅卸载（顺序 /work → /ai）",
+                buf[0] as i32
+            );
+            let t0 = std::time::Instant::now();
+            unmount_one("/work", "/work", &mut work_unmount_waiter);
+            unmount_one("/ai", &mp, &mut ai_unmount_waiter);
+            eprintln!("ai-fused: 优雅卸载完成，用时 {:?}", t0.elapsed());
+            let _ = done_tx.send(());
+        });
     }
+
+    let run_res = ai_session.run();
+    // 信号路径要等卸载线程按 /work → /ai 顺序做完再走，避免日志与退出顺序错乱
+    if shutdown_seen.load(std::sync::atomic::Ordering::SeqCst) {
+        let _ = done_rx.recv_timeout(Duration::from_secs(5));
+    }
+    let ok = match &run_res {
+        Ok(()) => true,
+        Err(e) => {
+            eprintln!("ai-fused: /ai 会话异常退出: errno={} {e}", errno_of(e));
+            false
+        }
+    };
+    // 兜底：正常路径上面已按顺序卸完，这里只处理异常退出
+    let _ = work_thread.join();
+    if is_mounted("/work") {
+        eprintln!("ai-fused: 退出前 /work 仍在挂载，兜底卸载");
+        lazy_umount("/work");
+    }
+    if is_mounted(&mountpoint) {
+        eprintln!("ai-fused: 退出前 {mountpoint} 仍在挂载，兜底卸载");
+        lazy_umount(&mountpoint);
+    }
+    eprintln!("ai-fused: 退出（exit={}）", if ok { 0 } else { 1 });
+    std::process::exit(if ok { 0 } else { 1 });
 }

@@ -15,6 +15,12 @@ ExecStartPre=-/bin/umount -l /work
 ExecStartPre=-/bin/umount -l /ai
 ExecStartPre=/bin/mkdir -p /ai /work /var/lib/ai-host/work /var/lib/ai-host/audit
 ExecStart=/usr/local/bin/ai-fused /ai
+# ai-fused 自己会在 SIGTERM 时按 /work → /ai 顺序卸载（见 main.rs），
+# ExecStop 只是兜底：万一二进制没来得及卸干净，这里保证不留死挂载。
+KillSignal=SIGTERM
+TimeoutStopSec=20
+ExecStop=-/bin/umount -l /work
+ExecStop=-/bin/umount -l /ai
 Restart=on-failure
 RestartSec=2
 # 注意：这里绝对不能开 PrivateTmp / PrivateMounts / ProtectSystem=strict 之类
