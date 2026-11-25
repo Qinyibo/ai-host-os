@@ -7,6 +7,7 @@
 //   - evict 前原子落盘 storageState（tmp+rename）；restore 可把 cookie 会话恢复
 //   - 任何失败写审计 /var/lib/ai-host/audit/events.jsonl
 import { spawn } from "node:child_process";
+import net from "node:net";
 import http from "node:http";
 import fs from "node:fs";
 import path from "node:path";
@@ -203,6 +204,88 @@ async function connectCdp() {
   log("chromium ready", version.Browser);
 }
 
+// ---------- 人工验证（challenge）自动检测 ----------
+// v1 只做规则：AX/文本关键词 + 常见 captcha DOM 特征。
+// 检测到就由浏览器任务自己向 workspaced 发 request_handoff（不是外部脚本代发）。
+const CHALLENGE_TEXT = [/\u9a8c\u8bc1/, /\u4eba\u673a/, /verify you are human/i, /\u6ed1\u52a8\u9a8c\u8bc1/, /captcha/i];
+
+function wsCall(obj, timeoutMs = 5000) {
+  return new Promise((resolve) => {
+    const sock = net.connect("/run/ai-host/workspaced.sock");
+    let buf = "";
+    const done = (v) => { try { sock.destroy(); } catch {} resolve(v); };
+    const timer = setTimeout(() => done(buf), timeoutMs);
+    sock.on("connect", () => sock.write(JSON.stringify(obj) + "\n"));
+    sock.on("data", (d) => { buf += d; });
+    sock.on("end", () => { clearTimeout(timer); done(buf); });
+    sock.on("error", () => { clearTimeout(timer); done(""); });
+  });
+}
+
+async function evalInSpace(s, expr) {
+  let sid = s.sessionId;
+  if (!sid) {
+    sid = (await send("Target.attachToTarget", { targetId: s.targetId, flatten: true })).sessionId;
+    s.sessionId = sid;
+  }
+  await send("Page.enable", {}, sid).catch(() => {});
+  const r = await send("Runtime.evaluate", { expression: expr, returnByValue: true }, sid);
+  return r?.result?.value ?? "";
+}
+
+async function waitReady(s, timeoutMs = 8000) {
+  const t0 = Date.now();
+  while (Date.now() - t0 < timeoutMs) {
+    try {
+      const st = await evalInSpace(s, "document.readyState");
+      if (st === "complete" || st === "interactive") return true;
+    } catch {}
+    await new Promise((r) => setTimeout(r, 250));
+  }
+  return false;
+}
+
+const CHALLENGE_PROBE = `(() => {
+  const t = document.body ? (document.body.innerText || "").slice(0, 4000) : "";
+  const iframes = [...document.querySelectorAll("iframe")].map((f) => f.src || "").filter((u) => /recaptcha|hcaptcha|turnstile|geetest/i.test(u));
+  const nodes = [...document.querySelectorAll("[id*=captcha],[class*=captcha],[id*=verify],[data-captcha],button")].slice(0, 40)
+    .map((e) => ((e.id || "") + " " + (e.className || "") + " " + (e.innerText || "")).trim()).filter(Boolean);
+  return JSON.stringify({ text: t, iframes, nodes });
+})()`;
+
+async function detectChallenge(space_id, s) {
+  try {
+    await waitReady(s);
+    const raw = await evalInSpace(s, CHALLENGE_PROBE);
+    if (!raw) return null;
+    const doc = JSON.parse(raw);
+    const evidence = [];
+    let kind = null;
+    for (const re of CHALLENGE_TEXT) {
+      if (doc.text && re.test(doc.text)) { kind = "text"; evidence.push(`text:${re}`); break; }
+    }
+    for (const e of doc.nodes || []) {
+      if (evidence.length) break;
+      if (CHALLENGE_TEXT.some((re) => re.test(e))) { kind = "dom"; evidence.push(`dom:${e.slice(0, 80)}`); }
+    }
+    if (!kind && (doc.iframes || []).length) { kind = "iframe"; evidence.push(...doc.iframes.slice(0, 3)); }
+    if (!kind) return null;
+    const host = (() => { try { return new URL(s.url).hostname; } catch { return ""; } })();
+    audit("challenge_detected", { space_id, kind, evidence: evidence.slice(0, 3), tab_origin: host });
+    if (s.owner_task_id) {
+      const reply = await wsCall({
+        op: "task_ctl", task_id: s.owner_task_id, action: "request_handoff",
+        actor: "ai", tab_origin: host, reason: "captcha",
+      });
+      audit("challenge.handoff_requested", { space_id, task_id: s.owner_task_id, reply: String(reply).slice(0, 200) });
+    }
+    return { kind, evidence };
+  } catch (e) {
+    audit("challenge.detect_failed", { space_id, error: e.message });
+    return null;
+  }
+}
+
 const MAIN_JAR = path.join(STATE, "main-profile.json");
 function readMainJar() {
   try { return JSON.parse(fs.readFileSync(MAIN_JAR, "utf8")).cookies ?? []; } catch { return []; }
@@ -307,10 +390,16 @@ async function handleNewSpace(req) {
     }
   }
 
+  let challenge = null;
+  let navSessionId = null;
   if (url && url !== "about:blank") {
-    send("Target.attachToTarget", { targetId, flatten: true })
-      .then(({ sessionId }) => send("Page.navigate", { url }, sessionId))
-      .catch((e) => audit("space.navigate_failed", { space_id, url, error: e.message }));
+    try {
+      const r = await send("Target.attachToTarget", { targetId, flatten: true });
+      navSessionId = r.sessionId;
+      await send("Page.navigate", { url }, navSessionId);
+    } catch (e) {
+      audit("space.navigate_failed", { space_id, url, error: e.message });
+    }
   }
   spaces.set(space_id, {
     lease_id, browserContextId, targetId, url,
@@ -320,6 +409,11 @@ async function handleNewSpace(req) {
   });
   flush();
   audit("space.created", { space_id, url, mode: req.mode ?? "headless", profile: req.profile ?? "isolated", cloned: injected });
+  if (url && url !== "about:blank") {
+    const s2 = spaces.get(space_id);
+    if (s2 && !s2.sessionId && navSessionId) s2.sessionId = navSessionId;
+    challenge = await detectChallenge(space_id, s2);
+  }
   const reply = {
     ok: true, space_id, lease_id, mode: req.mode ?? "headless",
     created_at: now(), lease_expires_at: now() + 60,
@@ -330,6 +424,7 @@ async function handleNewSpace(req) {
     queued_ms: gate.queued_ms ?? 0,
     domain: host || null,
     lru_evicted: lru ? lru.space_id : null,
+    challenge: challenge ? challenge.kind : null,
   };
   if (memoKey) {
     REQUEST_MEMO.set(memoKey, reply);
@@ -485,20 +580,23 @@ async function loop() {
       try { req = JSON.parse(fs.readFileSync(proc, "utf8")); }
       catch { fs.unlinkSync(proc); continue; }
       const rid = req.request_id ?? makeId("req_");
-      try {
-        let reply;
-        if (req.kind === "new_space") reply = await handleNewSpace({ ...req, request_id: rid });
-        else if (req.kind === "ctl") reply = await handleCtl(req.space_id, req);
-        else reply = { ok: false, error: "UNKNOWN_KIND" };
-        // 回执带 nonce：调用方据此确认"这条回执是我的"，避免读到上一轮的旧回执
-        if (req._nonce) reply._nonce = req._nonce;
-        writeJsonAtomic(path.join(QUEUE, "replies", `${rid}.json`), reply);
-      } catch (e) {
-        log("request failed", e.message);
-        audit("request.failed", { kind: req.kind, space_id: req.space_id, error: e.message });
-        writeJsonAtomic(path.join(QUEUE, "replies", `${rid}.json`), { ok: false, error: e.message });
-      }
-      try { fs.unlinkSync(proc); } catch { /* ignore */ }
+      // 并发处理：同域排队中的 new_space 会等名额，如果把 evict 排在它后面就会被饿死
+      void (async () => {
+        try {
+          let reply;
+          if (req.kind === "new_space") reply = await handleNewSpace({ ...req, request_id: rid });
+          else if (req.kind === "ctl") reply = await handleCtl(req.space_id, req);
+          else reply = { ok: false, error: "UNKNOWN_KIND" };
+          // 回执带 nonce：调用方据此确认"这条回执是我的"，避免读到上一轮的旧回执
+          if (req._nonce) reply._nonce = req._nonce;
+          writeJsonAtomic(path.join(QUEUE, "replies", `${rid}.json`), reply);
+        } catch (e) {
+          log("request failed", e.message);
+          audit("request.failed", { kind: req.kind, space_id: req.space_id, error: e.message });
+          writeJsonAtomic(path.join(QUEUE, "replies", `${rid}.json`), { ok: false, error: e.message });
+        }
+        try { fs.unlinkSync(proc); } catch { /* ignore */ }
+      })();
     }
     await new Promise((r) => setTimeout(r, POLL_MS));
   }

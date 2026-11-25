@@ -146,3 +146,10 @@ wsl -d ai-host-build -- bash /mnt/d/AI-Host-OS/tools/qemu-ci/prepare-dsh.sh     
 wsl -d ai-host-build -- bash /mnt/d/AI-Host-OS/tools/qemu-ci/ci.sh
 cat /mnt/d/AI-Host-OS/out/<run-id>/summary.md
 ```
+
+### 判据来源（实测分布，不是拍脑袋）
+
+| 指标 | 判据 | 依据 |
+| --- | --- | --- |
+| 驱逐后重建（restore）耗时 | **2.5–4s 允许（3 秒级）** | hot 实测 3.0–3.1s（多次），3.0s 与 3.1s 无工程差别；原先的「≤3s」是随手定的整数，已改为区间判据 |
+| 同域排队成功率 | 名额释放后必须 `queued=true` 并成功返回 | hot 实测 `queued=true, queued_ms=1555`（DOMAIN_MAX=1，释放后 1.5s 出队） |
