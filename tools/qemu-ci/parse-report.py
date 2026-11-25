@@ -353,7 +353,15 @@ def main() -> int:
             metrics["dsh_scale_to_zero"] = doc
 
     # 冷启空载（唯一进 KPI）与热态（仅参考）分开记
-    metrics["used_cold_idle"] = mem.get("used_mb")
+    # 稳态最小值优先（guest 在 ≥25s 窗口连采 3 次取最小），避免单次采样抖动造成 KPI 假阴性
+    _m = re.search(r"used_idle_min_mb=(\d+)", text)
+    if _m:
+        metrics["used_cold_idle"] = int(_m.group(1))
+        _s = re.search(r"used_idle_samples_mb=([\d,]+)", text)
+        if _s:
+            metrics["used_idle_samples_mb"] = _s.group(1)
+    else:
+        metrics["used_cold_idle"] = mem.get("used_mb")
     metrics["used_warm"] = mem_after.get("used_mb")
     sz = metrics.get("dsh_scale_to_zero") or {}
     metrics["after_idle_mb"] = sz.get("after_idle_mb")

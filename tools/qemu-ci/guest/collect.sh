@@ -55,11 +55,21 @@ for _ in $(seq 1 50); do
   sleep 0.2
 done
 sleep 1
+# 稳态采样：等到开机 ≥25s，再连采 3 次取最小值。
+# 原因：15s 时偶发还有后台任务（dsh 启动、udev 收尾），单次采样会在 267~290 之间跳，
+# 导致 KPI 断言假阴性。取"稳定窗口内最小值"才是真实空载。
+while [ "$(cut -d. -f1 /proc/uptime)" -lt 25 ]; do sleep 1; done
+_m1=$(free -m | awk '/^Mem:/{print $3}'); sleep 2
+_m2=$(free -m | awk '/^Mem:/{print $3}'); sleep 2
+_m3=$(free -m | awk '/^Mem:/{print $3}')
+USED_MIN=$(( _m1 < _m2 ? (_m1 < _m3 ? _m1 : _m3) : (_m2 < _m3 ? _m2 : _m3) ))
 hr; echo "## free -m (idle, udev 已 settle)"
 free -m 2>&1 || true
+echo "used_idle_samples_mb=$_m1,$_m2,$_m3"
+echo "used_idle_min_mb=$USED_MIN"
 echo "udev_workers_at_idle=$(pgrep -c 'udev-worker' 2>/dev/null || echo 0)"
 # 唯一可比的冷启空载基线：后面所有内存断言都以它为准
-USED_COLD_IDLE=$(free -m | awk '/^Mem:/{print $3}')
+USED_COLD_IDLE=$USED_MIN
 export USED_COLD_IDLE
 
 hr; echo "## systemd-analyze"
