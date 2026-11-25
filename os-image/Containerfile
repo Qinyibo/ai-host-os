@@ -111,6 +111,9 @@ RUN set -eux; \
     find /usr/share/man -mindepth 1 -maxdepth 1 -exec rm -rf {} + 2>/dev/null || true; \
     find /usr/share/locale -mindepth 1 -maxdepth 1 ! -name 'en*' ! -name 'zh*' -exec rm -rf {} +; \
     rm -f /var/cache/apt/archives/*.deb; \
-    : > /etc/machine-id
+    : > /etc/machine-id; \
+    # 预生成 ld.so.cache：否则镜像首启时 ldconfig.service 要花 ~1s 重建，
+    # 把冷启 KPI 从 ~2.3s 顶到 5s 附近（实测 boot-1=5.01s vs 其余 2.28-2.40s）
+    ldconfig
 
 CMD ["/usr/lib/systemd/systemd"]

@@ -96,19 +96,8 @@ if [ "$MEMDIST" = "1" ]; then
   echo "module_count=$(lsmod 2>/dev/null | tail -n +2 | wc -l)"
   echo "btrfs_mounted=$(mount -t btrfs 2>/dev/null | wc -l)"
   echo "btrfs_subvols=$(btrfs subvolume list /var/lib/ai-host 2>/dev/null | awk '{print $NF}' | sort | tr '\n' ',' | sed 's/,$//')"
-echo "btrfs_metadata_ratio=$(btrfs filesystem usage /var/lib/ai-host 2>/dev/null | awk -F: '/Metadata ratio/{gsub(/ /,"",$2);print $2}' | head -1)"
-echo "qgroup_mode=$(cat /var/lib/ai-host/.qgroup_mode 2>/dev/null || echo 1)"
-
-hr; echo "## 快照保留策略（打 6 个应只剩 5，且出现 prune 审计）"
-if [ -d /work/t900 ] && [ -r /ai/fs/snapshot ]; then
-  for _i in 1 2 3 4 5 6; do echo '{"task_id":"t900"}' > /ai/fs/snapshot 2>/dev/null; done
-  _tot=$(/opt/node/bin/node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{try{console.log(JSON.parse(s).total||0)}catch{console.log(-1)}})' < /ai/fs/snapshots 2>/dev/null)
-  _exc=$(/opt/node/bin/node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{try{const j=JSON.parse(s);console.log(j.snapshots.reduce((a,b)=>a+(b.exclusive_kb||0),0))}catch{console.log(-1)}})' < /ai/fs/snapshots 2>/dev/null)
-  echo "snapshot_total=${_tot:-1}"
-  echo "snapshot_exclusive_kb_sum=${_exc:-0}"
-  echo "snapshot_prune_audit=$(grep -c 'snapshot.pruned' /var/lib/ai-host/audit/events.jsonl 2>/dev/null || echo 0)"
-  echo "snapshot_backend=$(cat /ai/fs/snapshots 2>/dev/null | grep -o '"backend":"[a-z]*"' | head -1)"
-fi
+  echo "btrfs_metadata_ratio=$(btrfs filesystem usage /var/lib/ai-host 2>/dev/null | awk -F: '/Metadata ratio/{gsub(/ /,"",$2);print $2}' | head -1)"
+  echo "qgroup_mode=$(cat /var/lib/ai-host/.qgroup_mode 2>/dev/null || echo 1)"
   if mount | grep -Eq 'on / .*noatime'; then echo "root_noatime=yes"; else echo "root_noatime=no"; fi
   echo "grubenv=$(grub-editenv /boot/efi/boot/grub/grubenv list 2>/dev/null | tr '\n' ' ')"
   echo "boot_slot=$(grep -o 'ai_slot=[AB]' /proc/cmdline 2>/dev/null | head -1 | cut -d= -f2)"
@@ -317,6 +306,17 @@ echo "module_count=$(lsmod 2>/dev/null | tail -n +2 | wc -l)"
 echo "btrfs_mounted=$(mount -t btrfs 2>/dev/null | wc -l)"
 echo "btrfs_subvols=$(btrfs subvolume list /var/lib/ai-host 2>/dev/null | awk '{print $NF}' | sort | tr '\n' ',' | sed 's/,$//')"
 echo "btrfs_metadata_ratio=$(btrfs filesystem usage /var/lib/ai-host 2>/dev/null | awk -F: '/Metadata ratio/{gsub(/ /,"",$2);print $2}' | head -1)"
+
+hr; echo "## 快照保留策略（打 6 个应只剩 5，且出现 prune 审计）"
+if [ -d /work/t900 ] && [ -r /ai/fs/snapshot ]; then
+  for _i in 1 2 3 4 5 6; do echo '{"task_id":"t900"}' > /ai/fs/snapshot 2>/dev/null; done
+  _tot=$(/opt/node/bin/node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{try{console.log(JSON.parse(s).total||0)}catch{console.log(-1)}})' < /ai/fs/snapshots 2>/dev/null)
+  _exc=$(/opt/node/bin/node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{try{const j=JSON.parse(s);console.log(j.snapshots.reduce((a,b)=>a+(b.exclusive_kb||0),0))}catch{console.log(-1)}})' < /ai/fs/snapshots 2>/dev/null)
+  echo "snapshot_total=${_tot:-1}"
+  echo "snapshot_exclusive_kb_sum=${_exc:-0}"
+  echo "snapshot_prune_audit=$(grep -c 'snapshot.pruned' /var/lib/ai-host/audit/events.jsonl 2>/dev/null || echo 0)"
+  echo "snapshot_backend=$(cat /ai/fs/snapshots 2>/dev/null | grep -o '"backend":"[a-z]*"' | head -1)"
+fi
 echo "qgroup_mode=$(cat /var/lib/ai-host/.qgroup_mode 2>/dev/null || echo 1)"
 
 DSH_BIN=/opt/dsh/node_modules/.bin/dsh
