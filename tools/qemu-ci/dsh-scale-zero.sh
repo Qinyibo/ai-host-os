@@ -48,6 +48,11 @@ EOF
     [ "$s" != "active" ] && break
     sleep 1
   done
+  # 每个循环结束先 drop caches 再采 used：btrfs 元数据/page cache 会跨循环累积，
+  # 不 drop 的话「3 循环无增长」量到的其实是缓存增长，不是泄漏（实测 btrfs 下 +17MB）。
+  sync
+  echo 3 >/proc/sys/vm/drop_caches 2>/dev/null || true
+  sleep 1
   after=$(mem_used)
   cycles+=("{\"cycle\":$i,\"after_idle_mb\":$after,\"dsh_processes\":$c}")
 done
