@@ -5,8 +5,11 @@ REPO=/mnt/d/AI-Host-OS
 HITS=""
 scan() {
   local f="$1"
-  grep -HnE 'Read-Host|(^|[[:space:]])pause([[:space:]]|$)|read -p|input\(|prompt\(' "$f" 2>/dev/null \
-    | grep -v 'check-unattended.sh' >>"$TMP" || true
+  # `pause` 只算「独立命令」（行首或 ; 之后），并且排除注释行——
+  # 任务六态里的 ctl 动作叫 pause/resume，出现在注释与 for 列表里不是交互等待。
+  grep -HnE 'Read-Host|read -p|input\(|prompt\(|^[[:space:]]*pause([[:space:]]|$)|;[[:space:]]*pause([[:space:]]|$)' "$f" 2>/dev/null \
+    | grep -v 'check-unattended.sh' \
+    | grep -vE '^[^:]+:[0-9]+:[[:space:]]*#' >>"$TMP" || true
 }
 TMP=$(mktemp)
 for f in "$REPO"/tools/qemu-ci/*.sh "$REPO"/tools/qemu-ci/*.py \
