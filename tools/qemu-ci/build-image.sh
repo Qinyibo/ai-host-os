@@ -146,6 +146,7 @@ else
       "$KPKG" "$MODPKG" \
       systemd-boot-efi initramfs-tools systemd-zram-generator \
       systemd-sysv udev dbus kmod iproute2 procps ca-certificates tzdata netbase \
+      btrfs-progs \
       curl dnsutils libc-bin \
       nodejs grub-efi-amd64-bin grub-common openssh-server \
       >>/tmp/chroot-apt.log 2>&1 || { tail -20 /tmp/chroot-apt.log; exit 1; }
@@ -224,6 +225,7 @@ cp -r "$REPO/services/dsh-plugins/mock-provider" "$CTX/mock-provider"
 cp -r "$REPO/services/browser-pool" "$CTX/browser-pool"
 cp -r "$REPO/services/workspaced" "$CTX/workspaced"
 cp "$REPO/os-image/bin/boot-health.sh" "$CTX/boot-health.sh"
+cp "$REPO/os-image/bin/ai-data-init.sh" "$CTX/ai-data-init.sh"
 cp -r "$REPO/tools/qemu-ci/browser-spike" "$CTX/browser-spike"
 cp "$REPO/tools/qemu-ci/net-probe.sh" "$CTX/net-probe.sh"
 cp "$REPO/tools/qemu-ci/dsh-scale-zero.sh" "$CTX/dsh-scale-zero.sh"

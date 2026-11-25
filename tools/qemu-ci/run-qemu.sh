@@ -40,6 +40,14 @@ if [ -w /dev/kvm ]; then
   BOOT_TIMEOUT="${BOOT_TIMEOUT_KVM:-600}"
 fi
 
+# D 阶段：btrfs 数据卷（独立第二块盘，root 保持 ext4）
+# 每次起 VM 都是**全新空盘**：上一轮的 /var/lib/ai-host、快照、qgroup 用量不能带进来，
+# 否则「快照增量≈0」「qgroup ENOSPC」这类断言会假失败。
+DATA_IMG="${DATA_IMG:-$STATE/data.img}"
+rm -f "$DATA_IMG"
+truncate -s "${DATA_IMG_SIZE:-8G}" "$DATA_IMG"
+log "数据盘：$DATA_IMG（全新稀疏 $(du -h --apparent-size "$DATA_IMG" | cut -f1)）"
+
 SERIAL="$STATE/serial.log"
 QMP="$STATE/qmp.sock"
 : >"$SERIAL"
@@ -54,6 +62,7 @@ QEMU_CMD=(
   -drive "if=pflash,format=raw,unit=0,readonly=on,file=$OVMF_CODE"
   -drive "if=pflash,format=raw,unit=1,file=$STATE/OVMF_VARS.fd"
   -drive "file=$OVERLAY,if=virtio,format=qcow2,cache=writeback"
+  -drive "file=$DATA_IMG,if=virtio,format=raw,cache=writeback"
   -device virtio-vga
   -device virtio-rng-pci
   -netdev user,id=net0

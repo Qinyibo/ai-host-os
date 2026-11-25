@@ -1,0 +1,77 @@
+#!/bin/bash
+# ai-data-init.sh —— 数据卷初始化与挂载（D 阶段：btrfs 只做数据盘，root 保持 ext4）
+#
+# 布局（全部来自独立数据盘，QEMU 里是 /dev/vdb，真机是第二块盘/分区）：
+#   @state     -> /var/lib/ai-host        （索引/审计/浏览器状态/快照）
+#   @work      -> /var/lib/ai-host/work   （FUSE /work 的 backend；/work 本身是 FUSE 挂载点）
+#   @artifacts -> /artifacts              （内容寻址 CAS）
+#
+# 挂载参数固定 noatime,compress=zstd:1,space_cache=v2；qgroup 上限 @work 2G、@artifacts 4G。
+# 没有数据盘时**不阻塞开机**（老机器/单盘场景仍然能起，只是没有 btrfs 能力）。
+set -uo pipefail
+
+DEV="${AI_DATA_DEV:-/dev/vdb}"
+OPTS="noatime,compress=zstd:1,space_cache=v2"
+STATE=/var/lib/ai-host
+WORK=$STATE/work
+ART=/artifacts
+TMP=/mnt/ai-data
+DATA_LABEL=AIHOSTDATA
+
+log() { echo "ai-data: $*"; }
+
+[ -b "$DEV" ] || { log "没有数据盘 $DEV，跳过（root 保持 ext4 单盘模式）"; exit 0; }
+command -v mkfs.btrfs >/dev/null 2>&1 || { log "缺少 btrfs-progs，跳过"; exit 0; }
+modprobe btrfs 2>/dev/null || true
+
+# 已有挂载就别重复挂（重复调用是幂等的）
+if mountpoint -q "$STATE" 2>/dev/null && mount -t btrfs | grep -q " on $STATE "; then
+  log "数据卷已挂载，跳过"
+  exit 0
+fi
+
+if ! blkid -p -o value -s TYPE "$DEV" 2>/dev/null | grep -q btrfs; then
+  log "首次使用，格式化 $DEV（btrfs）"
+  mkfs.btrfs -f -L "$DATA_LABEL" "$DEV" >/dev/null || { log "mkfs.btrfs 失败"; exit 1; }
+fi
+
+mkdir -p "$TMP"
+mount -o "$OPTS" "$DEV" "$TMP" || { log "顶层挂载失败"; exit 1; }
+
+# 子卷（幂等）
+for sv in @state @work @artifacts; do
+  if [ ! -d "$TMP/$sv" ]; then
+    btrfs subvolume create "$TMP/$sv" >/dev/null || { log "创建子卷 $sv 失败"; umount "$TMP"; exit 1; }
+    log "创建子卷 $sv"
+  fi
+done
+
+# 首次挂载时把根分区上的既有状态搬进子卷（保住索引/审计/浏览器状态）
+seed() { # $1=source dir  $2=dest subvol dir
+  local src="$1" dst="$2"
+  [ -d "$src" ] || return 0
+  if [ -z "$(ls -A "$dst" 2>/dev/null)" ] && [ -n "$(ls -A "$src" 2>/dev/null)" ]; then
+    log "迁移既有内容 $src -> $dst"
+    cp -a "$src/." "$dst/" 2>/dev/null || true
+  fi
+}
+seed "$STATE" "$TMP/@state"
+seed "$WORK" "$TMP/@work"
+seed "$ART" "$TMP/@artifacts"
+
+umount "$TMP" || { log "顶层卸载失败"; exit 1; }
+
+mkdir -p "$STATE" "$WORK" "$ART"
+mount -o "$OPTS,subvol=@state" "$DEV" "$STATE" || { log "@state 挂载失败"; exit 1; }
+mount -o "$OPTS,subvol=@work" "$DEV" "$WORK" || { log "@work 挂载失败"; exit 1; }
+mount -o "$OPTS,subvol=@artifacts" "$DEV" "$ART" || { log "@artifacts 挂载失败"; exit 1; }
+
+# qgroup：先开配额统计，再设上限（失败只告警，不阻塞开机）
+btrfs quota enable "$STATE" >/dev/null 2>&1 || true
+btrfs qgroup limit 2G "$WORK" >/dev/null 2>&1 || log "qgroup @work 2G 设置失败（继续）"
+btrfs qgroup limit 4G "$ART" >/dev/null 2>&1 || log "qgroup @artifacts 4G 设置失败（继续）"
+
+mkdir -p "$WORK" "$STATE/index/spool" "$STATE/snapshots" "$ART"
+log "就绪：$(mount | grep -c " on $STATE\| on $WORK\| on $ART ") 个挂载点"
+mount | grep " on $STATE \| on $WORK \| on $ART " | sed 's/^/ai-data:   /'
+exit 0

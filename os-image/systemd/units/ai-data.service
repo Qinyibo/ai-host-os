@@ -1,0 +1,20 @@
+[Unit]
+Description=AI Host OS 数据卷（btrfs 子卷：@state / @work / @artifacts）
+Documentation=https://github.com/ai-host-os/ai-host-os
+# root 保持 ext4；这里只挂独立数据盘。没有数据盘时脚本自己跳过，不阻塞开机。
+DefaultDependencies=no
+After=local-fs-pre.target systemd-udev-settle.service
+Before=ai-fused.service ai-workspaced.socket
+Wants=systemd-udev-settle.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/local/bin/ai-data-init.sh
+TimeoutStartSec=120
+StandardOutput=journal+console
+# 挂载必须在主命名空间可见，禁止 PrivateMounts
+NoNewPrivileges=yes
+
+[Install]
+WantedBy=multi-user.target

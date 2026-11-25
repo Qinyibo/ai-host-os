@@ -27,11 +27,15 @@ start_vm() {
   cp -f /usr/share/OVMF/OVMF_VARS_4M.fd "$STATE/OVMF_VARS.fd"
   rm -f "$STATE/disk.qcow2"
   qemu-img create -q -f qcow2 -F raw -b "$HOT_IMG" "$STATE/disk.qcow2"
-  nohup qemu-system-x86_64 \
+  # D 阶段：btrfs 数据盘；每次起 VM 重建，保证验收可重复（要持久请用 DATA_KEEP=1）
+  if [ "${DATA_KEEP:-0}" != "1" ]; then rm -f "$STATE/data.img"; fi
+  [ -f "$STATE/data.img" ] || truncate -s 8G "$STATE/data.img"
+  setsid nohup qemu-system-x86_64 \
     -machine q35,accel=kvm -cpu host -m 4096 -smp 2 \
     -drive if=pflash,format=raw,unit=0,readonly=on,file=/usr/share/OVMF/OVMF_CODE_4M.fd \
     -drive if=pflash,format=raw,unit=1,file="$STATE/OVMF_VARS.fd" \
     -drive file="$STATE/disk.qcow2",if=virtio,format=qcow2 \
+    -drive file="$STATE/data.img",if=virtio,format=raw \
     -device virtio-vga -device virtio-rng-pci \
     -netdev "user,id=n0,hostfwd=tcp:127.0.0.1:${SSH_PORT}-:22" -device virtio-net-pci,netdev=n0 \
     -chardev "file,id=ser0,path=$STATE/serial.log" -serial chardev:ser0 \

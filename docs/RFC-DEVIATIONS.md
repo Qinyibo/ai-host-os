@@ -182,3 +182,30 @@
 - **现在**：新增 docs/specs/FILE-MANAGEMENT.md 定死四区模型（/ai 接口区、/work/<task> 唯一自由写区、/var/lib/ai-host 状态区、/artifacts 内容寻址区）+ FUSE 层强制配额/深度/命名 + 快照代替复制 + CAS 去重 + 磁盘水位阀门。
 - **偏移**：RFC §3.1 的 ext4 布局在 Phase 3 改为 btrfs subvolume（qgroup 配额、zstd 压缩、O(1) 快照）。
 - **状态**：已定（契约与实现待落，见该文件 §11）
+
+## D15. 新增：桌面 shell = 本地 HTML + Chromium kiosk（不是合成器自绘）
+
+- **RFC**：§2.3/§6 假设桌面由一个自研合成器直接绘制（窗口、面板、看板都在合成器里画）。
+- **实测/权衡**：自研 UI 渲染等于重写浏览器排版引擎；而浏览器池 + CDP 栈已经能用（三态、Cookie 隔离、快照），
+  AI 也天然能改 DOM。合成器只做窗口管理、输入路由、液态指针几何与 DRM 合成。
+- **现在**：**桌面 shell = 本地 HTML/CSS/JS 单页，跑在 Chromium kiosk**；零 UI 框架（无 React/Vue/构建链）。
+  落地形态选 **本地只读 HTTP（127.0.0.1 随机端口 + 每次启动生成的 token，0600 文件传递）**，
+  由 ai-fused 进程内提供静态服务、只暴露 `/usr/share/ai-host/ui/` 白名单；不用 `file://` + preload：
+  file:// 的 origin 是 opaque，CSP 语义受限，preload 又多一个 Chromium 侧可注入面。
+- **代价（已登记）**：内存 +30MB 级（页面 + 渲染进程，计入 ai-ui.slice）；启动多几百 ms（首屏必须有静态骨架）；
+  必须做 CSP 与本地资源隔离（禁外部资源/eval/远程字体）。
+- **证据**：`docs/specs/DESKTOP-UI.md`（v1 九节规范，§5 决策与二选一评估）
+- **状态**：已定（实现待排期）
+
+## D16. 新增：btrfs 只用于数据卷，root 保持 ext4
+
+- **RFC**：§3.1 建议根分区用 btrfs（qgroup 配额、zstd 压缩、subvolume 快照）。
+- **理由（拍板）**：root 切 btrfs 会把 **GRUB + A/B 槽回滚链** 一起拖进重验。
+  当前最硬的稳定性保证是「坏槽自动回落到好槽」（实测 `B,B,A` + grubenv 收口），
+  不拿它换压缩率。
+- **现在**：root 保持 **ext4 + GRUB A/B**；btrfs 只做**独立数据盘**（QEMU 第二块稀疏盘 8GB），
+  子卷 `@state`→`/var/lib/ai-host`、`@work`→`/var/lib/ai-host/work`（FUSE /work 闸门覆盖在其上）、
+  `@artifacts`→`/artifacts`；挂载参数 `noatime,compress=zstd:1,space_cache=v2`；
+  qgroup 上限 `@work` 2GB / `@artifacts` 4GB，水位仍按 80% 只读 / 90% 停任务。
+- **不做**：root 切 btrfs、Phase 3 合成器、远程访问。
+- **状态**：已定（本轮实现）
