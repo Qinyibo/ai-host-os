@@ -2,10 +2,34 @@
   "power_mode": "ambient",
   "active_tasks": 4,
   "waiting_approval": 1,
-  "browser_spaces": {"active": 4, "frozen": 8, "ram_mb": 412},
+  "browser_spaces": {
+    "active": 4,
+    "frozen": 8,
+    "ram_mb": 412
+  },
   "headline": [
-    {"id": "t01", "label": "COMPETITOR_PRICE_SCAN", "step": "3/5", "elapsed_s": 42, "state": "running"},
-    {"id": "t02", "label": "GITHUB_PR_TRIAGE", "step": "2/2", "elapsed_s": 19, "state": "waiting_approval"}
+    {
+      "id": "t01",
+      "label": "COMPETITOR_PRICE_SCAN",
+      "step": "3/5",
+      "elapsed_s": 42,
+      "state": "running"
+    },
+    {
+      "id": "t02",
+      "label": "GITHUB_PR_TRIAGE",
+      "step": "2/2",
+      "elapsed_s": 19,
+      "state": "waiting"
+    }
   ],
-  "updated_at": 1795400200
+  "updated_at": 1795400200,
+  "states": {
+    "waiting": 1,
+    "running": 2,
+    "paused": 0,
+    "manual": 1,
+    "done": 0,
+    "cancelled": 0
+  }
 }

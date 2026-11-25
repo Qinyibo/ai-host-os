@@ -153,6 +153,21 @@ echo '{"task_id":"t900","source_path":"promote_probe.txt"}' > /ai/artifacts/prom
 check "promote 第一次成功"          'grep -q "\"ok\":true" /ai/artifacts/promote'
 echo '{"task_id":"t900","source_path":"promote_probe.txt"}' > /ai/artifacts/promote 2>/dev/null
 check "promote 幂等（dedupe_hit）"  'grep -q "\"dedupe_hit\":true" /ai/artifacts/promote'
+# 任务六态（M1）：建任务 → pause → resume → complete → 终态拒绝
+echo '{"label":"HOT_TASK","prompt":"smoke"}' > /ai/tasks/new 2>/dev/null
+htid=$(node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{try{console.log(JSON.parse(s).task_id||"")}catch{console.log("")}})' < /ai/tasks/new 2>/dev/null)
+check "tasks/new 返回 task_id"       '[ -n "${htid:-}" ]'
+if [ -n "${htid:-}" ]; then
+  echo '{"op":"pause"}' > "/ai/tasks/$htid/ctl" 2>/dev/null
+  check "pause → paused"             'grep -q "\"state\":\"paused\"" /ai/tasks/$htid/ctl 2>/dev/null || grep -q paused /ai/tasks/$htid/status'
+  echo '{"op":"resume"}' > "/ai/tasks/$htid/ctl" 2>/dev/null
+  echo '{"op":"complete"}' > "/ai/tasks/$htid/ctl" 2>/dev/null
+  check "complete → done"            'grep -q "done" /ai/tasks/$htid/status'
+  echo '{"op":"resume"}' > "/ai/tasks/$htid/ctl" 2>/dev/null
+  check "终态非法迁移被拒"            'grep -q "EINVAL" /ai/tasks/$htid/ctl'
+fi
+check "summary 带六态计数"            'grep -q "\"states\"" /ai/tasks/summary'
+check "任务迁移写入审计"              'grep -q "task\." /var/lib/ai-host/audit/events.jsonl'
 check "检测器 fuse-ops 就绪"        '[ -s /var/lib/ai-host/index/fuse-ops.json ]'
 check "cgroup io.stat 可读"         '[ -r /sys/fs/cgroup/ai.slice/ai-core.slice/io.stat ]'
 echo "QUOTA $(cat /ai/fs/quota | tr -d '\n' | cut -c1-200)"

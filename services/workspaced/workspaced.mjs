@@ -1009,6 +1009,80 @@ function promote(req) {
   };
 }
 
+
+// ---------------------------------------------------------------- 任务六态（/ai/tasks/*）
+//
+// 状态机是权威实现：DESKTOP-UI §3 的六态与迁移表。非法迁移一律拒绝 + 审计。
+// 状态落 /var/lib/ai-host/tasks/<id>/state.json（@state 子卷）。
+const TASKS_DIR = process.env.AI_TASKS_DIR || '/var/lib/ai-host/tasks';
+const TASK_STATES = ['waiting', 'running', 'paused', 'manual', 'done', 'cancelled'];
+const TASK_TRANSITIONS = {
+  waiting: { approve: 'running', takeover: 'manual', stop: 'cancelled' },
+  running: { pause: 'paused', stop: 'cancelled', takeover: 'manual', complete: 'done' },
+  paused: { resume: 'running', stop: 'cancelled', takeover: 'manual' },
+  manual: { handback: 'running', stop: 'cancelled' },
+  done: {},
+  cancelled: {},
+};
+
+fs.mkdirSync(TASKS_DIR, { recursive: true });
+
+function taskPath(id) { return path.join(TASKS_DIR, id); }
+function taskRead(id) {
+  try { return JSON.parse(fs.readFileSync(path.join(taskPath(id), 'state.json'), 'utf8')); } catch { return null; }
+}
+function taskWrite(st) {
+  fs.mkdirSync(taskPath(st.task_id), { recursive: true });
+  writeJsonAtomic(path.join(taskPath(st.task_id), 'state.json'), st);
+}
+function taskAudit(task_id, action, scope, result, extra = {}) {
+  audit({ ts: Math.floor(Date.now() / 1000), event: 'task.' + action, task_id, action, scope: scope || null, result, ...extra });
+}
+function newTaskId() {
+  const t = Date.now().toString(36);
+  return `task-${t}-${crypto.randomBytes(3).toString('hex')}`;
+}
+
+function taskNew(req) {
+  const label = String(req.label || '').trim();
+  if (!/^[A-Z0-9_]{1,32}$/.test(label)) return { error: 'EINVAL: label 必须是大写短标签（^[A-Z0-9_]{1,32}$）' };
+  const goal = String(req.goal || req.prompt || '').trim();
+  if (!goal) return { error: 'EINVAL: goal/prompt 必填' };
+  const kind = ['files', 'browser', 'shell', 'mixed'].includes(req.kind) ? req.kind : 'files';
+  const scopes = Array.isArray(req.scopes) ? req.scopes.slice(0, 50).map(String) : [];
+  const id = newTaskId();
+  const now = Math.floor(Date.now() / 1000);
+  const st = {
+    task_id: id, label, state: 'running', step: '0/0', elapsed_sec: 0,
+    goal, scopes, result_dir: req.result_dir || `/work/${id}/results`, kind,
+    created_at: now, updated_at: now,
+    history: [{ from: null, to: 'running', action: 'create', ts: now, actor: 'ai' }],
+  };
+  taskWrite(st);
+  taskAudit(id, 'create', scopes, 'ok', { state: 'running', kind });
+  return { task_id: id, created_at: now, approved: true };
+}
+
+function taskCtl(req) {
+  const id = String(req.task_id || '');
+  const action = String(req.action || req.op || '');
+  const st = taskRead(id);
+  if (!st) return { error: 'ENOENT: 任务不存在 ' + id };
+  const from = st.state;
+  const target = (TASK_TRANSITIONS[from] || {})[action];
+  if (!target) {
+    taskAudit(id, 'ctl_denied', st.scopes, 'denied', { from, action, reason: req.reason || null });
+    return { error: `EINVAL: 非法迁移 ${from} --${action}--> （允许：${Object.keys(TASK_TRANSITIONS[from] || {}).join('/') || '无，终态'}）` };
+  }
+  const now = Math.floor(Date.now() / 1000);
+  st.state = target;
+  st.updated_at = now;
+  st.history = (st.history || []).concat([{ from, to: target, action, ts: now, actor: req.actor || 'ai', reason: req.reason || null }]).slice(-50);
+  taskWrite(st);
+  taskAudit(id, action, st.scopes, 'ok', { from, to: target, reason: req.reason || null });
+  return { ok: true, task_id: id, from, state: target };
+}
+
 // ---------------------------------------------------------------- socket 服务
 //
 // systemd socket activation：LISTEN_FDS=1 时 ListenStream 的 fd 就是 3。
@@ -1043,6 +1117,10 @@ function handleConn(raw, sock) {
       sock.end(JSON.stringify(restore(req)) + '\n');
     } else if (req.op === 'promote') {
       sock.end(JSON.stringify(promote(req)) + '\n');
+    } else if (req.op === 'task_new') {
+      sock.end(JSON.stringify(taskNew(req)) + '\n');
+    } else if (req.op === 'task_ctl') {
+      sock.end(JSON.stringify(taskCtl(req)) + '\n');
     } else if (req.op === 'stats') {
       writeStats();
       sock.end(JSON.stringify({ ok: true }) + '\n');

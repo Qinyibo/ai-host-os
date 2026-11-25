@@ -2,22 +2,51 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://ai-host-os.local/schemas/tasks/summary.schema.json",
   "title": "/ai/tasks/summary",
-  "description": "聚合任务摘要（RO, L0，供合成器点阵看板直读，支持 inotify）。RFC §4.1/§4.2 样例必须通过本 schema。",
+  "description": "聚合任务摘要（RO, L0，供点阵看板直读）。六态计数 + 看板 headline。",
   "type": "object",
-  "required": ["power_mode", "active_tasks", "waiting_approval", "browser_spaces", "headline", "updated_at"],
+  "required": [
+    "power_mode",
+    "active_tasks",
+    "waiting_approval",
+    "browser_spaces",
+    "headline",
+    "updated_at",
+    "states"
+  ],
   "additionalProperties": false,
   "properties": {
-    "power_mode": {"$ref": "../ai-common.schema.json#/$defs/power_mode"},
-    "active_tasks": {"type": "integer", "minimum": 0},
-    "waiting_approval": {"type": "integer", "minimum": 0},
+    "power_mode": {
+      "$ref": "../ai-common.schema.json#/$defs/power_mode"
+    },
+    "active_tasks": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "waiting_approval": {
+      "type": "integer",
+      "minimum": 0
+    },
     "browser_spaces": {
       "type": "object",
-      "required": ["active", "frozen", "ram_mb"],
+      "required": [
+        "active",
+        "frozen",
+        "ram_mb"
+      ],
       "additionalProperties": false,
       "properties": {
-        "active": {"type": "integer", "minimum": 0},
-        "frozen": {"type": "integer", "minimum": 0},
-        "ram_mb": {"type": "integer", "minimum": 0}
+        "active": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "frozen": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "ram_mb": {
+          "type": "integer",
+          "minimum": 0
+        }
       }
     },
     "headline": {
@@ -26,22 +55,80 @@
       "description": "看板中央 3–5 行任务（RFC §7.2），上限 8 条防刷屏",
       "items": {
         "type": "object",
-        "required": ["id", "label", "step", "elapsed_s", "state"],
+        "required": [
+          "id",
+          "label",
+          "step",
+          "elapsed_s",
+          "state"
+        ],
         "additionalProperties": false,
         "properties": {
-          "id": {"$ref": "../ai-common.schema.json#/$defs/task_id"},
+          "id": {
+            "$ref": "../ai-common.schema.json#/$defs/task_id"
+          },
           "label": {
             "type": "string",
             "pattern": "^[A-Z0-9_]{1,32}$",
             "description": "点阵字可显示的大写短标签",
-            "examples": ["COMPETITOR_PRICE_SCAN", "GITHUB_PR_TRIAGE"]
+            "examples": [
+              "COMPETITOR_PRICE_SCAN",
+              "GITHUB_PR_TRIAGE"
+            ]
           },
-          "step": {"$ref": "../ai-common.schema.json#/$defs/progress"},
-          "elapsed_s": {"type": "integer", "minimum": 0},
-          "state": {"$ref": "../ai-common.schema.json#/$defs/task_state"}
+          "step": {
+            "$ref": "../ai-common.schema.json#/$defs/progress"
+          },
+          "elapsed_s": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "state": {
+            "$ref": "../ai-common.schema.json#/$defs/task_state"
+          }
         }
       }
     },
-    "updated_at": {"$ref": "../ai-common.schema.json#/$defs/epoch_seconds"}
+    "updated_at": {
+      "$ref": "../ai-common.schema.json#/$defs/epoch_seconds"
+    },
+    "states": {
+      "type": "object",
+      "required": [
+        "waiting",
+        "running",
+        "paused",
+        "manual",
+        "done",
+        "cancelled"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "waiting": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "running": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "paused": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "manual": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "done": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "cancelled": {
+          "type": "integer",
+          "minimum": 0
+        }
+      }
+    }
   }
 }

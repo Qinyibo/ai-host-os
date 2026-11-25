@@ -6,48 +6,83 @@
   "$defs": {
     "power_mode": {
       "type": "string",
-      "enum": ["active", "ambient", "deep_idle"],
+      "enum": [
+        "active",
+        "ambient",
+        "deep_idle"
+      ],
       "description": "三段式睡眠状态（RFC §7.1）"
     },
     "task_state": {
       "type": "string",
-      "enum": ["running", "waiting_approval", "done", "failed"],
-      "description": "任务状态（RFC §4.1 tasks/<id>/status）"
+      "enum": [
+        "waiting",
+        "running",
+        "paused",
+        "manual",
+        "done",
+        "cancelled"
+      ],
+      "description": "任务六态（DESKTOP-UI §3 / RFC §4.1）"
     },
     "space_mode": {
       "type": "string",
-      "enum": ["headless", "visible", "frozen"],
+      "enum": [
+        "headless",
+        "visible",
+        "frozen"
+      ],
       "description": "浏览器空间四态中的三种（evicted 不出现在 meta 中，见 RFC §5.2）"
     },
     "cursor_state": {
       "type": "string",
-      "enum": ["idle", "thinking", "working", "alert"],
+      "enum": [
+        "idle",
+        "thinking",
+        "working",
+        "alert"
+      ],
       "description": "液态鼠标状态（RFC §4.1 ui/cursor_state）"
     },
     "approval_level": {
       "type": "string",
-      "enum": ["L0", "L1", "L2"],
+      "enum": [
+        "L0",
+        "L1",
+        "L2"
+      ],
       "description": "三级权限闸门（RFC §4.3）"
     },
     "task_id": {
       "type": "string",
       "pattern": "^t[0-9a-z_]{1,31}$",
-      "examples": ["t01", "t02", "t_7f3a"]
+      "examples": [
+        "t01",
+        "t02",
+        "t_7f3a"
+      ]
     },
     "space_id": {
       "type": "string",
       "pattern": "^sp_[0-9a-z_]{1,29}$",
-      "examples": ["sp_01", "sp_9f2a"]
+      "examples": [
+        "sp_01",
+        "sp_9f2a"
+      ]
     },
     "lease_id": {
       "type": "string",
       "pattern": "^lease_[0-9a-z_]{1,26}$",
-      "examples": ["lease_9f2a"]
+      "examples": [
+        "lease_9f2a"
+      ]
     },
     "req_id": {
       "type": "string",
       "pattern": "^req_[0-9a-z_]{1,27}$",
-      "examples": ["req_a1b2"]
+      "examples": [
+        "req_a1b2"
+      ]
     },
     "epoch_seconds": {
       "type": "integer",
@@ -58,13 +93,19 @@
       "type": "string",
       "pattern": "^[0-9]{1,3}/[0-9]{1,3}$",
       "description": "步骤进度，形如 3/5",
-      "examples": ["3/5", "2/2"]
+      "examples": [
+        "3/5",
+        "2/2"
+      ]
     },
     "ref_id": {
       "type": "string",
       "pattern": "^e[1-9][0-9]{0,3}$",
       "description": "Snapshot 里的短引用 ID（RFC §5.3）",
-      "examples": ["e14", "e18"]
+      "examples": [
+        "e14",
+        "e18"
+      ]
     },
     "selector_or_text": {
       "type": "string",

@@ -59,6 +59,10 @@ const FILE_FS_RESTORE: u64 = 38;
 const FILE_FS_SNAPSHOTS: u64 = 39;
 const FILE_PROMOTE: u64 = 40;
 
+// 任务六态（DESKTOP-UI §3）：动态目录 /ai/tasks/<task_id>/{status,state,ctl,log}
+const FILE_TASK_NEW: u64 = 41;
+const TASK_BASE: u64 = 2000;
+
 struct AiFs {
     /// 写 /ai/browser/new_space 之后，同一路径读回执（Phase 2 最小实现）
     last_reply: Mutex<Option<Vec<u8>>>,
@@ -97,7 +101,14 @@ fn is_write_entry(ino: u64) -> bool {
         || ino == FILE_FS_SNAPSHOT
         || ino == FILE_FS_RESTORE
         || ino == FILE_PROMOTE
+        || ino == FILE_TASK_NEW
+        || is_task_ctl_ino(ino)
         || is_ctl_ino(ino)
+}
+
+/// /ai/tasks/<id>/ctl（六态控制写入口）
+fn is_task_ctl_ino(ino: u64) -> bool {
+    ino >= TASK_BASE && (ino - TASK_BASE) % 10 == 2
 }
 
 /// 转发给 ai-workspaced 的 fs 动作（写入口）
@@ -414,6 +425,70 @@ fn system_network() -> serde_json::Value {
     })
 }
 
+fn tasks_root() -> PathBuf {
+    PathBuf::from("/var/lib/ai-host/tasks")
+}
+
+/// /ai/tasks 下的任务目录（有 state.json 才算）
+fn task_names() -> Vec<String> {
+    let mut out = Vec::new();
+    if let Ok(rd) = std::fs::read_dir(tasks_root()) {
+        for e in rd.flatten() {
+            if e.path().join("state.json").is_file() {
+                out.push(e.file_name().to_string_lossy().to_string());
+            }
+        }
+    }
+    out.sort();
+    out
+}
+
+fn task_inode(name: &str) -> Option<u64> {
+    task_names()
+        .iter()
+        .position(|n| n == name)
+        .map(|i| TASK_BASE + (i as u64) * 10)
+}
+
+fn task_of_inode(ino: u64) -> Option<(String, u64)> {
+    if ino < TASK_BASE {
+        return None;
+    }
+    let idx = (ino - TASK_BASE) / 10;
+    let kind = (ino - TASK_BASE) % 10;
+    task_names().get(idx as usize).map(|n| (n.clone(), kind))
+}
+
+fn task_state_raw(name: &str) -> Option<serde_json::Value> {
+    let p = tasks_root().join(name).join("state.json");
+    std::fs::read_to_string(p)
+        .ok()
+        .and_then(|t| serde_json::from_str(&t).ok())
+}
+
+/// /ai/tasks/<id>/status（或 /state 别名）：只投影契约字段，不泄露 goal/scopes/history
+fn task_status_bytes(name: &str) -> Option<Vec<u8>> {
+    let st = task_state_raw(name)?;
+    let mut doc = serde_json::json!({
+        "task_id": st.get("task_id").cloned().unwrap_or(serde_json::Value::String(name.to_string())),
+        "state": st.get("state").cloned().unwrap_or(serde_json::Value::String("running".into())),
+        "step": st.get("step").cloned().unwrap_or(serde_json::Value::String("0/0".into())),
+        "elapsed_sec": st.get("elapsed_sec").cloned().unwrap_or(serde_json::json!(0)),
+    });
+    for k in ["label", "space_id", "error", "updated_at"] {
+        if let Some(v) = st.get(k) {
+            doc[k] = v.clone();
+        }
+    }
+    let mut b = serde_json::to_vec_pretty(&doc).ok()?;
+    b.push(b'\n');
+    Some(b)
+}
+
+fn task_log_bytes(name: &str) -> Option<Vec<u8>> {
+    std::fs::read(tasks_root().join(name).join("log.txt")).ok()
+}
+
 /// 任务摘要：读 `/var/lib/ai-host/tasks/summary.json`（Phase 4 起由任务管理器写入），
 /// 没有就输出"零任务"的合法文档，保证看板永远有东西可画。
 fn tasks_summary() -> serde_json::Value {
@@ -423,12 +498,57 @@ fn tasks_summary() -> serde_json::Value {
         }
     }
     let mode = power_mode();
+    // 六态计数：扫 /var/lib/ai-host/tasks/*/state.json（数量级是几十，不是热路径）
+    let mut counts = std::collections::BTreeMap::new();
+    for st in ["waiting", "running", "paused", "manual", "done", "cancelled"] {
+        counts.insert(st.to_string(), 0u64);
+    }
+    let mut headline = Vec::new();
+    for name in task_names() {
+        if let Some(st) = task_state_raw(&name) {
+            let state = st.get("state").and_then(|v| v.as_str()).unwrap_or("running").to_string();
+            *counts.entry(state.clone()).or_insert(0) += 1;
+            if matches!(state.as_str(), "waiting" | "running" | "paused" | "manual") && headline.len() < 8 {
+                let created = st.get("created_at").and_then(|v| v.as_i64()).unwrap_or(0);
+                let label = st
+                    .get("label")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("TASK")
+                    .chars()
+                    .map(|c| if c.is_ascii_alphanumeric() || c == '_' { c.to_ascii_uppercase() } else { '_' })
+                    .take(32)
+                    .collect::<String>();
+                headline.push(serde_json::json!({
+                    "id": name,
+                    "label": label,
+                    "step": st.get("step").cloned().unwrap_or(serde_json::Value::String("0/0".into())),
+                    "elapsed_s": (now_secs() - created).max(0),
+                    "state": state,
+                }));
+            }
+        }
+    }
+    let states: serde_json::Value = serde_json::json!({
+        "waiting": counts.get("waiting").unwrap_or(&0),
+        "running": counts.get("running").unwrap_or(&0),
+        "paused": counts.get("paused").unwrap_or(&0),
+        "manual": counts.get("manual").unwrap_or(&0),
+        "done": counts.get("done").unwrap_or(&0),
+        "cancelled": counts.get("cancelled").unwrap_or(&0),
+    });
+    let active = counts.get("running").unwrap_or(&0) + counts.get("paused").unwrap_or(&0) + counts.get("manual").unwrap_or(&0);
+    let pool = browser_pool();
     serde_json::json!({
         "power_mode": mode,
-        "active_tasks": 0,
-        "waiting_approval": 0,
-        "browser_spaces": { "active": 0, "frozen": 0, "ram_mb": 0 },
-        "headline": [],
+        "active_tasks": active,
+        "waiting_approval": counts.get("waiting").unwrap_or(&0),
+        "browser_spaces": {
+            "active": pool.get("active_spaces").cloned().unwrap_or(serde_json::json!(0)),
+            "frozen": pool.get("evictable_spaces").cloned().unwrap_or(serde_json::json!(0)),
+            "ram_mb": pool.get("ram_mb").cloned().unwrap_or(serde_json::json!(0)),
+        },
+        "headline": headline,
+        "states": states,
         "updated_at": now_secs(),
     })
 }
@@ -457,6 +577,17 @@ fn content_for(ino: u64) -> Option<Vec<u8>> {
         FILE_POOL => browser_pool(),
         FILE_FS_QUOTA => fsmeta::quota(),
         FILE_FILES_INDEX => return Some(files_index_bytes()),
+        _ if ino >= TASK_BASE => {
+            let (name, kind) = match task_of_inode(ino) {
+                Some(v) => v,
+                None => return None,
+            };
+            return match kind {
+                1 => task_status_bytes(&name),
+                3 => task_log_bytes(&name).or_else(|| Some(Vec::new())),
+                _ => None,
+            };
+        }
         FILE_FILES_STATS => return Some(files_stats_bytes()),
         FILE_FS_SNAPSHOTS => return Some(snapshots_bytes()),
         _ => return None,
@@ -470,7 +601,13 @@ fn content_for(ino: u64) -> Option<Vec<u8>> {
 fn reply_bytes(fs: &AiFs, ino: u64) -> Option<Vec<u8>> {
     if ino == FILE_FILES_QUERY {
         fs.files_reply.lock().ok().and_then(|g| g.clone())
-    } else if ino == FILE_NEW_SPACE || ino == FILE_LAST_REPLY || is_ctl_ino(ino) || fs_op(ino).is_some() {
+    } else if ino == FILE_NEW_SPACE
+        || ino == FILE_LAST_REPLY
+        || ino == FILE_TASK_NEW
+        || is_task_ctl_ino(ino)
+        || is_ctl_ino(ino)
+        || fs_op(ino).is_some()
+    {
         fs.last_reply.lock().ok().and_then(|g| g.clone())
     } else {
         None
@@ -536,10 +673,14 @@ fn parent_of(ino: u64) -> Option<u64> {
         let kind = (ino - SPACE_BASE) % 10;
         return Some(if kind == 0 { DIR_SPACES } else { ino - kind });
     }
+    if ino >= TASK_BASE {
+        let kind = (ino - TASK_BASE) % 10;
+        return Some(if kind == 0 { DIR_TASKS } else { ino - kind });
+    }
     Some(match ino {
         DIR_SYSTEM | DIR_TASKS | DIR_BROWSER | DIR_UI | DIR_AUDIT | DIR_SPACES | DIR_FS | DIR_FILES | DIR_ARTIFACTS => ROOT,
         FILE_INFO | FILE_POWER | FILE_NETWORK => DIR_SYSTEM,
-        FILE_SUMMARY => DIR_TASKS,
+        FILE_SUMMARY | FILE_TASK_NEW => DIR_TASKS,
         FILE_POOL | FILE_NEW_SPACE | FILE_LAST_REPLY => DIR_BROWSER,
         FILE_FS_QUOTA | FILE_FS_SNAPSHOT | FILE_FS_RESTORE | FILE_FS_SNAPSHOTS => DIR_FS,
         FILE_PROMOTE => DIR_ARTIFACTS,
@@ -552,6 +693,14 @@ fn child_ino(parent: u64, name: &OsStr) -> Option<u64> {
     let n = name.to_str()?;
     if parent == DIR_SPACES {
         return space_inode(n);
+    }
+    if parent >= TASK_BASE && (parent - TASK_BASE) % 10 == 0 {
+        return match n {
+            "status" | "state" => Some(parent + 1),
+            "ctl" => Some(parent + 2),
+            "log" => Some(parent + 3),
+            _ => None,
+        };
     }
     if parent >= SPACE_BASE && (parent - SPACE_BASE) % 10 == 0 {
         return match n {
@@ -581,7 +730,8 @@ fn child_ino(parent: u64, name: &OsStr) -> Option<u64> {
         },
         DIR_TASKS => match n {
             "summary" => FILE_SUMMARY,
-            _ => 0,
+            "new" => FILE_TASK_NEW,
+            _ => task_inode(n).unwrap_or(0),
         },
         DIR_FS => match n {
             "quota" => FILE_FS_QUOTA,
@@ -619,6 +769,7 @@ fn is_dir(ino: u64) -> bool {
     || ino == DIR_FS
         || ino == DIR_FILES
         || ino == DIR_ARTIFACTS
+        || (ino >= TASK_BASE && (ino - TASK_BASE) % 10 == 0)
         || (ino >= SPACE_BASE && (ino - SPACE_BASE) % 10 == 0)
 }
 
@@ -849,6 +1000,41 @@ impl Filesystem for AiFs {
             return;
         };
 
+        if ino == FILE_TASK_NEW {
+            let mut doc = parsed;
+            doc["op"] = serde_json::Value::String("task_new".into());
+            match ws_call(&doc.to_string(), Duration::from_secs(20)) {
+                Some(resp) => {
+                    *self.last_reply.lock().unwrap() = Some(resp.into_bytes());
+                    reply.written(data.len() as u32);
+                }
+                None => reply.error(libc::ETIMEDOUT),
+            }
+            return;
+        }
+
+        if is_task_ctl_ino(ino) {
+            let Some((task_id, _)) = task_of_inode(ino - 2) else {
+                reply.error(libc::ENOENT);
+                return;
+            };
+            let mut doc = parsed;
+            // 用户写的 op（pause/resume/...）要保留成 action，不能被内部协议字段覆盖
+            if let Some(v) = doc.get("op").cloned() {
+                doc["action"] = v;
+            }
+            doc["op"] = serde_json::Value::String("task_ctl".into());
+            doc["task_id"] = serde_json::Value::String(task_id);
+            match ws_call(&doc.to_string(), Duration::from_secs(20)) {
+                Some(resp) => {
+                    *self.last_reply.lock().unwrap() = Some(resp.into_bytes());
+                    reply.written(data.len() as u32);
+                }
+                None => reply.error(libc::ETIMEDOUT),
+            }
+            return;
+        }
+
         if let Some(op) = fs_op(ino) {
             // 快照/恢复可能跑几十秒：超时给足，失败必须明确报错
             let mut doc = parsed;
@@ -990,7 +1176,15 @@ impl Filesystem for AiFs {
                     entries.push((i, FileType::RegularFile, n.to_string()));
                 }
             }
-            DIR_TASKS => entries.push((FILE_SUMMARY, FileType::RegularFile, "summary".to_string())),
+            DIR_TASKS => {
+                entries.push((FILE_SUMMARY, FileType::RegularFile, "summary".to_string()));
+                entries.push((FILE_TASK_NEW, FileType::RegularFile, "new".to_string()));
+                for name in task_names() {
+                    if let Some(i) = task_inode(&name) {
+                        entries.push((i, FileType::Directory, name));
+                    }
+                }
+            }
             DIR_FS => {
                 entries.push((FILE_FS_QUOTA, FileType::RegularFile, "quota".to_string()));
                 entries.push((FILE_FS_SNAPSHOT, FileType::RegularFile, "snapshot".to_string()));
@@ -1016,7 +1210,11 @@ impl Filesystem for AiFs {
                 }
             }
             _ => {
-                if ino >= SPACE_BASE && (ino - SPACE_BASE) % 10 == 0 {
+                if ino >= TASK_BASE && (ino - TASK_BASE) % 10 == 0 {
+                    entries.push((ino + 1, FileType::RegularFile, "status".to_string()));
+                    entries.push((ino + 2, FileType::RegularFile, "ctl".to_string()));
+                    entries.push((ino + 3, FileType::RegularFile, "log".to_string()));
+                } else if ino >= SPACE_BASE && (ino - SPACE_BASE) % 10 == 0 {
                     entries.push((ino + 1, FileType::RegularFile, "meta".to_string()));
                     entries.push((ino + 2, FileType::RegularFile, "ctl".to_string()));
                     entries.push((ino + 3, FileType::RegularFile, "snapshot".to_string()));
