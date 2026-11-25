@@ -609,12 +609,42 @@ setTimeout(() => { try { detectWalk(); } catch {} }, 800);
 // 三个动作都写审计 + 索引，restore 后把 index_lag_s 归零。
 
 const SNAP_DIR = process.env.AI_SNAP_DIR || '/var/lib/ai-host/snapshots';
+const SNAP_BTRFS_DIR = process.env.AI_SNAP_BTRFS_DIR || '/var/lib/ai-host/snapshots-btrfs';
 const CAS_DIR = process.env.AI_CAS_DIR || '/var/lib/ai-host/artifacts';
 const SNAP_INDEX = path.join(SNAP_DIR, 'index.json');
 const CAS_INDEX = path.join(CAS_DIR, 'index.json');
 
 fs.mkdirSync(SNAP_DIR, { recursive: true });
+fs.mkdirSync(SNAP_BTRFS_DIR, { recursive: true });
 fs.mkdirSync(CAS_DIR, { recursive: true });
+
+/// 判断某个路径所在挂载点的 fstype（取最长匹配的挂载点）
+function mountOf(p) {
+  try {
+    const lines = fs.readFileSync('/proc/self/mounts', 'utf8').split('\n');
+    let best = null;
+    for (const l of lines) {
+      const f = l.split(' ');
+      if (f.length < 3) continue;
+      const mp = f[1].replace(/\\040/g, ' ');
+      const norm = mp === '/' ? '/' : mp.replace(/\/$/, '');
+      if ((p === norm || p.startsWith(norm + '/')) && (!best || mp.length > best.mp.length)) {
+        best = { mp, fstype: f[2] };
+      }
+    }
+    return best;
+  } catch {
+    return null;
+  }
+}
+
+/// btrfs 快照后端是否可用：@work 必须在 btrfs 上，且 btrfs 命令存在
+function btrfsSnapshotSupported() {
+  const m = mountOf(WORK_ROOT);
+  if (!m || m.fstype !== 'btrfs') return false;
+  if (String(process.env.AI_SNAPSHOT_BACKEND || '').toLowerCase() === 'tar') return false;
+  return spawnSync('btrfs', ['--version'], { timeout: 5000 }).status === 0;
+}
 
 function readJsonSafe(p, dflt) {
   try { return JSON.parse(fs.readFileSync(p, 'utf8')); } catch { return dflt; }
@@ -656,6 +686,47 @@ function snapshot(req) {
   if (!files.length) return { error: 'ENOENT: 快照范围内没有文件' };
   const id = 'snap_' + crypto.randomBytes(6).toString('hex');
   const created = Math.floor(Date.now() / 1000);
+
+  // ---- btrfs 后端（O(1) 子卷只读快照；@work 在 btrfs 上时默认走这条）----
+  const useBtrfs = btrfsSnapshotSupported() && !wanted && req.backend !== 'tar';
+  if (useBtrfs) {
+    const t0 = process.hrtime.bigint();
+    const dest = path.join(SNAP_BTRFS_DIR, id);
+    const rs = spawnSync('btrfs', ['subvolume', 'snapshot', '-r', WORK_ROOT, dest], { timeout: 60000 });
+    if (rs.status !== 0) {
+      return { error: 'EIO: btrfs subvolume snapshot 失败: ' + String(rs.stderr || '').slice(0, 200) };
+    }
+    const took_ms = Number(process.hrtime.bigint() - t0) / 1e6;
+    const manifest = {
+      snapshot_id: id, task_id: task, created_at: created, backend: 'btrfs',
+      archive: dest, label: req.label || null, reason: req.reason || null,
+      entries: files.map((f) => ({ path: `/work/${task}/${f.rel}`, size: f.size, mtime: f.mtime })),
+    };
+    writeJsonAtomic(path.join(SNAP_DIR, `${id}.manifest.json`), manifest);
+    const idx = readJsonSafe(SNAP_INDEX, { total: 0, snapshots: [] });
+    idx.snapshots.unshift({
+      snapshot_id: id, task_id: task, created_at: created, backend: 'btrfs',
+      bytes_changed: files.reduce((s, f) => s + f.size, 0), label: req.label || undefined,
+    });
+    idx.total = idx.snapshots.length;
+    idx.snapshots = idx.snapshots.slice(0, 200);
+    writeJsonAtomic(SNAP_INDEX, idx);
+    const now = Math.floor(Date.now() / 1000);
+    for (const f of files) {
+      upsert.run(`/work/${task}/${f.rel}`, 0, f.size, f.mtime, f.mtime, 'file',
+        mimeOf(f.rel), task, JSON.stringify([`snapshot:${id}`]), 1, now);
+    }
+    upsertMeta.run('last_event_ts', String(now));
+    upsertMeta.run('last_import_at', String(now));
+    audit({ ts: now, event: 'snapshot.created', snapshot_id: id, task_id: task, entries: files.length,
+      bytes: files.reduce((s, f) => s + f.size, 0), archive: dest, backend: 'btrfs', took_ms: Math.round(took_ms * 10) / 10 });
+    log(`btrfs 快照 ${id}：${files.length} 个文件，${took_ms.toFixed(1)}ms`);
+    return {
+      snapshot_id: id, task_id: task, created_at: created, backend: 'btrfs',
+      bytes_changed: files.reduce((s, f) => s + f.size, 0),
+      paths: files.slice(0, 50).map((f) => `/work/${task}/${f.rel}`),
+    };
+  }
   const tarPath = path.join(SNAP_DIR, `${id}.tar`);
   const arch = path.join(SNAP_DIR, `${id}.tar.zst`);
 
@@ -721,6 +792,37 @@ function restore(req) {
   const meta = readJsonSafe(metaP, null);
   if (!meta) return { error: 'ENOENT: 快照不存在 ' + id };
   if (meta.task_id !== task) return { error: 'EINVAL: 快照不属于该任务' };
+
+  // ---- btrfs 后端：从只读子卷快照 reflink 回灌（数据块 O(1)，改过的块才占空间）----
+  if (meta.backend === 'btrfs') {
+    const snapTask = path.join(SNAP_BTRFS_DIR, id, task);
+    if (!fs.existsSync(snapTask)) return { error: 'ENOENT: 快照里没有任务 ' + task };
+    const target = path.join(WORK_ROOT, task);
+    const t0 = process.hrtime.bigint();
+    fs.rmSync(target, { recursive: true, force: true });
+    fs.mkdirSync(target, { recursive: true });
+    const rc = spawnSync('cp', ['-a', '--reflink=always', `${snapTask}/.`, `${target}/`], { timeout: 120000 });
+    if (rc.status !== 0) {
+      return { error: 'EIO: reflink 回灌失败: ' + String(rc.stderr || '').slice(0, 200) };
+    }
+    const took = Number(process.hrtime.bigint() - t0) / 1e6;
+    const now = Math.floor(Date.now() / 1000);
+    const files = walkFiles(target);
+    const seen = new Set();
+    for (const f of files) {
+      const logical = `/work/${task}/${f.rel}`;
+      seen.add(logical);
+      upsert.run(logical, 0, f.size, f.mtime, f.mtime, 'file', mimeOf(f.rel), task, '[]', 1, now);
+    }
+    const rows = db.prepare("SELECT path FROM files WHERE path LIKE ? ESCAPE '\\'").all(escapeLike(`/work/${task}`) + '/%');
+    for (const r of rows) if (!seen.has(r.path)) delOne.run(r.path);
+    upsertMeta.run('last_event_ts', String(now));
+    upsertMeta.run('last_import_at', String(now));
+    audit({ ts: now, event: 'snapshot.restored', snapshot_id: id, task_id: task, files: files.length,
+      backend: 'btrfs', took_ms: Math.round(took * 10) / 10 });
+    log(`btrfs 回滚 ${id}：${files.length} 个文件，${took.toFixed(1)}ms`);
+    return { ok: true, snapshot_id: id, task_id: task, restored: files.length, index_lag_s: 0, backend: 'btrfs' };
+  }
   const arch = path.join(SNAP_DIR, `${id}.tar.zst`);
   const tarPath = path.join(SNAP_DIR, `${id}.restore.tar`);
   try {

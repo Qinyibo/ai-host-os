@@ -135,6 +135,7 @@ echo "FILES_QUERY $(cat /ai/files/query | tr -d '\n' | cut -c1-220)"
 echo '{"task_id":"t900"}' > /ai/fs/snapshot 2>/dev/null
 csid=$(node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{try{console.log(JSON.parse(s).snapshot_id||"")}catch{console.log("")}})' < /ai/fs/snapshot 2>/dev/null)
 check "snapshot 返回 snapshot_id"   '[ -n "${csid:-}" ]'
+check "snapshot backend=btrfs"    'grep -q "\"backend\":\"btrfs\"" /ai/fs/snapshot'
 if [ -n "${csid:-}" ]; then
   echo "{\"task_id\":\"t900\",\"snapshot_id\":\"$csid\",\"confirm\":true}" > /ai/fs/restore 2>/dev/null
   check "restore 成功"              'grep -q "\"ok\":true" /ai/fs/restore'

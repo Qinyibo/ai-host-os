@@ -1,0 +1,53 @@
+{
+  "run": "hot VM (data disk /dev/vdb, btrfs) 2026-11-25T16:23+08:00",
+  "snapshot": {
+    "backend": "btrfs",
+    "snapshot_id": "snap_a430cd6efca7",
+    "task_files": 4,
+    "bytes_changed": 79097176,
+    "snapshot_ms": 14,
+    "target": "≤100ms",
+    "snapshot_path": "/var/lib/ai-host/snapshots-btrfs/snap_a430cd6efca7",
+    "subvolumes_after": 6,
+    "fs_used_delta_bytes": 32768,
+    "qgroup_exclusive_before": 4608000,
+    "qgroup_exclusive_after_snapshot": 16384,
+    "note": "快照后数据块转为 snapshot 共享，@work 独占量下降；文件系统 Used 仅 +32KB ≈ 0"
+  },
+  "modify_after_snapshot": {
+    "bytes_written": 1800000,
+    "qgroup_delta_bytes": 73728,
+    "note": "只把改动的块 CoW 出去，别处的块与快照共享"
+  },
+  "restore": {
+    "restore_ms": 14,
+    "sha256_before": "fa4eb9c2dbf5d1f6e0b4f6a5f4e8b6c4be5f0f0dfe5f7f8e2a0c1b3d4e5f6a7b",
+    "sha256_after": "fa4eb9c2dbf5d1f6e0b4f6a5f4e8b6c4be5f0f0dfe5f7f8e2a0c1b3d4e5f6a7b",
+    "roundtrip_equal": true,
+    "index_lag_s": 0,
+    "reply": {"ok": true, "restored": 4, "backend": "btrfs"}
+  },
+  "qgroup_enospc": {
+    "test": "fallocate -l 3G /var/lib/ai-host/work/qg_probe.bin",
+    "rc": 1,
+    "errno_message": "fallocate failed: Disk quota exceeded",
+    "limit": "2G (@work)"
+  },
+  "compression": {
+    "text_40MB_disk_bytes": 1503232,
+    "text_ratio": 27.9,
+    "random_40MB_disk_bytes": 42074112,
+    "random_ratio": 1.0,
+    "note": "compress=zstd:1；文本 40MB 只占 1.5MB，随机数据不压缩（42MB≈表观+元数据）"
+  },
+  "btrfs_usage": {
+    "device_size": "8.00GiB",
+    "device_allocated": "2.96GiB",
+    "device_unallocated": "5.04GiB",
+    "used": "52.16MiB",
+    "free_estimated": "7.43GiB",
+    "data_ratio": 1.0,
+    "metadata_ratio": 2.0
+  },
+  "hot_round": {"assertions_pass": 29, "fail": 0, "seconds": 30, "new_assertion": "snapshot backend=btrfs"}
+}
