@@ -1,0 +1,10 @@
+[package]
+name = "ai-cursord"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "液态指针 3a：cursor pass 几何 + 命中一致性自测（不依赖合成器）"
+
+[[bin]]
+name = "ai-cursord"
+path = "src/main.rs"
