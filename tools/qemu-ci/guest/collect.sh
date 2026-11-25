@@ -8,6 +8,19 @@ REPORT=/var/lib/ai-host/ci/report.txt
 HOLD="${AI_CI_HOLD_SECS:-30}"
 mkdir -p /var/lib/ai-host/ci
 
+# host → guest 控制面（run-qemu.sh 可能在 MEMDIST=1 时挂一个 4KB 只读小盘）。
+# 识别方式：/sys/block/vd* 里 size ≤ 64 扇区的那块；读第一扇区取一行 KEY=VALUE。
+for _b in /sys/block/vd*; do
+  [ -e "$_b/size" ] || continue
+  _sz=$(cat "$_b/size" 2>/dev/null || echo 0)
+  if [ "${_sz:-0}" -gt 0 ] && [ "${_sz:-0}" -le 64 ]; then
+    _ctl=$(dd if="/dev/$(basename "$_b")" bs=512 count=1 2>/dev/null | tr -d '\000' | head -c 256)
+    case "$_ctl" in *MEMDIST=1*) MEMDIST=1 ;; esac
+    break
+  fi
+done
+export MEMDIST="${MEMDIST:-0}"
+
 exec > >(tee "$REPORT") 2>&1
 
 # timer 已保证在开机事务之后触发；这里再兜底等 10s，确保 systemd-analyze 可用
@@ -71,6 +84,46 @@ echo "udev_workers_at_idle=$(pgrep -c 'udev-worker' 2>/dev/null || echo 0)"
 # 唯一可比的冷启空载基线：后面所有内存断言都以它为准
 USED_COLD_IDLE=$USED_MIN
 export USED_COLD_IDLE
+
+# ---- MEMDIST=1：冷启分布最小模式 -------------------------------------------
+# 冷启分布只关心 boot health / 空载 3 次采样 / module_count / noatime / grubenv。
+# scale-zero 三循环、supervisor 演练、mock provider、browser chain、20 空间 spike、
+# net probe 全部跳过 —— 那些是主 run 的活，混进来会让一轮 7 分钟、ready 必然超时。
+if [ "$MEMDIST" = "1" ]; then
+  hr; echo "## systemd-analyze"
+  systemd-analyze 2>&1 || true
+  hr; echo "## memdist minimal kit"
+  echo "module_count=$(lsmod 2>/dev/null | tail -n +2 | wc -l)"
+  if mount | grep -Eq 'on / .*noatime'; then echo "root_noatime=yes"; else echo "root_noatime=no"; fi
+  echo "grubenv=$(grub-editenv /boot/efi/boot/grub/grubenv list 2>/dev/null | tr '\n' ' ')"
+  echo "boot_slot=$(grep -o 'ai_slot=[AB]' /proc/cmdline 2>/dev/null | head -1 | cut -d= -f2)"
+  free -m 2>&1 || true
+  echo "kpi_used_cold_idle_mb=$USED_COLD_IDLE"
+  # 归属：空载基线里到底谁在吃内存（B2 起 ai-workspaced 常驻，必须能对账）
+  hr; echo "## memdist attribution (top RSS)"
+  for d in /proc/[0-9]*; do
+    pid=${d#/proc/}
+    [ -r "$d/status" ] || continue
+    rss=$(awk '/^VmRSS:/{print $2}' "$d/status" 2>/dev/null)
+    name=$(awk -F'\t' '/^Name:/{print $2}' "$d/status" 2>/dev/null)
+    [ -n "${rss:-}" ] && echo "${rss:-0} $pid $name"
+  done | sort -rn | head -8 | while read -r kb pid name; do
+    echo "top_rss_kb=$kb pid=$pid name=$name"
+  done
+  for u in ai-fused ai-workspaced dsh-daemon systemd-journald systemd-udevd; do
+    cur=$(systemctl show -p MemoryCurrent --value "$u" 2>/dev/null || echo 0)
+    [ "$cur" = "[not set]" ] && cur=0
+    echo "unit_mem_mb=$(( ${cur:-0} / 1024 / 1024 )) unit=$u"
+  done
+  echo "buff_cache_mb=$(awk '/^Cached:/{printf "%d", $2/1024}' /proc/meminfo)"
+  echo "===AI_CI_REPORT_END==="
+  echo "===AI_CI_READY==="
+  sleep "$HOLD"
+  sync
+  echo "===AI_CI_POWEROFF==="
+  systemctl poweroff --no-block 2>/dev/null || poweroff -f
+  exit 0
+fi
 
 hr; echo "## systemd-analyze"
 systemd-analyze 2>&1 || true

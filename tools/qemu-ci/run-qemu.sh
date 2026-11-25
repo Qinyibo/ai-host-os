@@ -36,7 +36,8 @@ BOOT_TIMEOUT=900
 if [ -w /dev/kvm ]; then
   ACCEL="kvm"
   CPU_ARGS=(-cpu host)
-  BOOT_TIMEOUT="${BOOT_TIMEOUT_KVM:-180}"
+  # 真实 KVM 冷启 ~20s；这里给足余量，避免慢机/慢 IO 时把"还没就绪"误判成失败
+  BOOT_TIMEOUT="${BOOT_TIMEOUT_KVM:-600}"
 fi
 
 SERIAL="$STATE/serial.log"
@@ -63,6 +64,15 @@ QEMU_CMD=(
   -display none
   -no-reboot
 )
+
+# host → guest 控制面：guest 没有 fw_cfg，也没有其它 env 通道，
+# 用一个 4KB 只读小盘传一行 "MEMDIST=1"（collect.sh 扫 size≤64 扇区的 vd* 设备来读）。
+if [ "${MEMDIST:-0}" = "1" ]; then
+  CTL="$STATE/ci-control.raw"
+  printf 'MEMDIST=1\n' >"$CTL"
+  truncate -s 4096 "$CTL"
+  QEMU_CMD+=(-drive "file=$CTL,if=virtio,format=raw,readonly=on")
+fi
 
 printf '%q ' "${QEMU_CMD[@]}" >"$OUTDIR/qemu.cmd.txt"
 printf '\n' >>"$OUTDIR/qemu.cmd.txt"

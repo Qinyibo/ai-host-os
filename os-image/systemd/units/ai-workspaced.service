@@ -12,6 +12,8 @@ Environment=PATH=/opt/node/bin:/usr/local/bin:/usr/bin:/bin
 Environment=AI_INDEX_DIR=/var/lib/ai-host/index
 Environment=AI_WORK_ROOT=/var/lib/ai-host/work
 Environment=AI_INDEX_DB=/var/lib/ai-host/index/files.db
+# 4GB 机的每一 MB 都要算：索引守护是常驻进程，把 V8 堆压到够用即可
+Environment=NODE_OPTIONS=--max-old-space-size=32 --max-semi-space-size=2
 ExecStartPre=/bin/mkdir -p /var/lib/ai-host/index/spool /var/lib/ai-host/index/queue /var/lib/ai-host/index/replies
 ExecStart=/opt/node/bin/node /usr/local/lib/ai-host/workspaced/workspaced.mjs
 # 索引坏了要能自己回来，但重启间隔放大：WAL 恢复慢也没关系，反正只是索引

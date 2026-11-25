@@ -10,6 +10,10 @@ N="${1:-5}"
 OUT="${2:-$OUT_DIR/memdist-$(new_run_id)}"
 mkdir -p "$OUT"
 
+# 冷启分布只要空载：让 collect.sh 走 MEMDIST=1 最小模式（跳过全部探针套件）
+export MEMDIST=1
+export BOOT_TIMEOUT_KVM="${BOOT_TIMEOUT_KVM:-600}"
+
 VALUES=()
 for i in $(seq 1 "$N"); do
   d="$OUT/boot-$i"
