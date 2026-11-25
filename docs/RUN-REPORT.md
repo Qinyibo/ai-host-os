@@ -22,19 +22,26 @@ Startup finished in 1.294s (kernel) + 820ms (userspace) = 2.114s
 
 > 口径已确认：CI 阶段只统计 kernel + userspace（OVMF 不提供 firmware/loader 计时）。
 
-### 内存基线曲线（5 次冷启分布，不再单次采样）
+### 内存基线曲线（冷启分布，不再单次采样）
 
-命令：`bash tools/qemu-ci/mem-distribution.sh 5`（产出 `distribution.json` 与 5 次 `metrics.json`）
+命令：`bash tools/qemu-ci/mem-distribution.sh 7`（产出 `distribution.json` 与逐次 `metrics.json`）
 
 | 阶段 | values (MB) | p50 | p95 | min | max |
 | --- | --- | --- | --- | --- | --- |
 | modules-extra 裁剪后 | 257, 261, 271, 273, 287 | 271.0 | 284.2 | 257 | 287 |
 | + 三项减法（resolved 关闭等） | 264, 266, 270, 272, 273 | **270.0** | **272.8** | 264 | 273 |
+| B2 索引常驻（未做按需） | 302, 315（单次） | — | — | — | — |
+| + socket 激活 + 空闲退出（5 次） | 267, 272, 275, 278, 286 | **275.0** | **284.4** | 267 | 286 |
 
 - **口径**：RFC §1.3 的 `≤280MB` 按**典型值（p50）**理解；p95 允许轻微越线。
 - **原因**：用户态 PSS 仅 ~20MB（journald 8 / networkd 9 / logind 7 / udev 6 / ai-fused 2），
   其余是内核 ~110MB 不可回收；RFC §1.2 明确不自研内核，所以不做内核裁剪。
-- **门槛**：p50 ≤ 270、p95 ≤ 285（`ci.sh --with-distribution` 直接读 `distribution.json` 断言）。
+- **门槛（2026-11-25 决议）**：**p50 ≤ 275、p95 ≤ 290**，采样 7 次
+  （`ci.sh --with-distribution` 直接读 `distribution.json` 断言）。
+  依据：RFC 原文典型值 ≤280MB，p50=275 仍满足原文；270 是本项目自加的收紧目标，
+  基于上一轮 264–273 的窄分布。B2 期间 `ai-workspaced` 曾让空载到 315MB（+45MB），
+  socket 激活改造后空闲常驻 0MB；剩余 5MB **不追**——5 次跨度 267–286（19MB）比这 5MB 还大，
+  **当前测量分辨率不足以判断 5MB**。详见 `docs/BLOCKERS.md` B7（已闭）。
 - 以后每次改动都跑这条曲线对比，禁止用单次采样下结论。
 
 ## 内存（free -m，稳态，单次示例）

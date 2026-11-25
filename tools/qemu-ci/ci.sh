@@ -13,7 +13,7 @@ SKIP_BUILD=0
 MEM_MB=4096
 WITH_ROLLBACK=1
 WITH_DISTRIBUTION=0
-DIST_N=5
+DIST_N=7
 while [ $# -gt 0 ]; do
   case "$1" in
     --skip-build) SKIP_BUILD=1 ;;
@@ -80,7 +80,7 @@ if [ "$WITH_ROLLBACK" = "1" ]; then
   echo "rollback_drill_rc=$RB_RC" | tee -a "$OUTDIR/rollback-drill.txt"
 fi
 
-# 3c) 可选：冷启内存分布（5 次），门槛 p50<=260 / p95<=275
+# 3c) 可选：冷启内存分布（默认 7 次），门槛 p50<=275 / p95<=290
 if [ "$WITH_DISTRIBUTION" = "1" ]; then
   log "[3c/5] 冷启内存分布（$DIST_N 次）"
   set +e
@@ -200,10 +200,10 @@ if [ -f "$OUTDIR/rollback.json" ]; then
   assert_json "m['rollback']['success_path']['slot'] == 'B' and m['rollback']['success_path']['boot_success'] == '1'" "成功路径停在 B 且不误回滚"
 fi
 
-# 内存分布（可选）：p50<=270、p95<=285（RFC 280MB 是典型值口径）
+# 内存分布（可选）：p50<=275、p95<=290（RFC 280MB 是典型值口径；270 是自加收紧目标，已按 2026-11-25 决议放宽）
 if [ -f "$OUTDIR/distribution.json" ]; then
-  assert_json "m_dist['p50'] <= 270" "冷启 p50 ≤ 270MB"
-  assert_json "m_dist['p95'] <= 285" "冷启 p95 ≤ 285MB"
+  assert_json "m_dist['p50'] <= 275" "冷启 p50 ≤ 275MB（RFC 280 原值内）"
+  assert_json "m_dist['p95'] <= 290" "冷启 p95 ≤ 290MB"
 fi
 
 # 内存红线

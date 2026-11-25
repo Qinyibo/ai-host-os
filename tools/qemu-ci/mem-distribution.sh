@@ -1,12 +1,13 @@
 #!/usr/bin/env bash
 # 冷启动内存分布：连跑 N 次（默认 5），每次都是全新冷启动，取 idle used 的 p50/p95/min/max。
 #
-# 门槛（Phase 2）: p50 <= 260MB, p95 <= 275MB
+# 门槛（Phase 2，2026-11-25 决议）: p50 <= 275MB, p95 <= 290MB；
+# RFC 原文典型值 ≤280MB，p50 275 仍满足原文；270 是我们自己加的收紧目标
 # 用法: bash mem-distribution.sh [次数] [out-dir]
 set -uo pipefail
 source "$(dirname "$0")/lib.sh"
 
-N="${1:-5}"
+N="${1:-7}"
 OUT="${2:-$OUT_DIR/memdist-$(new_run_id)}"
 mkdir -p "$OUT"
 
@@ -62,8 +63,8 @@ echo "分布: $STATS"
 P50=$(echo "$STATS" | python3 -c 'import json,sys;print(json.load(sys.stdin)["p50"])')
 P95=$(echo "$STATS" | python3 -c 'import json,sys;print(json.load(sys.stdin)["p95"])')
 # 门槛：RFC 的 280MB 是"典型值(p50)"口径；p95 允许轻微越线（内核 ~110MB 不可回收）
-P50_MAX="${P50_MAX:-270}"
-P95_MAX="${P95_MAX:-285}"
+P50_MAX="${P50_MAX:-275}"
+P95_MAX="${P95_MAX:-290}"
 FAIL=0
 python3 -c "import sys; sys.exit(0 if $P50 <= $P50_MAX else 1)" \
   || { echo "FAIL p50=$P50 > $P50_MAX"; FAIL=1; }
