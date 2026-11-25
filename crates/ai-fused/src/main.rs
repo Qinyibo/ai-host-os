@@ -539,6 +539,13 @@ fn space_snapshot_bytes(ino: u64) -> Option<Vec<u8>> {
 fn enqueue_request(doc: serde_json::Value) -> String {
     let rid = format!("req_{}", now_secs());
     let mut doc = doc;
+    // 调用方可用 request_id 表达幂等意图；内部 rid 用于回执关联，两者不能混用，
+    // 所以把用户的 key 复制到 idempotency_key，再覆盖 request_id。
+    if let Some(user_key) = doc.get("request_id").and_then(|v| v.as_str()).map(|s| s.to_string()) {
+        if !user_key.is_empty() {
+            doc["idempotency_key"] = serde_json::Value::String(user_key);
+        }
+    }
     doc["request_id"] = serde_json::Value::String(rid.clone());
     let dir = browser_state().join("queue");
     let _ = std::fs::create_dir_all(&dir);
