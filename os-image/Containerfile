@@ -33,6 +33,7 @@ COPY guest/collect.sh /usr/local/lib/ai-ci/collect.sh
 COPY plugin-fuse-os/ /usr/local/lib/ai-host/plugin-fuse-os/
 COPY boot-health.sh /usr/local/lib/ai-host/boot-health.sh
 COPY ai-data-init.sh /usr/local/bin/ai-data-init.sh
+COPY ui/ /usr/share/ai-host/ui/
 
 # Node 24 + @deepseek-ai/dsh（锁版本，见 docs/BUILD-ENV.md）与 dsh-daemon 桥接脚本
 COPY node/ /opt/node/

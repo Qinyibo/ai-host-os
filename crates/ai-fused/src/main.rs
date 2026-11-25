@@ -519,7 +519,7 @@ fn tasks_summary() -> serde_json::Value {
     }
     let mode = power_mode();
     // 六态计数：扫 /var/lib/ai-host/tasks/*/state.json（数量级是几十，不是热路径）
-    let mut counts = std::collections::BTreeMap::new();
+    let mut counts: std::collections::BTreeMap<String, u64> = std::collections::BTreeMap::new();
     for st in ["waiting", "running", "paused", "manual", "done", "cancelled"] {
         counts.insert(st.to_string(), 0u64);
     }
@@ -1312,6 +1312,178 @@ fn fuse_ops_writer() {
     });
 }
 
+
+// ---- 桌面 shell（D15）：进程内只读 HTTP + 随机端口 + token ----
+//
+// 只服务 /usr/share/ai-host/ui 白名单静态文件；/api/tasks 必须带 token。
+// 不是通用 web server：没有目录穿越、没有 POST、没有外部资源。
+
+fn ui_root() -> PathBuf {
+    PathBuf::from("/usr/share/ai-host/ui")
+}
+
+fn url_decode(s: &str) -> String {
+    let mut out = String::new();
+    let b = s.as_bytes();
+    let mut i = 0;
+    while i < b.len() {
+        if b[i] == b'%' && i + 2 < b.len() {
+            if let Ok(v) = u8::from_str_radix(&s[i + 1..i + 3], 16) {
+                out.push(v as char);
+                i += 3;
+                continue;
+            }
+        }
+        out.push(b[i] as char);
+        i += 1;
+    }
+    out
+}
+
+fn ui_token_new() -> String {
+    use std::io::Read;
+    let mut buf = [0u8; 16];
+    if let Ok(mut f) = std::fs::File::open("/dev/urandom") {
+        if f.read_exact(&mut buf).is_err() {
+            return format!("{:016x}", now_secs());
+        }
+    } else {
+        return format!("{:016x}", now_secs());
+    }
+    buf.iter().map(|b| format!("{b:02x}")).collect()
+}
+
+/// /api/tasks：六态计数 + 任务列表（真读 /var/lib/ai-host/tasks/*/state.json）
+fn ui_tasks_json() -> Vec<u8> {
+    let mut counts: std::collections::BTreeMap<String, u64> = std::collections::BTreeMap::new();
+    for st in ["waiting", "running", "paused", "manual", "done", "cancelled"] {
+        counts.insert(st.to_string(), 0u64);
+    }
+    let mut tasks = Vec::new();
+    let now = now_secs();
+    for name in task_names() {
+        if let Some(st) = task_state_raw(&name) {
+            let state = st.get("state").and_then(|v| v.as_str()).unwrap_or("running").to_string();
+            *counts.entry(state.clone()).or_insert(0) += 1;
+            let created = st.get("created_at").and_then(|v| v.as_i64()).unwrap_or(now);
+            tasks.push(serde_json::json!({
+                "id": name,
+                "label": st.get("label").cloned().unwrap_or(serde_json::json!("TASK")),
+                "state": state,
+                "step": st.get("step").cloned().unwrap_or(serde_json::json!("0/0")),
+                "elapsed_sec": (now - created).max(0),
+            }));
+        }
+    }
+    tasks.sort_by(|a, b| b["elapsed_sec"].as_i64().cmp(&a["elapsed_sec"].as_i64()));
+    let doc = serde_json::json!({
+        "states": {
+            "waiting": counts.get("waiting").unwrap_or(&0),
+            "running": counts.get("running").unwrap_or(&0),
+            "paused": counts.get("paused").unwrap_or(&0),
+            "manual": counts.get("manual").unwrap_or(&0),
+            "done": counts.get("done").unwrap_or(&0),
+            "cancelled": counts.get("cancelled").unwrap_or(&0),
+        },
+        "tasks": tasks,
+        "updated_at": now,
+    });
+    serde_json::to_vec(&doc).unwrap_or_else(|_| b"{}".to_vec())
+}
+
+fn ui_static(name: &str) -> Option<(String, Vec<u8>)> {
+    // 白名单：只允许这三个文件，杜绝路径穿越
+    let (file, ctype) = match name {
+        "index.html" => ("index.html", "text/html; charset=utf-8"),
+        "app.css" => ("app.css", "text/css; charset=utf-8"),
+        "app.js" => ("app.js", "application/javascript; charset=utf-8"),
+        _ => return None,
+    };
+    let body = std::fs::read(ui_root().join(file)).ok()?;
+    Some((ctype.to_string(), body))
+}
+
+fn ui_handle(mut stream: std::net::TcpStream, token: &str) {
+    use std::io::{Read, Write};
+    let mut buf = [0u8; 8192];
+    let n = match stream.read(&mut buf) {
+        Ok(n) => n,
+        Err(_) => return,
+    };
+    let req = String::from_utf8_lossy(&buf[..n]).to_string();
+    let line = req.lines().next().unwrap_or("");
+    let mut it = line.split_whitespace();
+    let _method = it.next().unwrap_or("GET");
+    let target = it.next().unwrap_or("/");
+    let (path, query) = target.split_once('?').unwrap_or((target, ""));
+
+    let qtok = query
+        .split('&')
+        .find_map(|kv| kv.strip_prefix("token="))
+        .map(url_decode)
+        .unwrap_or_default();
+    let htok = req
+        .lines()
+        .find_map(|l| {
+            let low = l.to_ascii_lowercase();
+            low.strip_prefix("x-ai-token:")
+                .map(|_| l["x-ai-token:".len()..].trim().to_string())
+        })
+        .unwrap_or_default();
+    let authed = !token.is_empty() && (qtok == token || htok == token);
+
+    let (code, ctype, body): (u16, &str, Vec<u8>) = if path == "/api/tasks" {
+        if authed {
+            (200, "application/json", ui_tasks_json())
+        } else {
+            (401, "application/json", b"{\"error\":\"unauthorized: token required\"}".to_vec())
+        }
+    } else if let Some((ct, body)) = ui_static(if path == "/" { "index.html" } else { path.trim_start_matches('/') }) {
+        (200, Box::leak(ct.into_boxed_str()), body)
+    } else {
+        (404, "application/json", b"{\"error\":\"not found\"}".to_vec())
+    };
+
+    let head = format!(
+        "HTTP/1.1 {code} {}\r\nContent-Type: {ctype}\r\nContent-Length: {}\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n",
+        if code == 200 { "OK" } else if code == 401 { "Unauthorized" } else { "Not Found" },
+        body.len()
+    );
+    let _ = stream.write_all(head.as_bytes());
+    let _ = stream.write_all(&body);
+    let _ = stream.flush();
+}
+
+fn ui_server() {
+    let listener = match std::net::TcpListener::bind("127.0.0.1:0") {
+        Ok(l) => l,
+        Err(e) => {
+            eprintln!("ui: bind 失败: {e}");
+            return;
+        }
+    };
+    let port = listener.local_addr().map(|a| a.port()).unwrap_or(0);
+    let token = ui_token_new();
+    let _ = std::fs::create_dir_all("/run/ai-host");
+    let _ = std::fs::write("/run/ai-host/ui.port", format!("{port}\n"));
+    let _ = std::fs::write("/run/ai-host/ui.token", format!("{token}\n"));
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = std::fs::set_permissions("/run/ai-host/ui.token", std::fs::Permissions::from_mode(0o600));
+    }
+    eprintln!(
+        "ui: 桌面 shell http://127.0.0.1:{port}/?token={}（root={}）",
+        token,
+        ui_root().display()
+    );
+    std::thread::spawn(move || {
+        for stream in listener.incoming().flatten() {
+            let tok = token.clone();
+            std::thread::spawn(move || ui_handle(stream, &tok));
+        }
+    });
+}
+
 // ---- 生命周期：信号 → 优雅卸载 → 退出 ----
 //
 // 背景：ai-fused 被 kill -9 / SIGTERM 直接退进程时，/ai 与 /work 会留下
@@ -1460,6 +1632,8 @@ fn main() {
     eprintln!("ai-fused: mounted /work");
     // 反扫盘：FUSE 遍历计数落盘（workspaced 每 5s 读差分）
     fuse_ops_writer();
+    // 桌面 shell：进程内只读 HTTP（D15）
+    ui_server();
     {
         let w = work.clone();
         std::thread::spawn(move || workfs::janitor(w, std::path::PathBuf::from("/ai/tasks")));

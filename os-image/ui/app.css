@@ -1,0 +1,46 @@
+:root{
+  --paper:#f5f3ea; --panel:#f7f5ed; --field:#eeede3; --ink:#28342c; --muted:#586256;
+  --accent:#355749; --sage:#64795e; --line:#d0cfc1; --highlight:#e4e7da; --warning:#86510d;
+  --radius:15px; --bar:51px;
+}
+*{box-sizing:border-box}
+html,body{height:100%;margin:0}
+body{
+  font-family:-apple-system,"PingFang SC","Microsoft YaHei","Noto Sans CJK SC",sans-serif;
+  color:var(--ink);
+  /* 壁纸：纯 CSS 渐变兜底（规范 D15/§8，禁止塞 2.5MB PNG） */
+  background:
+    radial-gradient(1200px 800px at 20% 0%, #eef0e2 0%, transparent 60%),
+    radial-gradient(900px 600px at 100% 100%, #e7ead9 0%, transparent 55%),
+    var(--paper);
+  padding-bottom:var(--bar);
+}
+.desk{padding:28px;max-width:980px}
+.panel{background:var(--panel);border:1px solid var(--line);border-radius:var(--radius);padding:18px 20px}
+h1{font-size:18px;margin:0 0 12px}
+.tasks{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:8px}
+.task{display:flex;gap:12px;align-items:center;background:var(--field);border-radius:10px;padding:10px 12px}
+.task .label{font-weight:600}
+.task .meta{color:var(--muted);font-size:13px}
+.badge{font-size:12px;padding:2px 8px;border-radius:999px;background:var(--highlight);color:var(--muted)}
+.badge.waiting,.badge.manual{background:#f6e9d6;color:var(--warning)}
+.badge.running{background:#dfe8dd;color:var(--accent)}
+.empty{color:var(--muted)}
+.bar{
+  position:fixed;left:0;right:0;bottom:0;height:var(--bar);
+  display:flex;align-items:center;justify-content:space-between;
+  padding:0 20px;background:var(--panel);border-top:1px solid var(--line);
+}
+.bar-left,.bar-right{display:flex;align-items:center;gap:14px}
+.brand{font-weight:700;color:var(--accent)}
+.entry{color:var(--muted)}
+.status{color:var(--muted);font-variant-numeric:tabular-nums}
+.sep{width:1px;height:20px;background:var(--line)}
+.clock{font-variant-numeric:tabular-nums}
+.ambient{position:fixed;inset:0;background:var(--paper);display:flex;flex-direction:column;
+  align-items:center;justify-content:center;gap:6px;z-index:10}
+.ambient-num{font-size:64px;font-weight:700;font-variant-numeric:tabular-nums;color:var(--ink)}
+.ambient-label{font-size:14px;color:var(--muted);letter-spacing:.2em}
+.ambient-wait{font-size:20px;color:var(--warning);font-variant-numeric:tabular-nums;margin-top:8px}
+.ambient-hint{margin-top:24px;color:var(--muted);font-size:13px}
+:focus-visible{outline:2px solid #3d6b54;outline-offset:2px}
