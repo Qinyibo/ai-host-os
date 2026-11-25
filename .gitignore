@@ -39,3 +39,7 @@ Thumbs.db
 *.p12
 .env
 secrets/
+
+# Python 缓存
+__pycache__/
+*.pyc
