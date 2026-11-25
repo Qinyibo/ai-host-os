@@ -1,0 +1,174 @@
+# RFC v1.1 → 实测后的路线偏离清单
+
+生成时间：2026-11-25
+用途：把「原始规格书（RFC v1.1）写的东西」与「因为实测数据而改掉的路线」逐条对照，供外部评审。
+每条只写：RFC 原文写了什么 / 实测发现了什么 / 现在改成什么 / 证据在哪 / 状态。
+
+约定：
+- **已完成**：已落地并有机器可查的证据
+- **已定**：决策已拍板，实现待排期
+- **待验证**：有初步数据，但样本不足，不作定论
+
+---
+
+## D1. L0 底座：Fedora bootc → 先用 Ubuntu（debootstrap）
+
+- **RFC**：§10.2 推荐 L0 用 Fedora `bootc`（OCI 镜像 + A/B 原子更新）；§2.2/§3.3 也按 bootc 生态设计。
+- **实测**：`quay.io/fedora/fedora-bootc:41` + bootc 1.8.0 能完整走通「拉镜像 → install to-disk → QEMU/OVMF 引导 → login」。但：
+  - 镜像拉取约 **50 分钟**（998MB 层，quay 多次断点续传）；
+  - `bootc install to-disk` 首跑 125s、二次 52s；
+  - 起机到 login **4–5s**（同环境 Ubuntu 底座 2.1s）；
+  - 引导需要 `--generic-image` 才能被全新 NVRAM 找到；串口必须安装时打 `console=ttyS0`；
+  - **A/B 切换与回滚未测**（需第二个 image ref，每次约 1GB）。
+- **现在**：Phase 1/2 用 **Ubuntu + debootstrap + FROM scratch + GPT(ESP+root)**，引导自建；bootc 留到 Phase 2 后再评估。
+- **证据**：`/srv/ai-host-os/bootc-spike/CONCLUSION.md`（不进 git）
+- **状态**：已定
+
+## D2. A/B 回滚：systemd-boot boot-counting → GRUB + grubenv
+
+- **RFC**：§3.3「Boot-Counting 启动计数看门狗，连续 3 次启动失败自动切回」。
+- **实测**：systemd-boot 255 的 boot counting 在本镜像**不生效**——做了 `+3-0-slot-a` / `+3-0-slot-b` 条目、默认先试 B，连跑 4 次 QEMU，条目名始终 `+3-0`（计数一次没减），全部停在 initramfs（`ALERT! /dev/vda9 does not exist`）。
+- **现在**：GRUB + `grubenv`（`boot_success` / `boot_counter`，字符串比较不依赖 GRUB 算术）。实测 3 次启动：`B(失败) → B(失败) → A(成功)`，回滚后 `boot_success=1 / boot_counter=-1`；反向断言（B 正常时）不误回滚。
+- **证据**：`out/rollback-20261125T034841/rollback.json`
+- **状态**：已完成
+
+## D3. 内存四态中的 Frozen-Throttled → 三态（冻结不承担内存回收）
+
+- **RFC**：§5.2 四态生命周期，`Frozen-Throttled` 预期「~15–25MB（zram 压）」。
+- **实测**：
+  - CDP `Page.setWebLifecycleState(frozen)` **20/20 成功，但内存 -99 ~ +5MB**，无收益；
+  - `cgroup.freeze=1` 无法按空间使用：Chromium 渲染进程按 **site-instance** 分配，同站点多 context 共用 renderer，cgroup 只能冻整棵进程树；要按空间冻结就必须每空间一个 Chromium 实例（+50–80MB/实例），违背「单共享底座」；
+  - 真正有效的是**驱逐**：销毁 context 释放 **396–705MB**，重建 **3.0s**（三次一致）。
+- **现在**：内存回收只用**驱逐**；`Frozen` 若保留只表示 CPU/timer 节流（降发热），不承诺省内存；内存态改 **三态** `Active-Visible / Warm-Headless / Evicted`；「10–15 冻结」改写为「10–15 个可驱逐空间（重建 3s）」。契约已同步（schema 里 `active-visible|warm-headless|evicted`）。
+- **证据**：`docs/spikes/browser-memory.md`、`metrics.json.browser_spike.freeze_saved_mb`
+- **状态**：已完成
+
+## D4. 单空间增量假设 35–60MB → 实测更低（但样本有限）
+
+- **RFC**：§1.3「单个无头 AI BrowserContext 增量 ~35–60MB」。
+- **实测**（PSS 记账，20 context 并发，三次运行）：
+
+  | 样本 | DOM/资源 | per-space PSS |
+  | --- | --- | --- |
+  | excalidraw.com（公开，画布/JS） | 324 nodes / 9 resources | 16.7MB |
+  | app.diagrams.net（公开，JS） | 35 nodes / 4 resources | 15.6MB |
+  | 本地合成压力页 | 5022 nodes / resources=0 | 15.4MB |
+
+  20 空间总增量 409–735MB，4GB 机未 OOM。
+- **现在**：**不改 KPI 承诺**（仍 2–4 活跃 + 10–15 可驱逐）。内存侧余量记为「理论上限远高于承诺」，把瓶颈重新识别为 **CPU**（QEMU 2 vCPU；真机 N100 4 核）。
+- **证据**：`docs/spikes/browser-memory.md`
+- **状态**：待验证（合成压力页 `resources=0`，还不是「资源重型」上限；真实登录态 SPA 按决定不做）
+
+## D5. 空载内存「≤280MB」单点指标 → 分布门槛
+
+- **RFC**：§1.3「无头/点阵看板态空载 ≤280MB，`free -m` 实测」。
+- **实测**：单次采样波动大；5 次冷启分布
+  - 优化前 `[257, 261, 271, 273, 287]` p50=271.0 / p95=284.2
+  - 优化后 `[264, 266, 270, 272, 273]` p50=270.0 / p95=272.8
+  - 用户态 PSS 合计仅 ~20MB，**内核 ~110MB 不可回收**是主因。
+- **现在**：门槛改 **p50 ≤ 270 / p95 ≤ 285**；文档里把 RFC 的「≤280MB」标注为**典型值（p50）**并附分布与原因；同时拒绝自编译内核（见 D6）。
+- **证据**：`out/memdist-*/distribution.json`、`docs/BLOCKERS.md` B7
+- **状态**：已完成
+
+## D6. 「自编译内核省 30–50MB」被否决（立项边界）
+
+- **RFC**：§1.2 非目标第 1 条「不自研 Linux 内核与硬件驱动，全部复用 Linux 主线内核」。
+- **实测/评估**：内存压力主要来自内核 ~110MB；自编译精简内核可省 30–50MB，但违反上述非目标，且后续维护成本高。
+- **现在**：不做；内存优化只走用户态与配置层（journald 上限、去 resolved 等）。
+- **证据**：`docs/BLOCKERS.md` B7
+- **状态**：已定
+
+## D7. dsh「单守护进程常驻」→ 4GB 机型 supervisor + 按需 fork
+
+- **RFC**：§6.1「装配为单一常驻守护进程 `dsh-daemon`」。
+- **实测**：
+  - npm 上的 `deepseek-harness` 是 0.0.1 占名包；真包是 `@deepseek-ai/dsh@0.2.2-rc.5`（engines `node >=24.9.0`）；
+  - dsh 单进程峰值 **RSS 328MB**；若常驻，总 used 400–600MB，**280MB 红线必破**；
+  - 按需 fork 实测：每任务 **3.5s**、峰值 310–338MB、supervisor 常驻 **3MB**、3/3 任务无泄漏。
+- **现在（外部评审后修订）**：**Scale-to-Zero 单实例模式**——
+  - supervisor 常驻（实测 3MB），空闲时**不持有 dsh 进程**；
+  - 有任务时拉起**单个** dsh 实例，由它内部处理并发（不再多任务各 fork 一个，避免同时多份 328MB 撑爆 4GB）；
+  - 全部空闲 N 分钟后 dsh 自动退出，内存归还（328MB 释放）；
+  - 8GB 机型可配置为常驻（单独记账 400–600MB）；
+  - CI 用本地 **mock provider**（Anthropic Messages 假端点）验链路，不引入真 API key。
+  - 门槛口径补充：280MB 只约束**空闲稳态**；任务执行期与"暖态"单独记 `used_with_dsh_mb`，并要求"空闲 N 分钟后回落到 ≤285MB"可测。
+- **证据**：`metrics.json.dsh_tasks / dsh_supervisor`、`docs/BLOCKERS.md` B1
+- **状态**：已完成
+
+## D8. 保留 systemd-resolved → 移除（省 5MB）
+
+- **RFC**：§3.1 包清单保留 `systemd-networkd` + `systemd-resolved`。
+- **实测**：移除 resolved、DNS 直接写 `/etc/resolv.conf`（指向 QEMU slirp 的 10.0.2.3）后 **省 ~5MB**，且少一个常驻单元；出网探针全绿。
+- **附带的真 bug**：`/etc/resolv.conf` 在 provisioned rootfs 里是指向 `/run/...` 的**悬空符号链接**，构建时写进 tmpfs，开机为空 → DNS 全断。修法：先删链接再落真实文件。
+- **现在（外部评审后修订）**：QEMU 阶段保留静态 `/etc/resolv.conf`；但**明确标记**：真机 + Tailscale MagicDNS 联调阶段允许恢复 `systemd-resolved`——不为省 5MB 牺牲 Wi-Fi/DHCP/Tailscale 的稳定性。恢复条件（真机带 Wi-Fi、需要 MagicDNS 解析）与回退步骤写进 RUN-LOCAL/真机文档。
+- **证据**：`tools/qemu-ci/net-probe.sh`、`metrics.json.net_probe`
+- **状态**：已完成
+
+## D9. 裁剪 linux-modules-extra「省内存」→ 实测无效（只省磁盘）
+
+- **预期**：裁掉非白名单模块以降低内存（探索项）。
+- **实测**：模块数 48 → 35，**内存无变化**（未加载的模块只占磁盘）。
+- **现在**：裁剪保留（省镜像体积），不再把它计入内存收益。
+- **状态**：已验证无效（记录在案，避免重复尝试）
+
+## D10. journald 32MB 上限 / 关 tty2–6 → 收益为 0（本来就满足）
+
+- **RFC**：§3.1「journald 内存日志 ≤32MB」；精简 getty。
+- **实测**：journald 磁盘占用 8.0MB、RSS 8MB（本就在限内）；`getty@tty2–6` 本来就没启用（`getty_running=0`）。
+- **现在**：配置落实并保留，但**收益记为 0**（不做「已优化」的虚假汇报）。
+- **证据**：`docs/BLOCKERS.md` B7
+- **状态**：已验证无收益
+
+## D11. 液态指针：二阶弹簧 + metaball 吸附 → 命中/视觉分离 + 形态驱动精确模式
+
+- **RFC**：§7.3「二阶弹簧阻尼追踪 + SDF 拉伸 + Metaball `smin` 磁吸融化 + 悬停控件边缘吸附」。
+- **补充输入**：用户给出交互规格（高速伸展 / 低速吸附 / 进入包裹 / 密集分裂；三条硬要求：命中一致、精确操作自动回退、跟手性），并明确不考虑 Android 路线。
+- **技术核实**：
+  - Smithay 确有 `src/wayland/cursor_shape.rs`（`wp_cursor_shape_v1` 可用）→ 可用光标形态直接判定精确模式，不必猜控件；
+  - **Wayland 合成器拿不到控件几何**（只知道窗口），所以「吸附/包裹」需要几何数据源；原设计列了三档（CDP → AT-SPI2 → 无几何）。
+- **现在（外部评审后修订）**：第一原则「命中层与视觉层彻底分离」（命中永远用 libinput 原始坐标，液态只在独立 cursor pass 绘制）；五态机保留；**几何只做两档，砍掉 AT-SPI2**：
+  - A 档：自家 UI / 自家浏览器池（CDP 取 DOM 包围盒）；
+  - B 档：普通第三方窗口 → **纯速度形变，不做吸附/包裹**（不读无障碍树）。
+  - 理由：AT-SPI2 覆盖率与延迟都要实测投入，且只能覆盖部分 toolkit；v1 先不做，留作 v2 可选增强（不是必达）。
+  - metaball 磁吸降级为 v2 增强项，不是第一版必达。
+- **证据**：`docs/specs/LIQUID-CURSOR.md`、`docs/PLAN-day1-5.md` Phase 3 DoD
+- **状态**：已定（未实现）
+
+## D12. 浏览器控制层：Playwright / ego-lite → 裸 CDP 为主
+
+- **RFC**：§5 提「吸收 ego-lite 与 agenticbrowser 的提速理念」，未明确控制层。
+- **实测**：全程**裸 CDP**（无 Playwright 运行时）已跑通 20 context 创建、冻结、驱逐、重建、AX 树取样；少一层 Node 依赖、内存更省、生命周期控制更直接。
+- **现在**：控制层用**裸 CDP**；Playwright 仅做测试对照；ego-lite（MIT，登录态共享）留 Phase 2 spike 评估。
+- **状态**：已定
+
+## D13. QEMU-CI 增加「guest 出网」前置断言（增项，非偏离）
+
+- **起因**：一次 spike 的样本全是 `chrome-error://`，原因是 guest DNS 断了，而 CI 没检查出网，静默产出了无效数字。
+- **现在**：`net-probe.sh` 作为 CI 前置硬断言（resolv.conf / 路由 / getent / nslookup / curl IP / curl 域名），不通直接 fail；spike 样本再加一层「URL 必须 http(s) 且 resources>0」的有效性断言。
+- **证据**：`tools/qemu-ci/net-probe.sh`、`metrics.json.net_probe`
+- **状态**：已完成
+
+---
+
+## 尚未验证、可能还要改的（提前列出，避免以后被动）
+
+1. **资源重型上限样本**：合成压力页 `resources=0`，需补 ≥20 张真图 / JS bundle / 2MB JSON 后再测 per-space PSS。**（评审后升为最高优先）**
+2. **按域名 Cookie 隔离（Phase 2 优先项）**：白名单外零泄漏 + 登录态可用率 ≥90%。
+3. ~~Lightpanda / Servo 省内存轨~~ —— **评审后取消**：不做基准、不引入第三条引擎轨。
+4. **AT-SPI2 覆盖率与延迟** —— **评审后从 v1 移除**，降为 v2 可选增强。
+5. ~~11.5MB 级用户态内存优化~~ —— **评审后停止**：收益太小，不再投入。
+6. **真机烤机**：全部数据来自 QEMU/KVM，真实老笔记本/迷你主机未上。
+7. **dsh Scale-to-Zero 的空闲回收**：需实测"任务结束 N 分钟后 used 回落到 ≤285MB"。N 待定。
+
+---
+
+## 外部评审修订记录（2026-11-25）
+
+外部评审（Gemini）已过，**D1 / D2 / D3 / D5 / D6 / D12 / D13 全部确认**。四条修订决议：
+
+| 编号 | 原方案 | 修订后 |
+| --- | --- | --- |
+| D7 | 每任务 fork 一个 dsh（3.5s/任务） | **Scale-to-Zero 单实例**：supervisor 3MB 常驻，有任务时拉起**一个** dsh 处理并发；全空闲 N 分钟后退出、释放 328MB。避免多任务并发撑爆 4GB |
+| D8 | 移除 systemd-resolved | QEMU 阶段保持静态 resolv.conf；**真机 + Tailscale MagicDNS 联调时允许恢复 resolved**，不为 5MB 牺牲 Wi-Fi/DHCP/Tailscale 稳定性 |
+| D11 | 三档几何（CDP / AT-SPI2 / 无形变） | **砍掉 AT-SPI2**：v1 两档——自家 UI/CDP 几何 + 第三方窗口纯形变；AT-SPI2 降为 v2 可选增强 |
+| 范围 | Lightpanda / Servo 第三条引擎轨；继续抠 11.5MB 级用户态内存 | **两条都停**。下一步优先：① 资源重型压力页 PSS 测试 ② Phase 2 按域名 Cookie 隔离 |
