@@ -39,6 +39,7 @@ COPY dsh/ /opt/dsh/
 COPY dsh-daemon/ /usr/local/lib/ai-host/dsh-daemon/
 COPY mock-provider/ /usr/local/lib/ai-host/mock-provider/
 COPY browser-pool/ /usr/local/lib/ai-host/browser-pool/
+COPY workspaced/ /usr/local/lib/ai-host/workspaced/
 
 # Chromium headless shell（浏览器池 spike）+ CDP 采集脚本；只用于测量，不进业务
 COPY chromium/ /opt/chromium/
@@ -52,6 +53,8 @@ RUN set -eux; \
     mkdir -p /etc/systemd/system/timers.target.wants; \
     mkdir -p /etc/systemd/system/sockets.target.wants; \
     mkdir -p /ai /var/lib/ai-host/ci /var/lib/ai-host/tasks /var/lib/ai-host/browser; \
+    # B2 文件索引：SQLite 库与 spool/queue/replies 必须在镜像里就建好
+    mkdir -p /var/lib/ai-host/index/spool /var/lib/ai-host/index/queue /var/lib/ai-host/index/replies /var/lib/ai-host/work; \
     # dsh 凭证/环境放这里（demo 镜像也要有，否则用户进去 dsh 起不来会以为坏了）
     mkdir -p /etc/ai-host; \
     # ai-fused 二进制（artifacts.tar 由 build-image.sh 生成，可能是空包）
@@ -62,6 +65,8 @@ RUN set -eux; \
            /etc/systemd/system/multi-user.target.wants/ai-fused.service; \
     ln -sf /etc/systemd/system/dsh-daemon.service \
            /etc/systemd/system/multi-user.target.wants/dsh-daemon.service; \
+    ln -sf /etc/systemd/system/ai-workspaced.service \
+           /etc/systemd/system/multi-user.target.wants/ai-workspaced.service; \
     # ai-browserd 不随机启动：它带 Chromium（~70MB 常驻），会污染空载基线；
     # 需要时由探针/上层 systemctl start 拉起。
     # mock-provider 故意不开机自启：它常驻约 40MB，会污染空载内存基线。

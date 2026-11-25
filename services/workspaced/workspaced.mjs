@@ -1,0 +1,433 @@
+#!/usr/bin/env node
+// ai-workspaced —— 文件元数据索引守护（Phase 2 B2）
+//
+// 职责（FILE-MANAGEMENT §12）：
+//   1. 把 ai-fused 追加的 /work 写事件（create/write/mkdir/unlink/rmdir/rename）
+//      批量入库：SQLite WAL，200ms 或 512 条提交一次，绝不每条 fsync。
+//   2. 回答 /ai/files/query：从 index/queue/*.json 取 DSL，结果写 replies/*.json。
+//   3. 每 5s 落盘 /ai/files/index（最近 200 条 JSONL）与 /ai/files/stats。
+//   4. 启动时若库是空的，只扫 /var/lib/ai-host/work 做一次 bootstrap（永不整盘 walk）。
+//
+// 明确不做：find/du 能力、整盘扫描、每条事件的 fsync。
+
+import fs from 'node:fs';
+import path from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
+
+const INDEX_DIR = process.env.AI_INDEX_DIR || '/var/lib/ai-host/index';
+const WORK_ROOT = process.env.AI_WORK_ROOT || '/var/lib/ai-host/work';
+const SPOOL = path.join(INDEX_DIR, 'spool', 'events.jsonl');
+const DB_PATH = process.env.AI_INDEX_DB || path.join(INDEX_DIR, 'files.db');
+const QUEUE = path.join(INDEX_DIR, 'queue');
+const REPLIES = path.join(INDEX_DIR, 'replies');
+const OFFSET_FILE = path.join(INDEX_DIR, 'spool.offset');
+const RECENT_FILE = path.join(INDEX_DIR, 'recent.jsonl');
+const STATS_FILE = path.join(INDEX_DIR, 'stats.json');
+const AUDIT_FILE = '/var/lib/ai-host/audit/events.jsonl';
+
+const BATCH_MAX = 512;
+const TICK_MS = 200;
+const STATS_MS = 5000;
+const QUEUE_MS = 100;
+const MAX_BROWSE = 50000;
+
+for (const d of [INDEX_DIR, path.dirname(SPOOL), QUEUE, REPLIES]) {
+  fs.mkdirSync(d, { recursive: true });
+}
+
+function log(...a) {
+  console.log(`[workspaced]`, ...a);
+}
+
+const db = new DatabaseSync(DB_PATH);
+db.exec(`
+PRAGMA journal_mode=WAL;
+PRAGMA synchronous=NORMAL;
+PRAGMA busy_timeout=5000;
+CREATE TABLE IF NOT EXISTS files(
+  path TEXT PRIMARY KEY,
+  inode INTEGER DEFAULT 0,
+  size INTEGER DEFAULT 0,
+  mtime INTEGER DEFAULT 0,
+  ctime INTEGER DEFAULT 0,
+  kind TEXT DEFAULT 'file',
+  mime TEXT,
+  sha256 TEXT,
+  task_id TEXT,
+  tags TEXT DEFAULT '[]',
+  refcount INTEGER DEFAULT 1,
+  updated INTEGER DEFAULT 0
+);
+CREATE INDEX IF NOT EXISTS idx_files_mtime ON files(mtime);
+CREATE INDEX IF NOT EXISTS idx_files_size ON files(size);
+CREATE INDEX IF NOT EXISTS idx_files_task ON files(task_id);
+CREATE TABLE IF NOT EXISTS meta(k TEXT PRIMARY KEY, v TEXT);
+`);
+
+const upsert = db.prepare(`
+INSERT INTO files(path,inode,size,mtime,ctime,kind,mime,task_id,tags,refcount,updated)
+VALUES(?,?,?,?,?,?,?,?,?,?,?)
+ON CONFLICT(path) DO UPDATE SET
+  inode=excluded.inode, size=excluded.size, mtime=excluded.mtime,
+  ctime=excluded.ctime, kind=excluded.kind, mime=excluded.mime,
+  task_id=excluded.task_id, updated=excluded.updated
+`);
+const delOne = db.prepare('DELETE FROM files WHERE path=?');
+const delTree = db.prepare("DELETE FROM files WHERE path=? OR path LIKE ? ESCAPE '\\'");
+const count = db.prepare('SELECT COUNT(*) AS n FROM files');
+const upsertMeta = db.prepare('INSERT INTO meta(k,v) VALUES(?,?) ON CONFLICT(k) DO UPDATE SET v=excluded.v');
+const getMeta = db.prepare('SELECT v FROM meta WHERE k=?');
+
+const MIME = {
+  '.md': 'text/markdown', '.txt': 'text/plain', '.json': 'application/json',
+  '.jsonl': 'application/x-jsonlines', '.csv': 'text/csv', '.log': 'text/plain',
+  '.html': 'text/html', '.css': 'text/css', '.js': 'text/javascript',
+  '.mjs': 'text/javascript', '.png': 'image/png', '.jpg': 'image/jpeg',
+  '.jpeg': 'image/jpeg', '.gif': 'image/gif', '.svg': 'image/svg+xml',
+  '.pdf': 'application/pdf', '.zip': 'application/zip', '.tar': 'application/x-tar',
+  '.gz': 'application/gzip', '.yaml': 'application/yaml', '.yml': 'application/yaml',
+  '.sh': 'text/x-shellscript', '.py': 'text/x-python',
+};
+
+function mimeOf(p) {
+  return MIME[path.extname(p).toLowerCase()] || 'application/octet-stream';
+}
+
+function taskOf(logical) {
+  const m = /^\/work\/([^/]+)\//.exec(logical);
+  return m ? m[1] : null;
+}
+
+function backendOf(logical) {
+  if (logical === '/work' || logical === '/work/') return WORK_ROOT;
+  if (!logical.startsWith('/work/')) return null;
+  return path.join(WORK_ROOT, logical.slice('/work/'.length));
+}
+
+function escapeLike(s) {
+  return s.replace(/[\\%_]/g, (c) => '\\' + c);
+}
+
+function audit(obj) {
+  try {
+    fs.mkdirSync(path.dirname(AUDIT_FILE), { recursive: true });
+    fs.appendFileSync(AUDIT_FILE, JSON.stringify(obj) + '\n');
+  } catch { /* 审计失败不能拖垮索引 */ }
+}
+
+// ---------------------------------------------------------------- spool 导入
+
+function readOffset() {
+  try {
+    const n = Number(fs.readFileSync(OFFSET_FILE, 'utf8').trim());
+    return Number.isFinite(n) && n >= 0 ? n : 0;
+  } catch {
+    return 0;
+  }
+}
+
+let offset = readOffset();
+let imported = 0;
+
+function applyEvents(evs) {
+  const t0 = Date.now();
+  let lastTs = 0;
+  db.exec('BEGIN');
+  try {
+    for (const ev of evs) {
+      const p = ev.path;
+      if (!p) continue;
+      const op = ev.op;
+      const task = ev.task_id || taskOf(p) || null;
+      const mtime = Number(ev.mtime) || Math.floor(Date.now() / 1000);
+      lastTs = Math.max(lastTs, Number(ev.ts) || 0);
+      if (op === 'unlink') {
+        delOne.run(p);
+      } else if (op === 'rmdir') {
+        delTree.run(p, escapeLike(p) + '/%');
+      } else if (op === 'rename') {
+        const from = ev.from;
+        if (from) delTree.run(from, escapeLike(from) + '/%');
+        upsert.run(p, Number(ev.inode) || 0, Number(ev.size) || 0, mtime, mtime,
+          ev.kind === 'dir' ? 'dir' : 'file', mimeOf(p), task, '[]', 1, Date.now() / 1000);
+      } else {
+        // create / write / mkdir
+        const st = (() => {
+          try { return fs.lstatSync(backendOf(p) || p); } catch { return null; }
+        })();
+        const inode = Number(ev.inode) || (st ? Number(st.ino) : 0);
+        const size = st ? st.size : Number(ev.size) || 0;
+        const kind = (ev.kind === 'dir' || (st && st.isDirectory())) ? 'dir' : 'file';
+        const mt = Math.floor((st ? st.mtimeMs : Date.now()) / 1000);
+        upsert.run(p, inode, size, mt, mt, kind, mimeOf(p), task, '[]', 1, Date.now() / 1000);
+      }
+    }
+    if (lastTs) upsertMeta.run('last_event_ts', String(lastTs));
+    upsertMeta.run('last_import_at', String(Math.floor(Date.now() / 1000)));
+    db.exec('COMMIT');
+  } catch (e) {
+    try { db.exec('ROLLBACK'); } catch {}
+    log('batch 失败', e.message);
+    return 0;
+  }
+  imported += evs.length;
+  return Date.now() - t0;
+}
+
+function importOnce() {
+  let st;
+  try { st = fs.statSync(SPOOL); } catch { return 0; }
+  if (st.size < offset) offset = 0;           // spool 被截断 → 从头来
+  if (st.size === offset) return 0;
+  const len = Math.min(st.size - offset, 4 * 1024 * 1024);
+  const buf = Buffer.alloc(len);
+  const fd = fs.openSync(SPOOL, 'r');
+  try { fs.readSync(fd, buf, 0, len, offset); } finally { fs.closeSync(fd); }
+  const lastNl = buf.lastIndexOf(10);
+  if (lastNl < 0) return 0;
+  const text = buf.subarray(0, lastNl + 1).toString('utf8');
+  const evs = [];
+  for (const line of text.split('\n')) {
+    if (!line.trim()) continue;
+    try { evs.push(JSON.parse(line)); } catch { /* 坏行跳过，不阻塞后续 */ }
+  }
+  if (evs.length) {
+    const ms = applyEvents(evs);
+    if (ms > 50) log(`导入 ${evs.length} 条耗时 ${ms}ms`);
+  }
+  offset += lastNl + 1;
+  try { fs.writeFileSync(OFFSET_FILE, String(offset)); } catch {}
+  return evs.length;
+}
+
+// ---------------------------------------------------------------- bootstrap
+
+function bootstrap() {
+  const n = count.get().n;
+  if (n > 0) return;
+  if (!fs.existsSync(WORK_ROOT)) return;
+  const t0 = Date.now();
+  let seen = 0;
+  const stack = [{ dir: WORK_ROOT, depth: 0 }];
+  db.exec('BEGIN');
+  try {
+    while (stack.length && seen < MAX_BROWSE) {
+      const { dir, depth } = stack.pop();
+      let rd;
+      try { rd = fs.readdirSync(dir, { withFileTypes: true }); } catch { continue; }
+      for (const e of rd) {
+        const abs = path.join(dir, e.name);
+        const logical = '/work' + abs.slice(WORK_ROOT.length);
+        let st;
+        try { st = fs.lstatSync(abs); } catch { continue; }
+        const kind = st.isDirectory() ? 'dir' : (st.isSymbolicLink() ? 'symlink' : 'file');
+        const mt = Math.floor(st.mtimeMs / 1000);
+        upsert.run(logical, Number(st.ino), st.isDirectory() ? 0 : st.size, mt, mt,
+          kind, mimeOf(logical), taskOf(logical), '[]', 1, Date.now() / 1000);
+        seen++;
+        if (kind === 'dir' && depth < 6) stack.push({ dir: abs, depth: depth + 1 });
+        if (seen >= MAX_BROWSE) break;
+      }
+    }
+    db.exec('COMMIT');
+  } catch (e) {
+    try { db.exec('ROLLBACK'); } catch {}
+    log('bootstrap 失败', e.message);
+    return;
+  }
+  upsertMeta.run('bootstrap_at', String(Math.floor(Date.now() / 1000)));
+  log(`bootstrap 完成：${seen} 条，${Date.now() - t0}ms`);
+}
+
+// ---------------------------------------------------------------- 查询
+
+function globToLike(g) {
+  let out = '';
+  for (const ch of g) {
+    if (ch === '*') out += '%';
+    else if (ch === '?') out += '_';
+    else if (ch === '%' || ch === '_' || ch === '\\') out += '\\' + ch;
+    else out += ch;
+  }
+  return out;
+}
+
+function b64enc(o) { return Buffer.from(JSON.stringify(o)).toString('base64url'); }
+function b64dec(s) {
+  try { return JSON.parse(Buffer.from(s, 'base64url').toString('utf8')); } catch { return null; }
+}
+
+const ORDER = {
+  'mtime:desc': { sql: 'mtime DESC, path ASC', cur: (c) => ['(mtime < ? OR (mtime = ? AND path > ?))', [c.v, c.v, c.p]] },
+  'mtime:asc': { sql: 'mtime ASC, path ASC', cur: (c) => ['(mtime > ? OR (mtime = ? AND path > ?))', [c.v, c.v, c.p]] },
+  'size:desc': { sql: 'size DESC, path ASC', cur: (c) => ['(size < ? OR (size = ? AND path > ?))', [c.v, c.v, c.p]] },
+  'path:asc': { sql: 'path ASC', cur: (c) => ['path > ?', [c.p]] },
+};
+
+function runQuery(q) {
+  const t0 = process.hrtime.bigint();
+  const prefix = String(q.path_prefix || '');
+  if (prefix.length < 2 || prefix.length > 512) {
+    return { error: 'EINVAL: path_prefix 必填（2..512 字符），禁止全库扫' };
+  }
+  const limit = Math.min(Math.max(Number(q.limit) || 50, 1), 200);
+  const orderKey = ORDER[q.order] ? q.order : 'mtime:desc';
+  const order = ORDER[orderKey];
+  const where = ["path LIKE ? ESCAPE '\\'"];
+  const args = [escapeLike(prefix) + '%'];
+  if (q.name_glob) { where.push("path LIKE ? ESCAPE '\\'"); args.push('%' + globToLike(String(q.name_glob))); }
+  if (q.min_size != null) { where.push('size >= ?'); args.push(Number(q.min_size)); }
+  if (q.max_size != null) { where.push('size <= ?'); args.push(Number(q.max_size)); }
+  if (q.kind) { where.push('kind = ?'); args.push(String(q.kind)); }
+  if (q.task_id) { where.push('task_id = ?'); args.push(String(q.task_id)); }
+  if (q.tag) { where.push("tags LIKE ? ESCAPE '\\'"); args.push('%"' + escapeLike(String(q.tag)) + '"%'); }
+  let cursor = null;
+  if (q.cursor) {
+    cursor = b64dec(String(q.cursor));
+    if (cursor && typeof cursor.p === 'string') {
+      const [cond, cargs] = order.cur(cursor);
+      where.push(cond);
+      args.push(...cargs);
+    }
+  }
+  const sql = `SELECT path,inode,size,mtime,ctime,kind,mime,sha256,task_id,tags,refcount
+               FROM files WHERE ${where.join(' AND ')}
+               ORDER BY ${order.sql} LIMIT ${limit + 1}`;
+  let rows;
+  try {
+    rows = db.prepare(sql).all(...args);
+  } catch (e) {
+    return { error: 'EINVAL: ' + e.message };
+  }
+  const hasMore = rows.length > limit;
+  const page = hasMore ? rows.slice(0, limit) : rows;
+  const items = page.map((r) => {
+    const o = { path: r.path, size: r.size, mtime: r.mtime, ctime: r.ctime, kind: r.kind };
+    if (r.inode) o.inode = r.inode;
+    if (r.mime) o.mime = r.mime;
+    if (r.sha256) o.sha256 = r.sha256;
+    if (r.task_id) o.task_id = r.task_id;
+    let tags = [];
+    try { tags = JSON.parse(r.tags || '[]'); } catch {}
+    if (Array.isArray(tags) && tags.length) o.tags = tags.slice(0, 8);
+    if (r.refcount != null) o.refcount = r.refcount;
+    return o;
+  });
+  let nextCursor;
+  if (hasMore && page.length) {
+    const last = page[page.length - 1];
+    const v = orderKey.startsWith('mtime') ? last.mtime : orderKey.startsWith('size') ? last.size : last.path;
+    nextCursor = b64enc({ v, p: last.path });
+  }
+  const out = {
+    items,
+    returned: items.length,
+    has_more: hasMore,
+    took_ms: Number(process.hrtime.bigint() - t0) / 1e6,
+  };
+  if (nextCursor) out.next_cursor = nextCursor;
+  return out;
+}
+
+function serveQueue() {
+  let names;
+  try { names = fs.readdirSync(QUEUE); } catch { return; }
+  for (const n of names) {
+    if (!n.endsWith('.json')) continue;
+    const p = path.join(QUEUE, n);
+    let doc;
+    try { doc = JSON.parse(fs.readFileSync(p, 'utf8')); } catch { fs.rmSync(p, { force: true }); continue; }
+    const rid = doc.request_id || n.replace(/\.json$/, '');
+    const res = runQuery(doc);
+    if (res.error) {
+      audit({ ts: Math.floor(Date.now() / 1000), event: 'files_query_denied', reason: res.error, query: doc });
+      delete res.error;
+      res.items = [];
+      res.returned = 0;
+      res.has_more = false;
+    }
+    try {
+      fs.writeFileSync(path.join(REPLIES, `${rid}.json`), JSON.stringify(res) + '\n');
+    } catch (e) {
+      log('写回执失败', rid, e.message);
+    }
+    fs.rmSync(p, { force: true });
+  }
+}
+
+// ---------------------------------------------------------------- index/stats 落盘
+
+function writeStats() {
+  try {
+    const n = count.get().n;
+    const total = db.prepare('SELECT COALESCE(SUM(size),0) AS b FROM files').get().b;
+    const byTask = db.prepare(`SELECT task_id, COUNT(*) AS files, COALESCE(SUM(size),0) AS b
+                               FROM files WHERE task_id IS NOT NULL GROUP BY task_id
+                               ORDER BY files DESC LIMIT 100`).all();
+    const dedupe = db.prepare('SELECT COALESCE(SUM(size * (refcount - 1)),0) AS b FROM files WHERE refcount > 1').get().b;
+    const tsRow = db.prepare("SELECT v FROM meta WHERE k='last_event_ts'").get();
+    const impRow = db.prepare("SELECT v FROM meta WHERE k='last_import_at'").get();
+    // index_lag_s = 写事件产生 → 入库 的延迟，不是「多久没有新事件」。
+    // 空闲时保持 0，否则会误导上层以为索引落后了。
+    const lastEvent = tsRow ? Number(tsRow.v) : 0;
+    const lastImport = impRow ? Number(impRow.v) : 0;
+    const recRow = db.prepare("SELECT v FROM meta WHERE k='last_reconcile_at'").get();
+    const now = Math.floor(Date.now() / 1000);
+    const stats = {
+      files: n,
+      total_mb: Math.round((total / 1048576) * 10) / 10,
+      by_task: byTask.map((r) => ({ task_id: r.task_id, files: r.files, mb: Math.round((r.b / 1048576) * 10) / 10 })),
+      dedupe_saved_mb: Math.round((dedupe / 1048576) * 10) / 10,
+      index_lag_s: lastEvent && lastImport ? Math.max(0, Math.min(lastImport - lastEvent, now - lastEvent)) : 0,
+    };
+    if (recRow) stats.last_reconcile_at = Number(recRow.v);
+    fs.writeFileSync(STATS_FILE, JSON.stringify(stats) + '\n');
+
+    const recent = db.prepare(`SELECT path,inode,size,mtime,ctime,kind,mime,sha256,task_id,tags,refcount
+                               FROM files ORDER BY updated DESC LIMIT 200`).all();
+    const lines = recent.map((r) => {
+      const o = { path: r.path, size: r.size, mtime: r.mtime, ctime: r.ctime, kind: r.kind };
+      if (r.inode) o.inode = r.inode;
+      if (r.mime) o.mime = r.mime;
+      if (r.sha256) o.sha256 = r.sha256;
+      if (r.task_id) o.task_id = r.task_id;
+      const tags = JSON.parse(r.tags || '[]');
+      if (tags.length) o.tags = tags.slice(0, 8);
+      if (r.refcount != null) o.refcount = r.refcount;
+      return JSON.stringify(o);
+    });
+    fs.writeFileSync(RECENT_FILE, lines.join('\n') + (lines.length ? '\n' : ''));
+  } catch (e) {
+    log('stats 落盘失败', e.message);
+  }
+}
+
+// ---------------------------------------------------------------- 主循环
+
+const started = Date.now();
+bootstrap();
+log(`启动：db=${DB_PATH} offset=${offset} 已有 ${count.get().n} 条`);
+
+const tick = setInterval(() => {
+  try {
+    let rounds = 0;
+    while (importOnce() && rounds++ < 8) { /* 一次最多追 8 批 */ }
+  } catch (e) { log('import 异常', e.message); }
+}, TICK_MS);
+
+const queueTimer = setInterval(() => {
+  try { serveQueue(); } catch (e) { log('queue 异常', e.message); }
+}, QUEUE_MS);
+
+const statsTimer = setInterval(writeStats, STATS_MS);
+setTimeout(writeStats, 300);
+
+function shutdown(sig) {
+  log(`收到 ${sig}，退出`);
+  clearInterval(tick); clearInterval(queueTimer); clearInterval(statsTimer);
+  try { db.close(); } catch {}
+  process.exit(0);
+}
+process.on('SIGTERM', () => shutdown('SIGTERM'));
+process.on('SIGINT', () => shutdown('SIGINT'));
+process.on('uncaughtException', (e) => { log('未捕获异常', e.stack || e.message); audit({ ts: Math.floor(Date.now() / 1000), event: 'workspaced_crash', error: String(e.message) }); process.exit(1); });

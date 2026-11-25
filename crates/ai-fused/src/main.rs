@@ -46,15 +46,45 @@ const FILE_LAST_REPLY: u64 = 22;
 
 const SPACE_BASE: u64 = 1000;
 
+// /ai/files/*（Phase 2 B2）：索引查询面
+const DIR_FILES: u64 = 32;
+const FILE_FILES_QUERY: u64 = 33;
+const FILE_FILES_INDEX: u64 = 34;
+const FILE_FILES_STATS: u64 = 35;
+
 struct AiFs {
     /// 写 /ai/browser/new_space 之后，同一路径读回执（Phase 2 最小实现）
     last_reply: Mutex<Option<Vec<u8>>>,
+    /// 写 /ai/files/query 之后，同一路径读回执（B2）
+    files_reply: Mutex<Option<Vec<u8>>>,
     /// /work 闸门共享状态（配额/用量）
     work: workfs::Shared,
 }
 
 fn browser_state() -> PathBuf {
     PathBuf::from("/var/lib/ai-host/browser")
+}
+
+fn index_state() -> PathBuf {
+    PathBuf::from("/var/lib/ai-host/index")
+}
+
+/// /ai/files/index：最近 200 条 JSONL（ai-workspaced 每 5s 落盘）
+fn files_index_bytes() -> Vec<u8> {
+    std::fs::read(index_state().join("recent.jsonl")).unwrap_or_default()
+}
+
+/// /ai/files/stats：索引守护没起来时也返回合法零值，不让 AI 拿到 ENOENT
+fn files_stats_bytes() -> Vec<u8> {
+    std::fs::read(index_state().join("stats.json")).unwrap_or_else(|_| {
+        b"{\"files\":0,\"total_mb\":0.0,\"by_task\":[],\"dedupe_saved_mb\":0.0,\"index_lag_s\":0}\n"
+            .to_vec()
+    })
+}
+
+/// 写入口：写完读同一路径拿回执
+fn is_write_entry(ino: u64) -> bool {
+    ino == FILE_NEW_SPACE || ino == FILE_LAST_REPLY || ino == FILE_FILES_QUERY || is_ctl_ino(ino)
 }
 
 fn space_names() -> Vec<String> {
@@ -397,12 +427,24 @@ fn content_for(ino: u64) -> Option<Vec<u8>> {
         FILE_SUMMARY => tasks_summary(),
         FILE_POOL => browser_pool(),
         FILE_FS_QUOTA => fsmeta::quota(),
-        FILE_FS_QUOTA => fsmeta::quota(),
+        FILE_FILES_INDEX => return Some(files_index_bytes()),
+        FILE_FILES_STATS => return Some(files_stats_bytes()),
         _ => return None,
     };
     let mut bytes = serde_json::to_vec_pretty(&doc).ok()?;
     bytes.push(b'\n');
     Some(bytes)
+}
+
+/// 写入口的回执内容（new_space/ctl 共用 last_reply；/ai/files/query 单独一份）
+fn reply_bytes(fs: &AiFs, ino: u64) -> Option<Vec<u8>> {
+    if ino == FILE_FILES_QUERY {
+        fs.files_reply.lock().ok().and_then(|g| g.clone())
+    } else if ino == FILE_NEW_SPACE || ino == FILE_LAST_REPLY || is_ctl_ino(ino) {
+        fs.last_reply.lock().ok().and_then(|g| g.clone())
+    } else {
+        None
+    }
 }
 
 // ---------------------------------------------------------------- FUSE 接口
@@ -465,11 +507,12 @@ fn parent_of(ino: u64) -> Option<u64> {
         return Some(if kind == 0 { DIR_SPACES } else { ino - kind });
     }
     Some(match ino {
-        DIR_SYSTEM | DIR_TASKS | DIR_BROWSER | DIR_UI | DIR_AUDIT | DIR_SPACES | DIR_FS => ROOT,
+        DIR_SYSTEM | DIR_TASKS | DIR_BROWSER | DIR_UI | DIR_AUDIT | DIR_SPACES | DIR_FS | DIR_FILES => ROOT,
         FILE_INFO | FILE_POWER | FILE_NETWORK => DIR_SYSTEM,
         FILE_SUMMARY => DIR_TASKS,
-        FILE_POOL | FILE_NEW_SPACE => DIR_BROWSER,
+        FILE_POOL | FILE_NEW_SPACE | FILE_LAST_REPLY => DIR_BROWSER,
         FILE_FS_QUOTA => DIR_FS,
+        FILE_FILES_QUERY | FILE_FILES_INDEX | FILE_FILES_STATS => DIR_FILES,
         _ => return None,
     })
 }
@@ -490,6 +533,7 @@ fn child_ino(parent: u64, name: &OsStr) -> Option<u64> {
     let hit = match parent {
         ROOT => match n {
             "fs" => DIR_FS,
+            "files" => DIR_FILES,
             "system" => DIR_SYSTEM,
             "tasks" => DIR_TASKS,
             "browser" => DIR_BROWSER,
@@ -511,6 +555,12 @@ fn child_ino(parent: u64, name: &OsStr) -> Option<u64> {
             "quota" => FILE_FS_QUOTA,
             _ => 0,
         },
+        DIR_FILES => match n {
+            "query" => FILE_FILES_QUERY,
+            "index" => FILE_FILES_INDEX,
+            "stats" => FILE_FILES_STATS,
+            _ => 0,
+        },
         DIR_BROWSER => match n {
             "pool" => FILE_POOL,
             "new_space" => FILE_NEW_SPACE,
@@ -528,6 +578,7 @@ fn is_dir(ino: u64) -> bool {
         || ino == ROOT
         || ino == DIR_SPACES
     || ino == DIR_FS
+        || ino == DIR_FILES
         || (ino >= SPACE_BASE && (ino - SPACE_BASE) % 10 == 0)
 }
 
@@ -586,6 +637,39 @@ fn wait_reply(rid: &str, timeout: Duration) -> Option<Vec<u8>> {
     None
 }
 
+// ---------------------------------------------------------------- 索引查询 IPC
+//
+// /ai/files/query 是 WO 伪文件：写入 JSON 查询 → ai-workspaced 落到
+// index/queue/<rid>.json，答案写回 index/replies/<rid>.json，再由本进程
+// 在 read() 里回放给同一个路径（与 /ai/browser/new_space 的用法一致）。
+
+fn enqueue_files_query(doc: serde_json::Value) -> String {
+    let rid = format!(
+        "q_{}_{}",
+        now_secs(),
+        std::process::id() as u64 * 1000 + (now_secs() as u64 % 1000)
+    );
+    let mut doc = doc;
+    doc["request_id"] = serde_json::Value::String(rid.clone());
+    let dir = index_state().join("queue");
+    let _ = std::fs::create_dir_all(&dir);
+    let _ = std::fs::write(dir.join(format!("{rid}.json")), doc.to_string());
+    rid
+}
+
+fn wait_files_reply(rid: &str, timeout: Duration) -> Option<Vec<u8>> {
+    let p = index_state().join("replies").join(format!("{rid}.json"));
+    let start = std::time::Instant::now();
+    while start.elapsed() < timeout {
+        if let Ok(v) = std::fs::read(&p) {
+            let _ = std::fs::remove_file(&p);
+            return Some(v);
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    None
+}
+
 impl Filesystem for AiFs {
     fn lookup(&mut self, _req: &Request<'_>, parent: u64, name: &OsStr, reply: ReplyEntry) {
         match child_ino(parent, name) {
@@ -593,15 +677,10 @@ impl Filesystem for AiFs {
                 if is_dir(ino) {
                     reply.entry(&TTL, &dir_attr(ino), 0);
                 } else {
-                    // new_space 的回执长度必须来自 last_reply，否则 lookup 缓存 size=0，
+                    // 写入口的回执长度必须来自回执本身，否则 lookup 缓存 size=0，
                     // 紧接着的 `cat` 会在 VFS 层拿 0 字节（实测踩过）。
-                    let size = if ino == FILE_NEW_SPACE || ino == FILE_LAST_REPLY {
-                        self.last_reply
-                            .lock()
-                            .unwrap()
-                            .as_ref()
-                            .map(|b| b.len() as u64)
-                            .unwrap_or(0)
+                    let size = if is_write_entry(ino) {
+                        reply_bytes(self, ino).map(|b| b.len() as u64).unwrap_or(0)
                     } else {
                         content_for(ino)
                             .or_else(|| space_meta_bytes(ino))
@@ -619,15 +698,9 @@ impl Filesystem for AiFs {
     fn getattr(&mut self, _req: &Request<'_>, ino: u64, _fh: Option<u64>, reply: ReplyAttr) {
         if is_dir(ino) {
             reply.attr(&TTL, &dir_attr(ino));
-        } else if ino == FILE_NEW_SPACE || ino == FILE_LAST_REPLY {
+        } else if is_write_entry(ino) {
             // 回执的长度必须如实上报，否则内核按 size=0 直接 EOF，cat 读不到内容
-            let size = self
-                .last_reply
-                .lock()
-                .unwrap()
-                .as_ref()
-                .map(|b| b.len() as u64)
-                .unwrap_or(0);
+            let size = reply_bytes(self, ino).map(|b| b.len() as u64).unwrap_or(0);
             reply.attr(&TTL, &file_attr(ino, size));
         } else if let Some(bytes) = content_for(ino).or_else(|| space_meta_bytes(ino)).or_else(|| space_snapshot_bytes(ino)) {
             reply.attr(&TTL, &file_attr(ino, bytes.len() as u64));
@@ -640,7 +713,7 @@ impl Filesystem for AiFs {
 
     fn open(&mut self, _req: &Request<'_>, ino: u64, flags: i32, reply: ReplyOpen) {
         let writable = flags & libc::O_ACCMODE != libc::O_RDONLY;
-        let write_target = ino == FILE_NEW_SPACE || ino == FILE_LAST_REPLY || is_ctl_ino(ino);
+        let write_target = is_write_entry(ino);
         if writable {
             if write_target {
                 reply.opened(0, 0);
@@ -676,7 +749,7 @@ impl Filesystem for AiFs {
     ) {
         // `echo > /ai/browser/new_space` 会带 O_TRUNC，内核先发 setattr(size=0)。
         // 写入口是伪文件，接受截断（内容本来就由 write 决定），否则整次写入 ENOSYS。
-        let write_target = ino == FILE_NEW_SPACE || ino == FILE_LAST_REPLY || is_ctl_ino(ino);
+        let write_target = is_write_entry(ino);
         if !write_target && size.unwrap_or(0) != 0 {
             reply.error(libc::EROFS);
             return;
@@ -713,6 +786,31 @@ impl Filesystem for AiFs {
             reply.error(libc::EINVAL);
             return;
         };
+
+        if ino == FILE_FILES_QUERY {
+            // 查询 DSL 在 FUSE 层先做硬校验（path_prefix 必填、limit ≤200），
+            // 不让空前缀/超限请求进到索引守护，杜绝全库扫。
+            let prefix = parsed.get("path_prefix").and_then(|v| v.as_str()).unwrap_or("");
+            if prefix.len() < 2 || prefix.len() > 512 {
+                reply.error(libc::EINVAL);
+                return;
+            }
+            if let Some(limit) = parsed.get("limit").and_then(|v| v.as_u64()) {
+                if limit == 0 || limit > 200 {
+                    reply.error(libc::EINVAL);
+                    return;
+                }
+            }
+            let rid = enqueue_files_query(parsed);
+            match wait_files_reply(&rid, Duration::from_secs(10)) {
+                Some(bytes) => {
+                    *self.files_reply.lock().unwrap() = Some(bytes);
+                    reply.written(data.len() as u32);
+                }
+                None => reply.error(libc::ETIMEDOUT),
+            }
+            return;
+        }
 
         if ino == FILE_NEW_SPACE || ino == FILE_LAST_REPLY {
             let mut doc = parsed;
@@ -758,12 +856,8 @@ impl Filesystem for AiFs {
         _lock: Option<u64>,
         reply: ReplyData,
     ) {
-        let bytes = if ino == FILE_NEW_SPACE || ino == FILE_LAST_REPLY {
-            self.last_reply
-                .lock()
-                .unwrap()
-                .clone()
-                .unwrap_or_else(|| b"{}".to_vec())
+        let bytes = if is_write_entry(ino) {
+            reply_bytes(self, ino).unwrap_or_else(|| b"{}".to_vec())
         } else if let Some(b) = space_meta_bytes(ino).or_else(|| space_snapshot_bytes(ino)) {
             b
         } else if let Some(b) = content_for(ino) {
@@ -799,6 +893,7 @@ impl Filesystem for AiFs {
             ROOT => {
                 for (i, n) in [
                     (DIR_FS, "fs"),
+                    (DIR_FILES, "files"),
                     (DIR_SYSTEM, "system"),
                     (DIR_TASKS, "tasks"),
                     (DIR_BROWSER, "browser"),
@@ -819,6 +914,11 @@ impl Filesystem for AiFs {
             }
             DIR_TASKS => entries.push((FILE_SUMMARY, FileType::RegularFile, "summary".to_string())),
             DIR_FS => entries.push((FILE_FS_QUOTA, FileType::RegularFile, "quota".to_string())),
+            DIR_FILES => {
+                entries.push((FILE_FILES_QUERY, FileType::RegularFile, "query".to_string()));
+                entries.push((FILE_FILES_INDEX, FileType::RegularFile, "index".to_string()));
+                entries.push((FILE_FILES_STATS, FileType::RegularFile, "stats".to_string()));
+            }
             DIR_BROWSER => {
                 entries.push((FILE_POOL, FileType::RegularFile, "pool".to_string()));
                 entries.push((FILE_NEW_SPACE, FileType::RegularFile, "new_space".to_string()));
@@ -964,6 +1064,7 @@ fn main() {
     let work = workfs::new_shared(fsmeta::work_root());
     let fs = AiFs {
         last_reply: Mutex::new(None),
+        files_reply: Mutex::new(None),
         work: work.clone(),
     };
     let mut ai_session = match fuser::Session::new(fs, &mountpoint, &options) {

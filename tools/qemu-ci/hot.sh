@@ -59,14 +59,16 @@ inject() {
     $SSH 'mv -f /usr/local/bin/ai-fused.new /usr/local/bin/ai-fused && chmod 755 /usr/local/bin/ai-fused'
   fi
   $SCP -q -r "$REPO/services/browser-pool" root@127.0.0.1:/usr/local/lib/ai-host/
+  $SCP -q -r "$REPO/services/workspaced" root@127.0.0.1:/usr/local/lib/ai-host/
   $SCP -q -r "$REPO/services/dsh-plugins/dsh-daemon" root@127.0.0.1:/usr/local/lib/ai-host/dsh-daemon
   $SCP -q -r "$REPO/services/dsh-plugins/plugin-fuse-os" root@127.0.0.1:/usr/local/lib/ai-host/
   $SCP -q "$REPO/os-image/systemd/units/ai-fused.service" root@127.0.0.1:/etc/systemd/system/ai-fused.service
+  $SCP -q "$REPO/os-image/systemd/units/ai-workspaced.service" root@127.0.0.1:/etc/systemd/system/ai-workspaced.service
 }
 
 restart_services() {
   # FUSE 守护换个二进制必须先卸载旧挂载，否则 mount2 失败、/ai 变 stale
-  $SSH 'systemctl stop ai-fused 2>/dev/null; umount -l /work 2>/dev/null; umount -l /ai 2>/dev/null; systemctl daemon-reload; systemctl start ai-fused 2>/dev/null; systemctl restart ai-browserd dsh-daemon 2>/dev/null; sleep 1; systemctl is-active ai-fused'
+  $SSH 'systemctl stop ai-fused 2>/dev/null; systemctl stop ai-workspaced 2>/dev/null; umount -l /work 2>/dev/null; umount -l /ai 2>/dev/null; systemctl daemon-reload; systemctl start ai-fused 2>/dev/null; systemctl start ai-workspaced 2>/dev/null; systemctl restart ai-browserd dsh-daemon 2>/dev/null; sleep 1; systemctl is-active ai-fused'
 }
 
 smoke() {
@@ -101,6 +103,26 @@ check "备份名提示进审计"           'grep -q "use /ai/fs/snapshot" /var/l
 check "配额 200MB 生效(ENOSPC)"   '! dd if=/dev/zero of=/work/t900/big bs=1M count=201 oflag=direct 2>/dev/null'
 check "/ai/fs/quota 可读"          'grep -q task_id /ai/fs/quota'
 check "根分区 noatime"             'mount | grep -Eq "on / .*noatime"'
+
+# B2：/ai/files 三件套 + 索引新鲜度（写 /work → 200ms 内入库 → 查询命中）
+check "ai-workspaced active"        'systemctl is-active --quiet ai-workspaced'
+check "/ai/files/stats 可读"        'grep -q "\"files\"" /ai/files/stats'
+check "/ai/files/index 可读"        'test -r /ai/files/index'
+check "空 path_prefix 被拒"         '! (echo "{}" > /ai/files/query) 2>/dev/null'
+# 配额测试用掉 200MB，先腾出空间再放索引探针
+rm -f /work/t900/big /work/t900/idx_probe*.md 2>/dev/null
+probe="idx_probe_$(date +%s).md"
+echo abcdefghij > "/work/t900/$probe"      # 11 字节（含换行）
+ok=0
+for i in $(seq 1 40); do
+  echo "{\"path_prefix\":\"/work/t900/\",\"name_glob\":\"$probe\"}" > /ai/files/query 2>/dev/null
+  if grep -q "\"path\":\"/work/t900/$probe\"" /ai/files/query 2>/dev/null && \
+     grep -q '"size":11' /ai/files/query 2>/dev/null; then ok=1; break; fi
+  sleep 0.1
+done
+check "写 /work 后 4s 内可查到（$ok）" '[ "$ok" = 1 ]'
+echo "FILES_STATS $(cat /ai/files/stats | tr -d '\n' | cut -c1-220)"
+echo "FILES_QUERY $(cat /ai/files/query | tr -d '\n' | cut -c1-220)"
 echo "QUOTA $(cat /ai/fs/quota | tr -d '\n' | cut -c1-200)"
 echo "WORK_LS $(ls -la /work 2>/dev/null | head -5 | tr '\n' '|')"
 # Phase 2 里程碑链：真实站点 → snapshot → evict → 重开 + Cookie 零泄漏

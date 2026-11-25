@@ -1,0 +1,26 @@
+[Unit]
+Description=AI Host OS ai-workspaced（/work 元数据索引 + /ai/files 查询 + 反扫盘检测）
+After=ai-fused.service
+Wants=ai-fused.service
+# 没有 ai-fused 也能起（索引只依赖 backend 目录），但排在它后面避免抢 IO
+ConditionPathExists=/opt/node/bin/node
+
+[Service]
+Type=simple
+Slice=ai-core.slice
+Environment=PATH=/opt/node/bin:/usr/local/bin:/usr/bin:/bin
+Environment=AI_INDEX_DIR=/var/lib/ai-host/index
+Environment=AI_WORK_ROOT=/var/lib/ai-host/work
+Environment=AI_INDEX_DB=/var/lib/ai-host/index/files.db
+ExecStartPre=/bin/mkdir -p /var/lib/ai-host/index/spool /var/lib/ai-host/index/queue /var/lib/ai-host/index/replies
+ExecStart=/opt/node/bin/node /usr/local/lib/ai-host/workspaced/workspaced.mjs
+# 索引坏了要能自己回来，但重启间隔放大：WAL 恢复慢也没关系，反正只是索引
+Restart=on-failure
+RestartSec=5
+KillSignal=SIGTERM
+TimeoutStopSec=10
+NoNewPrivileges=yes
+# 不要 PrivateTmp/ProtectSystem：workspaced 要读 /work backend 与写 /var/lib/ai-host
+
+[Install]
+WantedBy=multi-user.target

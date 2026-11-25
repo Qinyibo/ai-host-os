@@ -330,6 +330,7 @@ impl Filesystem for WorkFs {
             return reply.error(libc::EIO);
         }
         let ino = self.ino_of(&target, true).unwrap_or(0);
+        self.emit("mkdir", &target);
         match self.attr_for(&target, ino) {
             Some(a) => reply.entry(&TTL, &a, 0),
             None => reply.error(libc::EIO),
@@ -376,6 +377,7 @@ impl Filesystem for WorkFs {
         match std::fs::OpenOptions::new().create(true).write(true).truncate(true).open(&target) {
             Ok(_) => {
                 let ino = self.ino_of(&target, true).unwrap_or(0);
+                self.emit("create", &target);
                 if let Some(a) = self.attr_for(&target, ino) {
                     reply.created(&TTL, &a, 0, 0, 0);
                 } else {
@@ -467,7 +469,10 @@ impl Filesystem for WorkFs {
             return reply.error(libc::EIO);
         }
         match f.write(data) {
-            Ok(n) => reply.written(n as u32),
+            Ok(n) => {
+                self.emit("write", &p);
+                reply.written(n as u32)
+            }
             Err(_) => reply.error(libc::EIO),
         }
     }
@@ -495,6 +500,7 @@ impl Filesystem for WorkFs {
                         st.inodes.remove(&i);
                     }
                 }
+                self.emit("unlink", &target);
                 reply.ok();
             }
             Err(_) => reply.error(libc::EIO),
@@ -513,6 +519,7 @@ impl Filesystem for WorkFs {
                         st.inodes.remove(&i);
                     }
                 }
+                self.emit("rmdir", &target);
                 reply.ok();
             }
             Err(_) => reply.error(libc::EIO),
@@ -543,9 +550,10 @@ impl Filesystem for WorkFs {
                 if let Ok(mut st) = self.state.lock() {
                     if let Some(i) = st.rev.remove(&src) {
                         st.inodes.insert(i, dst.clone());
-                        st.rev.insert(dst, i);
+                        st.rev.insert(dst.clone(), i);
                     }
                 }
+                self.emit_rename(&src, &dst);
                 reply.ok();
             }
             Err(_) => reply.error(libc::EIO),
@@ -618,6 +626,96 @@ impl Filesystem for WorkFs {
             Some(a) => reply.attr(&TTL, &a),
             None => reply.error(libc::ENOENT),
         }
+    }
+}
+
+// ---------------------------------------------------------------- 索引写事件
+//
+// /work 的每一次 create/write/mkdir/unlink/rmdir/rename 都追加一行到 spool，
+// 由 ai-workspaced 批量入库（200ms 或 512 条）。这里只做 O_APPEND 追加，
+// 不做 fsync、不碰 SQLite —— FUSE 线程里绝不允许被索引拖慢。
+
+pub fn index_spool_dir() -> PathBuf {
+    PathBuf::from("/var/lib/ai-host/index/spool")
+}
+
+/// backend 绝对路径 → 逻辑路径（/work/<task>/...）
+fn logical_path(path: &Path, root: &Path) -> String {
+    let rel = path.strip_prefix(root).unwrap_or(path);
+    format!("/work/{}", rel.to_string_lossy())
+}
+
+fn task_of_logical(logical: &str) -> Option<String> {
+    let rest = logical.strip_prefix("/work/")?;
+    let t = rest.split('/').next().unwrap_or("");
+    if t.is_empty() {
+        None
+    } else {
+        Some(t.to_string())
+    }
+}
+
+fn spool_line(op: &str, logical: &str, backend: &Path, from: Option<&str>) {
+    use std::os::unix::fs::MetadataExt;
+    // 注意：stat 必须打 backend（ext4），绝不能 stat 逻辑路径 —— 那会再次进入
+    // 本 FUSE 会话，单线程 dispatch 下直接死锁（实测 dd 卡在 D 状态）。
+    let md = std::fs::symlink_metadata(backend).ok();
+    let (size, inode, mtime, kind) = match &md {
+        Some(m) => {
+            let mtime = m
+                .modified()
+                .ok()
+                .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+                .map(|d| d.as_secs())
+                .unwrap_or(0);
+            (m.len(), m.ino(), mtime, if m.is_dir() { "dir" } else { "file" })
+        }
+        None => (0, 0, now_secs() as u64, "file"),
+    };
+    let mut doc = serde_json::json!({
+        "op": op,
+        "path": logical,
+        "inode": inode,
+        "size": size,
+        "mtime": mtime,
+        "kind": kind,
+        "task_id": task_of_logical(logical),
+        "ts": now_secs(),
+    });
+    if let Some(f) = from {
+        doc["from"] = serde_json::Value::String(f.to_string());
+    }
+    let dir = index_spool_dir();
+    let _ = std::fs::create_dir_all(&dir);
+    if let Ok(mut f) = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(dir.join("events.jsonl"))
+    {
+        use std::io::Write as _;
+        let _ = writeln!(f, "{}", doc);
+    }
+}
+
+impl WorkFs {
+    /// 事件里只写逻辑路径；backend 路径单独传给 stat（绝不 stat 逻辑路径）
+    fn emit(&self, op: &str, backend: &Path) {
+        let root = match self.state.lock() {
+            Ok(g) => g.root.clone(),
+            Err(_) => return,
+        };
+        let logical = logical_path(backend, &root);
+        spool_line(op, &logical, backend, None);
+    }
+
+    fn emit_rename(&self, from: &Path, to: &Path) {
+        let root = match self.state.lock() {
+            Ok(g) => g.root.clone(),
+            Err(_) => return,
+        };
+        let dst = logical_path(to, &root);
+        let src = logical_path(from, &root);
+        spool_line("rename", &dst, to, Some(&src));
     }
 }
 
