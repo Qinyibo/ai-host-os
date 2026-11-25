@@ -408,6 +408,8 @@ async function loop() {
         if (req.kind === "new_space") reply = await handleNewSpace({ ...req, request_id: rid });
         else if (req.kind === "ctl") reply = await handleCtl(req.space_id, req);
         else reply = { ok: false, error: "UNKNOWN_KIND" };
+        // 回执带 nonce：调用方据此确认"这条回执是我的"，避免读到上一轮的旧回执
+        if (req._nonce) reply._nonce = req._nonce;
         writeJsonAtomic(path.join(QUEUE, "replies", `${rid}.json`), reply);
       } catch (e) {
         log("request failed", e.message);

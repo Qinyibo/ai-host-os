@@ -33,7 +33,15 @@ async function newSpace(obj) {
   return j(read(`${AI}/new_space`));
 }
 async function ctl(sid, obj) {
-  w(`${AI}/spaces/${sid}/ctl`, obj);
+  // 带 nonce 的 ctl：写完轮询 last_reply，直到拿到属于本次请求的回执（避免读到上一轮旧值）
+  const nonce = `n_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+  w(`${AI}/spaces/${sid}/ctl`, { ...obj, _nonce: nonce });
+  const end = Date.now() + 15000;
+  while (Date.now() < end) {
+    const r = j(read(`${AI}/last_reply`));
+    if (r && r._nonce === nonce) return r;
+    await sleep(100);
+  }
   return j(read(`${AI}/last_reply`));
 }
 async function pool() {
