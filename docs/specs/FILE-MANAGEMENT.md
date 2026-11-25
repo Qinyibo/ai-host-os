@@ -188,3 +188,59 @@ subvolume 布局：
 | B | `/work`：配额、深度、命名、TTL GC（ext4 即可） | 2 天 |
 | C | `/ai/fs/snapshot`（ext4 tar 兜底）+ `/artifacts` CAS + `promote` + `/ai/files/index` | 2 天 |
 | D | btrfs 底座 + qgroup + 快照后端（Phase 3，与真机一起） | 1–2 天 |
+
+---
+
+## 12. 索引与反扫盘（补充要求：禁止 AI 全盘遍历）
+
+### 12.1 原则
+**"找文件"只能走索引查询，不允许遍历目录树。** 扫盘（ind /、du -sh /、grep -r /）视同违规操作：代价是磁盘读放大 + atime 写放大，对老机器的 SSD 是实打实的损耗。
+
+### 12.2 索引本体
+- 单文件 SQLite（WAL 模式）：/var/lib/ai-host/index/files.db，放在 @var（zstd 压缩）
+- 表结构：
+  `
+  files(path PRIMARY KEY, inode, size, mtime, ctime, kind, mime,
+        sha256, task_id, tags, refcount)
+  fts(path, snippet)          -- FTS5，可选，默认关闭
+  tasks(task_id PRIMARY KEY, owner, state, started_at, ended_at)
+  `
+- 索引来源是**写事件**，不是扫描：i-fused 在 create/write/rename/unlink 时同步更新（批量 200ms 或 512 条提交一次，避免每次都 fsync）。
+- 对账（兜底）：每天凌晨低优先级增量对账——只比对目录 mtime/ctime 变化的子树，ionice -c3 -n7、单次 ≤ 30 秒、可分片续跑；**永不整盘 walk**。
+
+### 12.3 查询接口（替代 find/ls -R）
+| 路径 | 操作 | 说明 |
+| --- | --- | --- |
+| /ai/files/query | WO | 结构化查询 DSL，返回 JSON 结果集 |
+| /ai/files/index | RO | 最近 N 条索引（JSONL，默认 200） |
+| /ai/files/stats | RO | 总量/按任务/去重节省/索引新鲜度 |
+
+查询 DSL 示例（写进 /ai/files/query 后读回执）：
+`json
+{"path_prefix":"/work/sp_1/","name_glob":"*.log","min_size":1048576,
+ "kind":"file","tag":"report","limit":50,"order":"mtime:desc"}
+`
+硬性约束：limit ≤ 200、默认 path_prefix 必须给（禁止空前缀全库扫）、结果超过 200 必须分页（cursor）。
+
+全文检索（可选，Phase C 后）：只索引 ≤ 256 KB 的纯文本，默认关闭；开启时按任务开关、限制单任务索引量；不索引 /artifacts 的二进制。
+
+### 12.4 反扫盘机制（三层）
+1. **能力层**：dsh 插件只暴露 s_search(query)，不暴露 ind/du；工具描述里写明"不要遍历目录"。
+2. **限流层**：i-browser.slice/dsh-daemon 用 cgroup v2 io.max（读带宽上限，如 200 MB/s 且 weight=50）；/ai/files/* 查询走内存索引，不碰盘。
+3. **检测层**：i-workspaced 每 5 秒采样各 cgroup 的 io.stat，若某进程 10 秒内读 >500 MB 或 inode 访问 >5 万次，判定"扫盘"，打审计 + 临时把该 cgroup io.max 降到 50 MB/s 并通知。
+
+### 12.5 磨损控制
+- 挂载 
+oatime（**强制**，扫描绝不产生写）；ext4 过渡期用 elatime 也不够，直接 
+oatime
+- 索引写入批量提交（200ms/512 条），避免小 fsync
+- 对账只在夜间、限速、可中断
+- zram 只压匿名页，不参与索引路径
+
+### 12.6 验收
+1. 10 万文件元数据查询 p95 ≤ 50 ms（/ai/files/query）
+2. 索引与真实文件差异 ≤ 0.1%（随机抽 1000 条比对）
+3. 触发扫盘检测（模拟 ind / -type f）→ 10 秒内出现审计记录 + io.max 生效
+4. 24 小时内无全盘 walk（审计里 walk_events=0，对账事件除外）
+5. 
+oatime 生效：mount | grep noatime 有输出
