@@ -239,7 +239,9 @@ def main() -> int:
     metrics["module_count"] = int(lsmod_count) if lsmod_count and lsmod_count.isdigit() else None
 
     def pre_kv(name: str):
-        return next((ln.split("=", 1)[1].strip() for ln in lines if ln.startswith(name + "=")), None)
+        # 串口行带时间戳前缀（"[ 169.9] collect.sh[424]: key=v"），所以用正则搜而不是 startswith
+        mm = re.search(rf"\b{re.escape(name)}=\s*(\S+)", text)
+        return mm.group(1).strip() if mm else None
 
     _bm = pre_kv("btrfs_mounted")
     _bs = pre_kv("btrfs_subvols") or ""
@@ -249,6 +251,14 @@ def main() -> int:
         _ratio = float(_mr) if _mr else None
     except ValueError:
         _ratio = None
+    _st = pre_kv("snapshot_total")
+    if _st is not None:
+        metrics["snapshot_total"] = int(_st) if _st.lstrip("-").isdigit() else 0
+        _se = pre_kv("snapshot_exclusive_kb_sum")
+        metrics["snapshot_exclusive_kb_sum"] = int(_se) if _se and _se.isdigit() else 0
+        _sp = pre_kv("snapshot_prune_audit")
+        metrics["snapshot_prune_audit"] = int(_sp) if _sp and _sp.isdigit() else 0
+        metrics["snapshot_backend"] = (pre_kv("snapshot_backend") or "").strip('"').split('"')[-1]
     metrics["btrfs"] = {
         "mounted": int(_bm) if _bm and _bm.isdigit() else 0,
         "subvols": _subvols,

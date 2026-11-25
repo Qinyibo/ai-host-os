@@ -158,6 +158,7 @@ assert_json "m['dsh_supervisor']['rss_mb'] <= 10 and m['dsh_supervisor']['rss_af
 assert_json "m['ai_fused']['mount_present'] is True" "ai-fused 挂载点存在"
 assert_json "m['btrfs']['ok'] is True" "btrfs 数据卷挂载 + @state/@work/@artifacts 三子卷"
 assert_json "m['btrfs']['metadata_ratio'] == 1.0" "btrfs 元数据 single 剖面（-m single）"
+assert_json "m.get('snapshot_total',0) <= 5 and m.get('snapshot_prune_audit',0) >= 1" "快照保留策略：打 6 个只剩 ≤5 且有 prune 审计"
 
 # 冷启空载（唯一进 KPI）：只断言 used_cold_idle
 assert_json "m.get('used_cold_idle') is not None and m['used_cold_idle'] <= 285" "冷启空载 used_cold_idle ≤ 285MB"
