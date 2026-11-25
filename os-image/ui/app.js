@@ -28,6 +28,33 @@ function renderTasks(summary) {
       '<span class="badge ' + esc(t.state) + '">' + esc(t.state) + '</span>' +
       '<span class="label">' + esc(t.label) + '</span>' +
       '<span class="meta">' + esc(t.step || '') + ' · ' + esc(t.elapsed_sec || 0) + 's</span>';
+    if (t.state === 'manual') {
+      li.classList.add('manual-locked');
+      const card = document.createElement('div');
+      card.className = 'handoff-card';
+      card.innerHTML =
+        '<div class="ho-title">浏览器 · 你在操作</div>' +
+        '<div class="ho-origin">' + esc(t.tab_origin || '(未知域名)') + '</div>' +
+        '<button class="ho-btn" type="button">交还 AI 继续</button>';
+      card.querySelector('button').addEventListener('click', async () => {
+        const btn = card.querySelector('button');
+        btn.disabled = true;
+        try {
+          const r = await fetch('/api/handback?token=' + encodeURIComponent(token), {
+            method: 'POST', headers: {'Content-Type': 'application/json'},
+            body: JSON.stringify({task_id: t.id}),
+          });
+          const j = await r.json();
+          if (!j.ok) throw new Error(j.error || 'handback failed');
+          btn.textContent = '已交还（' + j.state + '）';
+          tick();
+        } catch (e) {
+          btn.disabled = false;
+          btn.textContent = '失败：' + e.message;
+        }
+      });
+      li.appendChild(card);
+    }
     list.appendChild(li);
   }
 }

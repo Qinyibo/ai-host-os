@@ -66,6 +66,72 @@ function audit(action, detail = {}) {
 const spaces = new Map();
 // new_space 幂等表：request_id -> 首次返回的 reply（上限 MEMO_MAX，超出淘汰最旧）
 const REQUEST_MEMO = new Map();
+// 池容量与同域限流（D 阶段：LRU 自动驱逐 + 同域并发 ≤N）
+const MAX_SPACES = Number(process.env.BROWSER_MAX_SPACES || 12);
+const DOMAIN_MAX = Number(process.env.BROWSER_DOMAIN_MAX || 3);
+const DOMAIN_TIMEOUT_MS = Number(process.env.BROWSER_DOMAIN_TIMEOUT_MS || 30000);
+const QUEUE_MAX = Number(process.env.BROWSER_QUEUE_MAX || 20);
+const domainQueue = [];
+
+function hostOf(url) {
+  try { return new URL(url).hostname.toLowerCase(); } catch { return ""; }
+}
+function countDomain(host) {
+  if (!host) return 0;
+  let n = 0;
+  for (const s of spaces.values()) {
+    if (s.state === "evicted") continue;
+    if (hostOf(s.url) === host) n++;
+  }
+  return n;
+}
+function queuedFor(host) { return domainQueue.filter((q) => q.host === host).length; }
+
+/// 同域限流：满了就排队等空位；队列满 / 等超时 → 拒绝
+async function acquireDomain(host, spaceHint) {
+  if (!host) return { queued: false };
+  if (countDomain(host) < DOMAIN_MAX) return { queued: false };
+  if (domainQueue.length >= QUEUE_MAX) {
+    audit("space.rejected", { reason: "domain_limit", domain: host, queue: "full" });
+    return { rejected: true, error: "DOMAIN_QUEUE_FULL" };
+  }
+  const item = { host, ts: now() };
+  domainQueue.push(item);
+  const t0 = Date.now();
+  audit("space.queued", { domain: host, position: queuedFor(host) });
+  while (Date.now() - t0 < DOMAIN_TIMEOUT_MS) {
+    if (countDomain(host) < DOMAIN_MAX) {
+      const idx = domainQueue.indexOf(item);
+      if (idx >= 0) domainQueue.splice(idx, 1);
+      return { queued: true, queued_ms: Date.now() - t0 };
+    }
+    await new Promise((r) => setTimeout(r, 100));
+  }
+  const idx = domainQueue.indexOf(item);
+  if (idx >= 0) domainQueue.splice(idx, 1);
+  audit("space.rejected", { reason: "domain_limit", domain: host, waited_ms: Date.now() - t0 });
+  return { rejected: true, error: "DOMAIN_LIMIT_TIMEOUT", waited_ms: Date.now() - t0 };
+}
+
+/// LRU：池满时驱逐最久未访问的非 evicted 空间
+async function lruEvictIfNeeded() {
+  if (spaces.size < MAX_SPACES) return null;
+  const cand = [...spaces.entries()]
+    .filter(([, s]) => s.state !== "evicted")
+    .sort((a, b) => (a[1].last_active_at || a[1].created_at) - (b[1].last_active_at || b[1].created_at))[0];
+  if (!cand) return null;
+  const [sid, s] = cand;
+  const idle = now() - (s.last_active_at || s.created_at);
+  await saveStorageState(sid, s);
+  if (s.browserContextId) {
+    await send("Target.disposeBrowserContext", { browserContextId: s.browserContextId }).catch(() => {});
+  }
+  s.browserContextId = null; s.targetId = null; s.sessionId = null; s.state = "evicted";
+  flush();
+  audit("space.evicted", { space_id: sid, reason: "lru", idle_s: idle });
+  return { space_id: sid, idle_s: idle };
+}
+
 const MEMO_MAX = 200;
 let seq = 0;
 const pending = new Map();
@@ -154,7 +220,10 @@ function poolDoc() {
     active_spaces: all.filter((s) => s.state === "active-visible" || s.state === "warm-headless").length,
     evictable_spaces: all.filter((s) => s.state === "evicted").length,
     ram_mb: Math.round(process.memoryUsage().rss / 1048576),
-    quota: { active_max: 4, evictable_max: 15 },
+    quota: { active_max: 4, evictable_max: MAX_SPACES },
+    domains: [...new Set([...spaces.values()].map((s) => hostOf(s.url)).filter(Boolean))].map((d) => ({
+      domain: d, inflight: countDomain(d), queued: queuedFor(d),
+    })),
     cdn: { port: 0, endpoint: `tcp://127.0.0.1:${PORT}`, pid: process.pid },
   };
 }
@@ -208,6 +277,14 @@ async function handleNewSpace(req) {
     const memo = REQUEST_MEMO.get(memoKey);
     if (memo) return { ...memo, idempotent: true };
   }
+  const url0 = req.url ?? "about:blank";
+  const host = hostOf(url0);
+  const gate = await acquireDomain(host);
+  if (gate.rejected) {
+    return { ok: false, queued: false, error: gate.error, domain: host, waited_ms: gate.waited_ms ?? 0 };
+  }
+  const lru = await lruEvictIfNeeded();
+
   const space_id = makeId("sp_");
   const lease_id = makeId("lease_");
   const url = req.url ?? "about:blank";
@@ -238,7 +315,7 @@ async function handleNewSpace(req) {
   spaces.set(space_id, {
     lease_id, browserContextId, targetId, url,
     state: req.mode === "visible" ? "active-visible" : "warm-headless",
-    owner_task_id: req.owner_task_id, created_at: now(), title: "",
+    owner_task_id: req.owner_task_id, created_at: now(), last_active_at: now(), title: "",
     profile: req.profile ?? "isolated", domain_allowlist: req.domain_allowlist ?? [], cloned_cookies: injected,
   });
   flush();
@@ -249,6 +326,10 @@ async function handleNewSpace(req) {
     state: spaces.get(space_id).state,
     profile: req.profile ?? "isolated",
     cloned_cookies: injected,
+    queued: !!gate.queued,
+    queued_ms: gate.queued_ms ?? 0,
+    domain: host || null,
+    lru_evicted: lru ? lru.space_id : null,
   };
   if (memoKey) {
     REQUEST_MEMO.set(memoKey, reply);
@@ -274,6 +355,7 @@ async function handleCtl(space_id, cmd) {
   }
   const s = spaces.get(space_id);
   if (!s) return { ok: false, error: "SPACE_NOT_FOUND" };
+  s.last_active_at = now();
   switch (cmd.op) {
     case "seed_main_cookie": {
       const jar = readMainJar();

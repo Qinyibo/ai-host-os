@@ -1018,7 +1018,7 @@ const TASKS_DIR = process.env.AI_TASKS_DIR || '/var/lib/ai-host/tasks';
 const TASK_STATES = ['waiting', 'running', 'paused', 'manual', 'done', 'cancelled'];
 const TASK_TRANSITIONS = {
   waiting: { approve: 'running', takeover: 'manual', stop: 'cancelled' },
-  running: { pause: 'paused', stop: 'cancelled', takeover: 'manual', complete: 'done' },
+  running: { pause: 'paused', stop: 'cancelled', takeover: 'manual', complete: 'done', request_handoff: 'waiting' },
   paused: { resume: 'running', stop: 'cancelled', takeover: 'manual' },
   manual: { handback: 'running', stop: 'cancelled' },
   done: {},
@@ -1039,8 +1039,8 @@ function taskAudit(task_id, action, scope, result, extra = {}) {
   audit({ ts: Math.floor(Date.now() / 1000), event: 'task.' + action, task_id, action, scope: scope || null, result, ...extra });
 }
 function newTaskId() {
-  const t = Date.now().toString(36);
-  return `task-${t}-${crypto.randomBytes(3).toString('hex')}`;
+  // 必须同时满足：契约 task_id + workfs 的顶层目录规则（t[0-9a-z_]{1,31}）
+  return `t${Date.now().toString(36)}${crypto.randomBytes(3).toString('hex')}`;
 }
 
 function taskNew(req) {
@@ -1128,10 +1128,27 @@ function taskCtl(req) {
   }
 
   // 接管 / 交还都是人的动作；交还还必须带 token（与接管时下发的一致）与 tab_origin
+  if (action === 'request_handoff') {
+    if (actor !== 'ai') {
+      taskAudit(id, 'state_change_denied', st.scopes, 'denied', { from, action, reason: 'actor_not_ai', actor });
+      return { error: 'EPERM: request_handoff 只能由 AI 发起' };
+    }
+    if (!req.tab_origin) {
+      taskAudit(id, 'state_change_denied', st.scopes, 'denied', { from, action, reason: 'missing_tab_origin', actor });
+      return { error: 'EINVAL: request_handoff 必须带 tab_origin（域名）' };
+    }
+    st.handoff_token = crypto.randomBytes(8).toString('hex');
+    st.handoff = { requested_at: Math.floor(Date.now() / 1000), tab_origin: req.tab_origin, reason: req.reason || 'captcha' };
+  }
+
   if (action === 'takeover') {
     if (actor !== 'human') {
       taskAudit(id, 'state_change_denied', st.scopes, 'denied', { from, action, reason: 'actor_not_human', actor });
       return { error: 'EPERM: takeover 只能由人执行（actor=human）' };
+    }
+    if (st.handoff_token && req.token !== st.handoff_token) {
+      taskAudit(id, 'state_change_denied', st.scopes, 'denied', { from, action, reason: 'bad_handoff_token', actor });
+      return { error: 'EPERM: takeover token 不匹配' };
     }
   }
   if (action === 'handback') {
@@ -1153,8 +1170,8 @@ function taskCtl(req) {
   st.state = target;
   st.updated_at = now;
   if (action === 'takeover') {
-    st.handoff_token = crypto.randomBytes(8).toString('hex');
-    st.handoff = { taken_at: now, tab_origin: req.tab_origin || null, token_expires_at: now + 900 };
+    if (!st.handoff_token) st.handoff_token = crypto.randomBytes(8).toString('hex');
+    st.handoff = { ...(st.handoff || {}), taken_at: now, tab_origin: req.tab_origin || st.handoff?.tab_origin || null };
   }
   if (action === 'handback') {
     st.handoff = { ...(st.handoff || {}), returned_at: now, tab_origin: req.tab_origin };
@@ -1168,7 +1185,9 @@ function taskCtl(req) {
   });
   return {
     ok: true, task_id: id, from, state: target,
-    ...(action === 'takeover' ? { handoff_token: st.handoff_token, tab_origin: st.handoff.tab_origin } : {}),
+    ...(['takeover', 'request_handoff'].includes(action) && st.handoff_token
+      ? { handoff_token: st.handoff_token, tab_origin: st.handoff?.tab_origin ?? null }
+      : {}),
   };
 }
 

@@ -44,3 +44,11 @@ h1{font-size:18px;margin:0 0 12px}
 .ambient-wait{font-size:20px;color:var(--warning);font-variant-numeric:tabular-nums;margin-top:8px}
 .ambient-hint{margin-top:24px;color:var(--muted);font-size:13px}
 :focus-visible{outline:2px solid #3d6b54;outline-offset:2px}
+
+.task.manual-locked{flex-wrap:wrap;border-left:3px solid var(--warning);background:#fbf4e8}
+.handoff-card{flex-basis:100%;margin-top:6px;padding:10px 12px;border:1px solid var(--line);
+  border-radius:10px;background:var(--panel)}
+.ho-title{font-weight:600;color:var(--warning)}
+.ho-origin{color:var(--muted);font-size:13px;margin:2px 0 8px}
+.ho-btn{background:var(--accent);color:#fff;border:0;border-radius:8px;padding:6px 12px;cursor:pointer}
+.ho-btn:disabled{opacity:.6;cursor:default}

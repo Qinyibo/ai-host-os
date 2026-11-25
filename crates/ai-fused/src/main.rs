@@ -1366,13 +1366,23 @@ fn ui_tasks_json() -> Vec<u8> {
             let state = st.get("state").and_then(|v| v.as_str()).unwrap_or("running").to_string();
             *counts.entry(state.clone()).or_insert(0) += 1;
             let created = st.get("created_at").and_then(|v| v.as_i64()).unwrap_or(now);
-            tasks.push(serde_json::json!({
+            let tab_origin = st
+                .get("handoff")
+                .and_then(|h| h.get("tab_origin"))
+                .and_then(|v| v.as_str())
+                .unwrap_or("")
+                .to_string();
+            let mut doc = serde_json::json!({
                 "id": name,
                 "label": st.get("label").cloned().unwrap_or(serde_json::json!("TASK")),
                 "state": state,
                 "step": st.get("step").cloned().unwrap_or(serde_json::json!("0/0")),
                 "elapsed_sec": (now - created).max(0),
-            }));
+            });
+            if !tab_origin.is_empty() {
+                doc["tab_origin"] = serde_json::Value::String(tab_origin);
+            }
+            tasks.push(doc);
         }
     }
     tasks.sort_by(|a, b| b["elapsed_sec"].as_i64().cmp(&a["elapsed_sec"].as_i64()));
@@ -1431,6 +1441,53 @@ fn ui_handle(mut stream: std::net::TcpStream, token: &str) {
         })
         .unwrap_or_default();
     let authed = !token.is_empty() && (qtok == token || htok == token);
+
+    // POST /api/handback：桌面 shell 的「交还 AI 继续」按钮。
+    // handoff token 只在服务端读取 state.json，不暴露给页面。
+    if path == "/api/handback" && _method == "POST" {
+        if !authed {
+            let h = "HTTP/1.1 401 Unauthorized\r\nContent-Type: application/json\r\nContent-Length: 34\r\nConnection: close\r\n\r\n{\"error\":\"unauthorized: token required\"}";
+            let _ = stream.write_all(h.as_bytes());
+            let _ = stream.flush();
+            return;
+        }
+        let body_start = req.find("\r\n\r\n").map(|i| i + 4).unwrap_or(req.len());
+        let body = &req[body_start..];
+        let doc: serde_json::Value = serde_json::from_str(body).unwrap_or(serde_json::json!({}));
+        let task_id = doc.get("task_id").and_then(|v| v.as_str()).unwrap_or("").to_string();
+        let mut resp: Vec<u8> = if task_id.is_empty() {
+            b"{\"ok\":false,\"error\":\"task_id required\"}".to_vec()
+        } else if let Some(st) = task_state_raw(&task_id) {
+            let tok = st.get("handoff_token").and_then(|v| v.as_str()).unwrap_or("").to_string();
+            let origin = st
+                .get("handoff")
+                .and_then(|h| h.get("tab_origin"))
+                .and_then(|v| v.as_str())
+                .unwrap_or("")
+                .to_string();
+            let mut call = serde_json::json!({
+                "op": "task_ctl", "task_id": task_id.clone(),
+                "action": "handback", "actor": "human", "token": tok, "tab_origin": origin,
+            });
+            if tok.is_empty() || origin.is_empty() {
+                call["token"] = serde_json::Value::String(tok.clone());
+            }
+            match ws_call(&call.to_string(), Duration::from_secs(20)) {
+                Some(r) => r.into_bytes(),
+                None => b"{\"ok\":false,\"error\":\"ETIMEDOUT\"}".to_vec(),
+            }
+        } else {
+            b"{\"ok\":false,\"error\":\"TASK_NOT_FOUND\"}".to_vec()
+        };
+        let head = format!(
+            "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+            resp.len()
+        );
+        let _ = stream.write_all(head.as_bytes());
+        let _ = stream.write_all(&resp);
+        let _ = stream.flush();
+        return;
+    }
 
     let (code, ctype, body): (u16, &str, Vec<u8>) = if path == "/api/tasks" {
         if authed {
