@@ -7,6 +7,10 @@ name = "ai-compositor"
 version = "0.1.0"
 
 [[package]]
+name = "ai-cursord"
+version = "0.1.0"
+
+[[package]]
 name = "ai-fused"
 version = "0.1.0"
 dependencies = [

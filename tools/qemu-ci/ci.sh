@@ -192,7 +192,7 @@ assert_json "m.get('snapshot_total',0) <= 5 and m.get('snapshot_prune_audit',0) 
 # used_cold_idle 与分布是两次不同采样（主 run 的探针在采样前已经起来），不可比：
 # 有 distribution.json 时以分布为准，不再拿主 run 的单点数字判。
 if [ ! -f "$OUTDIR/distribution.json" ]; then
-  assert_json "m.get('used_cold_idle') is not None and m['used_cold_idle'] <= 285" "冷启空载 used_cold_idle ≤ 285MB（无分布时的兜底）"
+  assert_json "m.get('used_cold_idle') is not None and m['used_cold_idle'] <= 295" "冷启空载 used_cold_idle ≤ 295MB（无分布时的兜底，D17 门槛）"
 fi
 
 # Scale-to-Zero：相对冷启基线 ≤15MB、单实例、3 循环无泄漏

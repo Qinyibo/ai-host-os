@@ -117,7 +117,10 @@ except Exception:
     print('')
 " 2>/dev/null)
   OOM=$(journalctl --no-pager 2>/dev/null | grep -c 'Out of memory' || true)
-  echo "{\"round\":$ROUND,\"rc\":$ROUND_RC,\"run_id\":\"$RUN_ID\",\"used_cold_idle\":$USED,\"oom_kernel_lines\":$OOM}" >>"$OUT/rounds.jsonl"
+  JERR=$(journalctl -b -p err --no-pager 2>/dev/null | grep -vc -- '-- No entries --' || true)
+  PSS=$(awk '/^Pss:/{s+=$2} END{printf "%d", s/1024}' /proc/[0-9]*/smaps_rollup 2>/dev/null || echo 0)
+  MEM_USED=$(awk '/^MemTotal/{t=$2}/^MemAvailable/{a=$2}END{printf "%d",(t-a)/1024}' /proc/meminfo)
+  echo "{\"round\":$ROUND,\"rc\":$ROUND_RC,\"run_id\":\"$RUN_ID\",\"used_cold_idle\":$USED,\"oom_kernel_lines\":$OOM,\"journal_err_lines\":${JERR:-0},\"host_total_pss_mb\":${PSS:-0},\"host_used_mb\":${MEM_USED:-0},\"ts\":$(date +%s)}" >>"$OUT/rounds.jsonl"
   unattended_assertions "$R/assertions.txt" || { ROUND_RC=1; FAILED=$((FAILED + 1)); }
   log "第 $ROUND 轮 rc=$ROUND_RC used_cold_idle=${USED}MB 断言 $(grep -c PASS "$R/assertions.txt" 2>/dev/null || echo 0)/5"
   # 等到下一轮
