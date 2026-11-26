@@ -52,7 +52,7 @@ boot_vm() {
     -drive if=pflash,format=raw,unit=1,file="$STATE/OVMF_VARS.fd" \
     -drive file="$STATE/disk.qcow2",if=virtio,format=qcow2 \
     -drive file="$STATE/data.img",if=virtio,format=raw \
-    -device virtio-gpu-pci -device virtio-rng-pci \
+    -vga none -device virtio-gpu-pci -device virtio-rng-pci \
     -netdev "user,id=n0,hostfwd=tcp:127.0.0.1:${SSH_PORT}-:22" -device virtio-net-pci,netdev=n0 \
     -chardev "file,id=ser0,path=$STATE/serial.log" -serial chardev:ser0 \
     -qmp "unix:$STATE/qmp.sock,server=on,wait=off" \
@@ -79,6 +79,7 @@ inject() {
     $SCP "$REPO/os-image/systemd/units/$u.service" root@127.0.0.1:/etc/systemd/system/$u.service
   done
   $SCP "$REPO/os-image/bin/ai-shell-kiosk.sh" root@127.0.0.1:/usr/local/lib/ai-host/ai-shell-kiosk.sh
+  $SCP "$REPO/os-image/bin/ai-shot.sh" root@127.0.0.1:/usr/local/bin/ai-shot.sh
   $SCP "$REPO/os-image/bin/ai-shell-window.sh" root@127.0.0.1:/usr/local/lib/ai-host/ai-shell-window.sh
   tar -C /usr/lib/x86_64-linux-gnu -czf - libgtk-3.so.0 libgtk-3.so.0.* libvulkan.so.1 libvulkan.so.1.* 2>/dev/null | \
     ssh -i "$KEY" -p "$SSH_PORT" -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null root@127.0.0.1 \
@@ -89,6 +90,8 @@ inject() {
         mkdir -p /var/lib/ai-shell /var/lib/ai-host/audit /run/ai-shell
         chown -R ai-shell:ai-shell /var/lib/ai-host/browser /var/lib/ai-host/audit /var/lib/ai-shell /run/ai-shell 2>/dev/null || true
         command -v seatd >/dev/null 2>&1 || DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends seatd >/tmp/seatd-apt.log 2>&1 || true
+        command -v grim >/dev/null 2>&1 || DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends grim >/tmp/grim-apt.log 2>&1 || true
+        chmod 755 /usr/local/bin/ai-shot.sh 2>/dev/null || true
         systemctl enable --now seatd 2>/dev/null || true
         systemctl daemon-reload
         systemctl stop ai-workspaced.socket ai-workspaced.service 2>/dev/null || true
@@ -142,12 +145,23 @@ PY
 
 shot() {
   local png="$OUT/$1.png"
-  rm -f "$png"
-  python3 "$QCI/qmp-screendump.py" "$QMP_SOCK" "$STATE/shot.ppm" 20 >/dev/null 2>&1
-  python3 "$QCI/ppm2png.py" "$STATE/shot.ppm" "$png" >/dev/null 2>&1
-  if [ ! -s "$png" ]; then log "[FAIL] 第 $1 幕截图失败（QMP/文件）"; exit 1; fi
-  log "截图 $png"
-  if ! blank_check "$png" "$1"; then log "第 $1 幕是空白图，停止（不覆盖已有证据）"; exit 1; fi
+  # 等窗口真的映射出来（app_id >= 1），最多 15s；避免截到空桌面
+  local n=0
+  for _ in $(seq 1 15); do
+    n=$($SSH 'su -s /bin/bash ai-shell -c "export XDG_RUNTIME_DIR=/run/ai-shell WAYLAND_DISPLAY=wayland-1; swaymsg -t get_tree 2>/dev/null | grep -c app_id"' 2>/dev/null | tr -dc '0-9')
+    [ "${n:-0}" -ge 1 ] && break
+    sleep 1
+  done
+  sleep 2
+  # grim 抓合成器输出（MIT）；QEMU 的 QMP 截的是 simple-framebuffer，会拍到文本控制台
+  $SSH 'bash /usr/local/bin/ai-shot.sh >/dev/null 2>&1 && ls -l /tmp/shot.png' >/dev/null 2>&1
+  $SCP root@127.0.0.1:/tmp/shot.png "$png" >/dev/null 2>&1
+  if [ ! -s "$png" ]; then
+    # 兜底：grim 不可用时退回 QMP（此时 QEMU 已用 -vga none，framebuffer 就是 virtio）
+    python3 "$QCI/qmp-screendump.py" "$QMP_SOCK" "$STATE/shot.ppm" 20 >/dev/null 2>&1
+    python3 "$QCI/ppm2png.py" "$STATE/shot.ppm" "$png" >/dev/null 2>&1
+  fi
+  blank_check "$png" "$1" || { log "第 $1 幕空白，停止"; exit 1; }
 }
 
 [ "$BOOT" = "1" ] && [ "$REUSE" = "0" ] && boot_vm
@@ -276,7 +290,7 @@ log "== 断言：没有浏览器外壳（标签栏/地址栏）"
 BAD=$($SSH 'ps -eo args | grep -E "chrome-linux/chrome " | grep -v grep | grep -v -- "--type=" | grep -v -- "--app=" | grep -v -- "--headless" | wc -l' 2>/dev/null | tr -dc '0-9')
 KIOSK=$($SSH 'ps -eo args | grep -c -- "--app="' 2>/dev/null | tr -dc '0-9')
 log "  非 app 窗口=$BAD（必须 0），app 窗口=$KIOSK"
-NOSANDBOX=$($SSH 'ps -eo args | grep -c -- "--no-sandbox"' 2>/dev/null | tr -dc '0-9')
+NOSANDBOX=$($SSH 'ps -eo args | grep -E "chrome-linux/chrome |chromium-full" | grep -v grep | grep -c -- "--no-sandbox"' 2>/dev/null | tr -dc '0-9')
 
 # ---- 汇总 JSON ----
 $SSH 'NODE=/opt/node/bin/node; PORT=$(cat /run/ai-host/ui.port); TOK=$(cat /run/ai-host/ui.token); \
