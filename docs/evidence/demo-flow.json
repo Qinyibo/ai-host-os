@@ -1,12 +1,14 @@
 {
-  "generated_at": 1795704595,
+  "generated_at": 1795708327,
   "screenshots": [
     "01-desktop.png",
     "02-panel.png",
+    "03-scope-text.png",
     "03-task-window.png",
     "04-manual-card.png",
     "05-handback-running.png",
-    "06-done.png"
+    "06-done.png",
+    "06-result-text.png"
   ],
   "non_app_windows": 0,
   "app_windows": 3,
@@ -22,10 +24,10 @@
     },
     "tasks": [
       {
-        "elapsed_sec": 135,
-        "id": "tmwxo2op762fde6",
+        "elapsed_sec": 137,
+        "id": "tmwxqaewo8eeedd",
         "label": "DEMO_ORDER",
-        "results_dir": "/work/tmwxo2op762fde6/results",
+        "results_dir": "/work/tmwxqaewo8eeedd/results",
         "scopes": [
           "http://127.0.0.1:8899"
         ],
@@ -36,10 +38,10 @@
         "tab_origin": "127.0.0.1"
       },
       {
-        "elapsed_sec": 1,
-        "id": "tmwxo5k1242c46d",
+        "elapsed_sec": 0,
+        "id": "tmwxqdc89a6c36a",
         "label": "CTL_TEST",
-        "results_dir": "/work/tmwxo5k1242c46d/results",
+        "results_dir": "/work/tmwxqdc89a6c36a/results",
         "scopes": [
           "http://127.0.0.1:8899"
         ],
@@ -50,10 +52,10 @@
       }
     ],
     "tz": "Asia/Shanghai",
-    "updated_at": 1795704599
+    "updated_at": 1795708321
   },
   "audit_state_changed": 0,
   "audit_challenge": 1,
-  "mem_used_mb_at_end": 642,
+  "mem_used_mb_at_end": 641,
   "mem_total_mb": 3910
 }

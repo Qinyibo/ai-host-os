@@ -188,8 +188,11 @@ button.shortcut:hover{border-color:var(--accent);color:var(--accent)}
 .dicon-name{font-size:12px;text-align:center;line-height:1.2;white-space:nowrap;overflow:hidden;
   text-overflow:ellipsis;max-width:88px}
 #start-btn{background:transparent;border:0;font:inherit;font-weight:700;color:var(--accent);cursor:pointer;padding:0}
-/* 开始菜单打开时把桌面内容压暗一点，视觉上是「一层」 */
-body.start-on .desk{opacity:.55}
+/* 开始菜单打开时**不再压暗整页**：面板是系统 UI，不是文档窗口，任何时候都要保持实色可读。
+   2026-11-26 之前这里是 `body.start-on .desk{opacity:.55}`；它会让菜单开启期间整片正文发灰。
+   （当天交付图发白的**真凶**是上面 .capsule 的 [hidden] 失效，这条是顺带修掉的第二个隐患。）
+   现在只给底栏一条强调色细线提示「菜单在上面」，正文一律实色。 */
+body.start-on .bar{border-top-color:var(--accent)}
 
 /* 远程控制台：待机看板大号地址 + 配对码；系统栏小字地址 */
 .ambient-pair{margin-top:18px;font-size:22px;font-weight:700;color:var(--accent);font-variant-numeric:tabular-nums}
@@ -218,6 +221,12 @@ body.layer .bar{padding:0 14px}
 .capsule{position:fixed;inset:8px;display:flex;align-items:center;gap:10px;padding:0 18px;
   background:rgba(255,255,255,.92);border:1px solid var(--line);border-radius:26px;
   box-shadow:0 2px 10px rgba(40,52,44,.08);cursor:pointer;user-select:none}
+/* [hidden] 必须真的隐藏：上面的 display:flex 会压掉 UA 的 [hidden] 规则。
+   2026-11-26 的 bug：展开成 900×620 面板后，#capsule 虽然被 applyCapsule() 设了 hidden=true，
+   但这条 display:flex 让它继续存在，于是 panel 内容被一层 92% 白纱盖住（03/04/06 三张交付图
+   正文发白就是这个），而 z-index 更高的开始菜单和底栏不受影响 —— 所以看起来「只有正文淡」。
+   与 .ambient/.screen 是同一类问题，统一在这里写死。 */
+.capsule[hidden]{display:none !important}
 .capsule-dot{width:9px;height:9px;border-radius:50%;background:var(--accent);flex:none}
 .capsule-text{font-weight:600;color:var(--accent);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .capsule-meta{margin-left:auto;color:var(--muted);font-size:12px;font-variant-numeric:tabular-nums}

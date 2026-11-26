@@ -164,7 +164,9 @@ inject() {
   $SCP "$REPO/os-image/bin/ai-shot.sh" root@127.0.0.1:/usr/local/bin/ai-shot.sh
   # 看板语义断言用：Node 24 自带 fetch+WebSocket，直接说 DevTools 协议，不用装 playwright
   # 面板/任务卡的语义断言用（Node 24 自带 fetch+WebSocket，直接说 DevTools 协议）
-  $SCP "$QCI/cdp-eval.mjs" "$QCI/cdp-key.mjs" "$QCI/ui-menu-check.js" "$QCI/ui-close-menu.js" "$QCI/ui-task-check.js" root@127.0.0.1:/tmp/
+  $SCP "$QCI/cdp-eval.mjs" "$QCI/cdp-key.mjs" "$QCI/ui-menu-check.js" "$QCI/ui-close-menu.js" "$QCI/ui-task-check.js" \
+       "$QCI/ui-open-menu.js" "$QCI/readability-check.js" root@127.0.0.1:/tmp/
+  $SCP "$QCI/guest/focus-panel.sh" root@127.0.0.1:/tmp/focus-panel.sh
   $SCP "$REPO/os-image/bin/ai-shell-window.sh" root@127.0.0.1:/usr/local/lib/ai-host/ai-shell-window.sh
   # 真桌面的背景层（壁纸 + 桌面图标）：ai-desktop 还没进镜像，走热注入
   $SCP "$WORK/artifacts/rust-target/release/ai-desktop" root@127.0.0.1:/usr/local/bin/ai-desktop.new
@@ -250,6 +252,11 @@ shot() {
     sleep 1
   done
   sleep 2
+  # 截图前显式聚焦面板（系统 UI）：03/04/06 幕焦点在业务窗口上时，面板会按「非激活」渲染变淡，
+  # 交付图上正文几乎读不出来（2026-11-26 就踩了这条）。聚焦后再等 300ms 让过渡结束，
+  # 避免又拍到中间帧。（CSS 里已无 transition，300ms 是留给合成器/布局的余量。）
+  $SSH 'su -s /bin/bash ai-shell -c "bash /tmp/focus-panel.sh"' >/dev/null 2>&1
+  sleep 0.3
   # grim 抓合成器输出（MIT）；QEMU 的 QMP 截的是 simple-framebuffer，会拍到文本控制台
   $SSH 'bash /usr/local/bin/ai-shot.sh >/dev/null 2>&1 && ls -l /tmp/shot.png' >/dev/null 2>&1
   $SCP root@127.0.0.1:/tmp/shot.png "$png" >/dev/null 2>&1
@@ -368,6 +375,84 @@ for i in range(4):
 print("  桌面图标格可见 %d/4" % cells)
 '
 
+# 交付图可读性判据（03/04/06 幕）：正文必须实色、主色文字对比度 ≥4.5。
+# 起因：2026-11-26 的三张交付图正文整片发白（CSS 的 start-on 把整页压到 55%），肉眼读不出来。
+readability_check() { # $1=标签
+  local label="$1"
+  local js="$OUT/${label}-readability.json"
+  $SSH '/opt/node/bin/node /tmp/cdp-eval.mjs 9333 /tmp/readability-check.js' >"$js" 2>&1
+  python3 - "$js" "$label" <<'PY'
+import json, sys
+raw = open(sys.argv[1]).read().strip()
+label = sys.argv[2]
+try:
+    d = json.loads(raw)
+except Exception:
+    print(f"  [FAIL] {label} 可读性判据读不到 DOM：{raw[:160]}")
+    sys.exit(1)
+op = d.get("desk_chain_opacity")
+ink = d.get("contrast_ink_min")
+allmin = d.get("contrast_all_min")
+print(f"  {label} 可读性：页面级不透明度={op}（desk_opacity={d.get('desk_opacity')}）"
+      f"主色对比度={ink} 最低对比度={allmin} start_on={d.get('start_on')} "
+      f"组件自身最低透明度={d.get('self_opacity_min')}（{d.get('self_opacity_el')}，设计性淡化不算失败）采样={d.get('sampled')}")
+print(f"  {label} 遮罩检测：capsule_display={d.get('capsule_display')} hidden={d.get('capsule_hidden')} "
+      f"盖住采样点={d.get('capsule_hits')}/{d.get('capsule_probes')}")
+bad = []
+if op is None or op < 0.99:
+    bad.append(f"正文被压暗(页面级不透明度={op})")
+if d.get("start_on"):
+    bad.append("body 残留 start-on")
+if d.get("capsule_hits"):
+    bad.append(f"胶囊遮罩盖住了面板 {d.get('capsule_hits')}/{d.get('capsule_probes')} 个采样点（display={d.get('capsule_display')}）")
+if ink is not None and ink < 4.5:
+    bad.append(f"主色对比度 {ink}<4.5")
+if allmin is not None and allmin < 3.0:
+    bad.append(f"最低对比度 {allmin}<3.0")
+# 元素级硬判据：关键文字自己必须是实色（computed opacity 字符串恰好 "1"）、没被任何层盖住。
+# 起因：2026-11-26 两次返工——祖先链 opacity 一直是 1，肉眼看却发白，因为盖的是一层半透明纱。
+print(f"  {label} 关键文字元素级：")
+# 每一幕要求的关键文字不同（「交还 AI 继续」只在 04 幕，「order submitted…」只在 06 幕），
+# 不在本幕 DOM 里的条目按 N/A 处理，不算失败——但本幕要求的那几条一条都不能少。
+REQUIRED = {
+    "03-task-window": ["允许读取", "保存位置"],
+    "04-manual-card": ["允许读取", "交还 AI 继续"],
+    "06-done": ["order submitted after human verification"],
+}
+req = REQUIRED.get(label, [])
+for k in d.get("key_texts") or []:
+    if not k.get("found"):
+        if k.get("text") in req:
+            bad.append(f"关键文字「{k.get('text')}」不在 DOM 里")
+            print(f"    [MISS] 「{k.get('text')}」（本幕必需）")
+        else:
+            print(f"    [N/A]  「{k.get('text')}」（本幕没有，不判）")
+        continue
+    print(f"    「{k.get('text')}」opacity={k.get('opacity')!r} filter={k.get('filter')!r} "
+          f"blend={k.get('blend')!r} visibility={k.get('visibility')} 链路={k.get('chain')} "
+          f"被盖住={k.get('covered')}（最上层={k.get('top')}）")
+    if k.get("opacity") != "1":
+        bad.append(f"「{k.get('text')}」自身 opacity={k.get('opacity')}（必须 \"1\"）")
+    if (k.get("filter") or "none") != "none":
+        bad.append(f"「{k.get('text')}」带 filter={k.get('filter')}")
+    if (k.get("blend") or "normal") != "normal":
+        bad.append(f"「{k.get('text')}」带 mix-blend-mode={k.get('blend')}")
+    if k.get("chain") is not None and k.get("chain") < 0.99:
+        bad.append(f"「{k.get('text')}」祖先链透明度 {k.get('chain')}<1")
+    if k.get("covered"):
+        bad.append(f"「{k.get('text')}」被「{k.get('top')}」盖住（就是发白的直接原因）")
+anim_panel = [a for a in (d.get("animations") or []) if a.get("in_panel")]
+if anim_panel:
+    bad.append("面板区还有未结束的动画：" + "、".join(f"{a.get('name')}({a.get('state')},fill={a.get('fill')})" for a in anim_panel[:3]))
+else:
+    print(f"  {label} 动画：面板区无未结束动画（settled）")
+if bad:
+    print("  [FAIL] 可读性：" + "、".join(bad))
+    sys.exit(1)
+print(f"  PASS {label} 可读性：正文实色 + 关键文字 opacity=\"1\" 且未被遮挡 + 对比度达标")
+PY
+}
+
 # ---- 1) 桌面（壁纸 + 4 个桌面图标 + AI 胶囊）----
 PORT=$($SSH 'cat /run/ai-host/ui.port' | tr -dc '0-9')
 log "== 1) 桌面（面板收起成 420×64 胶囊）port=$PORT"
@@ -466,6 +551,14 @@ sys.exit(0 if not fails else 1)
 PY
 [ $? -eq 0 ] || { log "第 2 幕面板展开矩形判据不过，停止"; exit 1; }
 sleep 4
+# 显式点「开始」把菜单打开（不依赖窗口宽度变化触发的那条 120ms 兜底逻辑，避免偶发不打开）
+OPENED=$($SSH '/opt/node/bin/node /tmp/cdp-eval.mjs 9333 /tmp/ui-open-menu.js' 2>&1 | tail -1)
+echo "  打开开始菜单：$OPENED"
+for i in $(seq 1 10); do
+  h=$($SSH '/opt/node/bin/node /tmp/cdp-eval.mjs 9333 /tmp/ui-open-menu.js' 2>&1 | grep -o '"hidden":[a-z]*' | tail -1)
+  [ "$h" = '"hidden":false' ] && break
+  sleep 1
+done
 shot 02-panel nowake
 # 判据：① 与 01 的差 >50000（pixel-stats 单一口径）；
 #      ② 面板矩形 (190,90)-(1090,710) 内「与桌面不同」的像素占比 ≥85% —— 注意这里用 |Δ|>2，
@@ -609,6 +702,8 @@ for i in $(seq 1 10); do
 done
 sleep 5
 shot 03-task-window
+readability_check 03-task-window
+python3 "$QCI/make-text-crops.py" "$OUT/03-task-window.png" "$OUT" 03 | sed 's/^/  /'
 # 第三幕语义断言（CDP）：任务卡在面板里可见、徽章 waiting、步骤条落在「等你确认」
 dom_task_check() { # $1=标签  $2..=必须出现的子串（空格分隔，任一缺失即失败）
   local label="$1"; shift
@@ -653,6 +748,7 @@ $SCP "$STATE/step4.sh" root@127.0.0.1:/tmp/step4.sh >/dev/null 2>&1
 $SSH 'timeout 60 bash /tmp/step4.sh' 2>&1 | sed 's/^/  /'
 sleep 6
 shot 04-manual-card
+readability_check 04-manual-card
 dom_task_check 04-manual-card "manual" "你在操作" "交还 AI 继续"
 
 # ---- 4) 可选的帧流演示（默认关闭）----
@@ -734,6 +830,8 @@ sleep 6
 $SSH '/opt/node/bin/node /tmp/cdp-key.mjs 9333 r' >/dev/null 2>&1
 sleep 3
 shot 06-done
+readability_check 06-done
+python3 "$QCI/make-text-crops.py" "$OUT/06-done.png" "$OUT" 06 | sed 's/^/  /'
 dom_task_check 06-done "done" "result.txt" "41 字节"
 
 # ---- 相邻幕像素判据（单一口径 pixel-stats.py：任一通道 |Δ|>8）----

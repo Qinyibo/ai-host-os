@@ -199,6 +199,11 @@ async function refreshPair() {
 }
 
 async function tick() {
+  // 失同步兜底：菜单已经被别的路径关掉、但 body 上还留着 start-on 类时清掉。
+  // （2026-11-26：这个类曾经长期留存，配合 CSS 的整页降透明度，把 03/04/06 交付截图弄成半透明。）
+  if (document.body.classList.contains('start-on') && !startOpen()) {
+    document.body.classList.remove('start-on');
+  }
   try {
     const s = await api('/api/tasks');
     if (s && s.tz) serverTz = s.tz;
@@ -446,8 +451,26 @@ function updateMenuMore() {
   // 等一次布局再做测量（renderStartApps/toggleStart 刚改完 DOM）；
   // 用定时器而不是 requestAnimationFrame：菜单从 hidden 变显示时 rAF 有时还在旧布局上取高度
   setTimeout(() => {
-    const tiles = Array.from(box.querySelectorAll('.sm-app'));
+    // 菜单还 hidden 时所有 offsetHeight 都是 0，量不了（首次 loadApps 就发生在 hidden 状态）
+    if (!box.clientHeight) return;
+    // ① 先让 CSS 决定自然高度，再把滚动区收口到「整行边界」：底边不许切在图标中间
+    //    （2026-11-26：02 幕里「系统」那一行被裁在一半，看起来像 bug）
+    box.style.height = '';
+    box.style.flex = '';
+    const avail = box.clientHeight;
+    const top = box.offsetTop;
+    let boundary = 0;
+    for (const el of box.querySelectorAll('.sm-grid, .sm-app, .sm-empty')) {
+      const bottom = (el.offsetTop - top) + el.offsetHeight;
+      if (bottom <= avail + 1 && bottom > boundary) boundary = bottom;
+    }
+    if (boundary > 0 && boundary + 2 < box.scrollHeight) {
+      box.style.height = Math.ceil(boundary) + 'px';
+      box.style.flex = '0 0 auto';
+    }
+    // ② 用收口后的可视高度数「还有几个」
     const bottom = box.clientHeight;
+    const tiles = Array.from(box.querySelectorAll('.sm-app'));
     const hidden = tiles.filter((t) => (t.offsetTop + t.offsetHeight - box.offsetTop) > bottom + 1).length;
     if (hidden > 0) {
       more.hidden = false;
