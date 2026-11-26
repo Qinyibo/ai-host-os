@@ -1526,8 +1526,8 @@ fn panel_ctl(op: &str) -> Vec<u8> {
     if op.is_empty() {
         return b"{\"ok\":false,\"error\":\"op must be expand|collapse|toggle\"}".to_vec();
     }
-    let expand = r#"[app_id="chrome-.*"] floating enable, border none, resize set 900 620, move position center"#;
-    let collapse = r#"[app_id="chrome-.*"] floating enable, border none, resize set 420 64, move absolute position 844 720"#;
+    let expand = r#"[app_id="chrome-.*"] floating enable, border none, resize set 900 620, move position center, focus"#;
+    let collapse = r#"[app_id="chrome-.*"] resize set 420 64, move absolute position 844 720"#;
     // toggle：先问 sway 当前宽度，宽 > 700 视为已展开
     let probe = format!(
         "export XDG_RUNTIME_DIR=/run/ai-shell; S=$(ls /run/ai-shell/sway-ipc.*.sock 2>/dev/null | head -1); \
@@ -1598,6 +1598,17 @@ fn ui_launch(id: &str) -> Vec<u8> {
         .args(["-s", "/bin/bash", "ai-shell", "-c", &cmd])
         .spawn()
         .is_ok();
+    if spawned {
+        // AI 胶囊（收起态的面板窗口）是 AI 唯一的常驻入口，新应用窗口会把它盖住。
+        // 方案②（Chief 允许的退路）：每次启动后把它 raise 到栈顶（focus，但不 warp 指针）。
+        // 方案①（做成独立的 layer-shell overlay 客户端）记进桌面层下一轮。
+        let raise = "export XDG_RUNTIME_DIR=/run/ai-shell; \
+                     S=$(ls /run/ai-shell/sway-ipc.*.sock 2>/dev/null | head -1); \
+                     [ -n \"$S\" ] && SWAYSOCK=$S swaymsg -t command '[app_id=\"chrome-.*\"] focus' >/dev/null 2>&1; true";
+        let _ = std::process::Command::new("su")
+            .args(["-s", "/bin/bash", "ai-shell", "-c", raise])
+            .output();
+    }
     serde_json::to_vec(&serde_json::json!({
         "ok": spawned, "app": aname, "id": aid, "cmd": exec, "log": log
     }))

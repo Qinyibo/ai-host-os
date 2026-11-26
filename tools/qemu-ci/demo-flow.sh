@@ -163,8 +163,13 @@ inject() {
   $SCP "$REPO/os-image/bin/ai-shell-kiosk.sh" root@127.0.0.1:/usr/local/lib/ai-host/ai-shell-kiosk.sh
   $SCP "$REPO/os-image/bin/ai-shot.sh" root@127.0.0.1:/usr/local/bin/ai-shot.sh
   # 看板语义断言用：Node 24 自带 fetch+WebSocket，直接说 DevTools 协议，不用装 playwright
-  $SCP "$QCI/cdp-eval.mjs" "$QCI/board-assert.js" root@127.0.0.1:/tmp/
+  # 面板/任务卡的语义断言用（Node 24 自带 fetch+WebSocket，直接说 DevTools 协议）
+  $SCP "$QCI/cdp-eval.mjs" "$QCI/cdp-key.mjs" "$QCI/ui-menu-check.js" "$QCI/ui-close-menu.js" "$QCI/ui-task-check.js" root@127.0.0.1:/tmp/
   $SCP "$REPO/os-image/bin/ai-shell-window.sh" root@127.0.0.1:/usr/local/lib/ai-host/ai-shell-window.sh
+  # 真桌面的背景层（壁纸 + 桌面图标）：ai-desktop 还没进镜像，走热注入
+  $SCP "$WORK/artifacts/rust-target/release/ai-desktop" root@127.0.0.1:/usr/local/bin/ai-desktop.new
+  $SCP "$REPO/os-image/systemd/units/ai-desktop.service" root@127.0.0.1:/etc/systemd/system/ai-desktop.service
+  $SCP "$REPO/os-image/bin/ai-panel.sh" root@127.0.0.1:/usr/local/lib/ai-host/ai-panel.sh
   tar -C /usr/lib/x86_64-linux-gnu -czf - libgtk-3.so.0 libgtk-3.so.0.* libvulkan.so.1 libvulkan.so.1.* 2>/dev/null | \
     ssh -i "$KEY" -p "$SSH_PORT" -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null root@127.0.0.1 \
       'tar -C /usr/local/lib/ai-host/kiosk-libs -xzf - 2>/dev/null || true'
@@ -176,6 +181,8 @@ inject() {
         command -v seatd >/dev/null 2>&1 || DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends seatd >/tmp/seatd-apt.log 2>&1 || true
         command -v grim >/dev/null 2>&1 || DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends grim >/tmp/grim-apt.log 2>&1 || true
         chmod 755 /usr/local/bin/ai-shot.sh 2>/dev/null || true
+        mv -f /usr/local/bin/ai-desktop.new /usr/local/bin/ai-desktop 2>/dev/null || true
+        chmod 755 /usr/local/bin/ai-desktop /usr/local/lib/ai-host/ai-panel.sh 2>/dev/null || true
         systemctl enable --now seatd 2>/dev/null || true
         systemctl daemon-reload
         systemctl stop ai-workspaced.socket ai-workspaced.service 2>/dev/null || true
@@ -292,9 +299,11 @@ fi
 inject
 # demo 必须从干净状态开始：清掉上一轮任务/空间残留（都在 /var/lib/ai-host 里）
 $SSH 'rm -rf /var/lib/ai-host/tasks/* /var/lib/ai-host/browser/spaces/* 2>/dev/null; systemctl restart ai-fused; sleep 2; echo tasks_cleared=$(ls /var/lib/ai-host/tasks | wc -l)'
-log "启动桌面会话（ai-shell-kiosk = sway + app 窗口）"
+log "启动桌面会话（ai-shell-kiosk = sway + 浮动面板；ai-desktop = 壁纸 + 桌面图标）"
 $SSH 'systemctl restart ai-shell-kiosk; for i in $(seq 1 60); do pgrep -x sway >/dev/null && ls /run/ai-shell/wayland-* >/dev/null 2>&1 && break; sleep 1; done; echo sway=$(pgrep -xc sway); ls /run/ai-shell/ 2>/dev/null'
-sleep 5
+# 背景层必须在 sway 之后起（它等 wayland-1），否则壁纸和桌面图标不画，第一幕判据必挂
+$SSH 'systemctl restart ai-desktop; for i in $(seq 1 40); do systemctl is-active ai-desktop | grep -q ^active && break; sleep 1; done; echo ai-desktop=$(systemctl is-active ai-desktop)'
+sleep 6
 
 # ---- 前置断言：sway 必须在跑，且有 wayland socket ----
 log "== 前置断言：sway + wayland socket"
@@ -306,121 +315,154 @@ if ! echo "$PRE" | grep -q '^sway=[1-9]'; then
 fi
 echo "$PRE" | grep -q '^sockets=1' || $SSH 'ls /run/ai-shell/wayland-*' >/dev/null 2>&1 || die "没有 wayland socket"
 
-# ---- 1) 桌面 ----
-PORT=$($SSH 'cat /run/ai-host/ui.port' | tr -dc '0-9')
-log "== 1) 桌面（shell 窗口）port=$PORT"
-sleep 6
-# 先敲一下把桌面唤醒（任何键鼠交互都会回桌面），再拍第一幕；
-# kiosk 重启后 Chromium 首帧可能还没画完，最多重试 3 次（每次重新唤醒 + 截屏）
-OK=0
-for attempt in 1 2 3; do
-  python3 "$QCI/qmp-keys.py" "$QMP_SOCK" "x" >/dev/null 2>&1
-  sleep 6
-  shot 01-desktop
-  if python3 - "$OUT/01-desktop.png" <<'PYCHECK'
+# ==== 新桌面形态（2026-11-26 晚间重排，Chief 定的六幕表）====
+# 桌面是「壁纸 + 桌面图标」（ai-desktop，background 层画的），shell 只是右下角胶囊 / 展开成 900×620 面板。
+# 所以第一幕不再是「全屏网页桌面」，第二幕也不是「整屏看板」，而是「面板展开成开始菜单」。
+#
+# 六个图标格：ai-desktop 的 Grid { x0=34, y0=48, cell 118×126, cols=2 }，共 3 行
+ICON_CHECK='
 import sys
 from PIL import Image
 im = Image.open(sys.argv[1]).convert("RGB")
 w, h = im.size
-bar = im.crop((0, h - 51, w, h))
-dark = sum(1 for p in bar.getdata() if (p[0]*299 + p[1]*587 + p[2]*114)//1000 < 120)
-print(f"  system_bar_dark_px={dark}")
-sys.exit(0 if dark > 50 else 1)
-PYCHECK
-  then OK=1; log "第一幕：底部系统栏存在（第 $attempt 次）"; break; fi
-  log "第 $attempt 次没拍到系统栏，重试"
-done
-[ "$OK" = 1 ] || { log "第 1 幕没有系统栏，停止"; exit 1; }
-python3 - "$OUT/01-desktop.png" <<'PY'
-import sys
-from PIL import Image
-im = Image.open(sys.argv[1]).convert("RGB")
-w, h = im.size
-bar = im.crop((0, h - 51, w, h))
-dark = sum(1 for p in bar.getdata() if (p[0]*299 + p[1]*587 + p[2]*114)//1000 < 120)
-print(f"  system_bar_dark_px={dark}")
-if dark <= 50:
-    print("  FAIL 第一幕：底部 51px 没有系统栏（疑似全屏看板）")
-    sys.exit(1)
-print("  PASS 第一幕：底部系统栏存在")
-PY
-[ $? -eq 0 ] || { log "第 1 幕没有系统栏，停止"; exit 1; }
-# 截图必须是我们的界面：shell 纸色 #f5f3ea 占比 > 30%
-python3 - "$OUT/01-desktop.png" <<'PY'
-import sys
-from PIL import Image
-im = Image.open(sys.argv[1]).convert("RGB")
-px = list(im.getdata())
-want = (245, 243, 234)
-near = sum(1 for p in px if abs(p[0]-want[0]) < 12 and abs(p[1]-want[1]) < 12 and abs(p[2]-want[2]) < 12)
-ratio = near / len(px)
-print(f"  shell_bg_ratio={ratio:.2%}")
-if ratio <= 0.30:
-    print("FAIL: 截图不是我们的桌面（很可能还是 console）")
-    sys.exit(1)
-PY
+cells = 0
+x0, y0, cw, ch = 34, 48, 118, 126
+for i in range(6):
+    cx = x0 + (i % 2) * cw
+    cy = y0 + (i // 2) * ch
+    box = im.crop((cx, cy, min(cx + cw - 8, w), min(cy + ch - 8, h)))
+    ink = sum(1 for p in box.getdata() if (p[0]*299 + p[1]*587 + p[2]*114)//1000 < 170)
+    if ink > 150:
+        cells += 1
+print("  桌面图标格可见 %%d/6" %% cells)
+'
 
-# ---- 2) 状态栏真读 ----
-log "== 2) 状态栏「0 项运行中」"
-$SSH 'PORT=$(cat /run/ai-host/ui.port); TOK=$(cat /run/ai-host/ui.token); \
-      curl -s -H "X-Ai-Token: $TOK" "http://127.0.0.1:$PORT/api/tasks"' 2>&1 | sed 's/^/  /'
-# 第二幕：待机看板（shell 的空闲态，看板里就是「0 项运行中」）。
-# 两个坑：① Esc 被 --app 窗口吞，用 'b' 切看板；② shot 默认会先发空格唤醒桌面，
-# 看板立刻被收掉——01/02 长期同帧就是这个原因，所以这一幕必须 nowake。
-python3 "$QCI/qmp-keys.py" "$QMP_SOCK" "b" >/dev/null 2>&1
+# ---- 1) 桌面（壁纸 + 6 图标 + AI 胶囊）----
+PORT=$($SSH 'cat /run/ai-host/ui.port' | tr -dc '0-9')
+log "== 1) 桌面（面板收起成 420×64 胶囊）port=$PORT"
+$SSH 'P=$(cat /run/ai-host/ui.port); T=$(cat /run/ai-host/ui.token); \
+  curl -s -X POST -H "X-Ai-Token: $T" -H "Content-Type: application/json" -d "{\"op\":\"collapse\"}" "http://127.0.0.1:$P/api/panel"' >/dev/null 2>&1
+sleep 3
+python3 "$QCI/qmp-keys.py" "$QMP_SOCK" "x" >/dev/null 2>&1
+sleep 4
+shot 01-desktop nowake
+python3 - "$OUT/01-desktop.png" <<'PY'
+import sys
+from PIL import Image
+im = Image.open(sys.argv[1]).convert("RGB")
+w, h = im.size
+fails = []
+# ① 六个图标格（ai-desktop 的 Grid：x0=34, y0=48, 118×126, 2 列）
+cells = 0
+for i in range(6):
+    cx = 34 + (i % 2) * 118
+    cy = 48 + (i // 2) * 126
+    box = im.crop((cx, cy, min(cx + 110, w), min(cy + 118, h)))
+    ink = sum(1 for p in box.getdata() if (p[0]*299 + p[1]*587 + p[2]*114)//1000 < 170)
+    if ink > 150:
+        cells += 1
+print(f"  桌面图标格可见 {cells}/6（要求 ≥6）")
+if cells < 6:
+    fails.append(f"图标 {cells}/6")
+# ② AI 胶囊：右下角 420×64（844,720）里必须有内容（不是一片纸色）
+cap = im.crop((844, 720, 1264, 784))
+ink = sum(1 for p in cap.getdata() if (p[0]*299 + p[1]*587 + p[2]*114)//1000 < 200)
+print(f"  胶囊区域非纸色像素 {ink}（要求 >800）")
+if ink <= 800:
+    fails.append("胶囊不可见")
+# ③ 主色占比 < 95%（用户硬线）
+from collections import Counter
+c = Counter(im.getdata())
+top = c.most_common(1)[0][1] / (w * h)
+print(f"  主色占比 {top:.1%}（要求 <95%）")
+if top >= 0.95:
+    fails.append(f"主色 {top:.1%}")
+print("  PASS 第一幕：6 图标 + 胶囊 + 主色 <95%" if not fails else "  FAIL 第一幕：" + "、".join(fails))
+sys.exit(0 if not fails else 1)
+PY
+[ $? -eq 0 ] || { log "第 1 幕桌面判据不过，停止"; exit 1; }
+
+# ---- 2) 面板展开（开始菜单 + AI 框）----
+log "== 2) 面板展开（900×620，自动开开始菜单）"
+$SSH 'P=$(cat /run/ai-host/ui.port); T=$(cat /run/ai-host/ui.token); \
+  curl -s -X POST -H "X-Ai-Token: $T" -H "Content-Type: application/json" -d "{\"op\":\"expand\"}" "http://127.0.0.1:$P/api/panel"' >/dev/null 2>&1
 sleep 5
-shot 02-idle-board nowake
-python3 "$QCI/qmp-keys.py" "$QMP_SOCK" "b" >/dev/null 2>&1
-sleep 2
-# 硬线（单一口径）：看板必须是「另一层」，与桌面拉不开距离就是叠字。
-# changed_px 只认 tools/qemu-ci/pixel-stats.py 一份实现（任一通道 |Δ|>8），
-# 之前那套「任意通道有差异」的算法已删除——两套口径并存就是「两个数各自通过」的假绿。
-# 阈值 50000 的依据：2026-11-26 实测 02 vs 01 = 66795（pixel-stats 口径），留 25% 余量。
-# 原先的 80000 是拿单次 80987 随手定的，不严谨，Chief 已改。
-# 像素差只证明「画面变了」，下面三条语义断言才证明「看板真的是独立一层」。
-python3 "$QCI/pixel-stats.py" "$OUT/01-desktop.png" "$OUT/02-idle-board.png" >"$OUT/02-pixels.txt" 2>&1
+shot 02-panel nowake
+# 判据：① 与 01 的差 >50000（pixel-stats 单一口径）；
+#      ② 面板矩形 (190,90)-(1090,710) 内「与桌面不同」的像素占比 ≥85% —— 注意这里用 |Δ|>2，
+#         因为面板是纸色 (#fbfaf3)、壁纸也是纸色 (#f5f3ea)，差只有 ~6，用 >8 会把面板自己漏掉；
+#      ③ 六个图标格里 ≥3 仍可见（面板盖住右侧一列，左边一列还在）
+python3 "$QCI/pixel-stats.py" "$OUT/01-desktop.png" "$OUT/02-panel.png" >"$OUT/02-pixels.txt" 2>&1
 sed 's/^/  /' "$OUT/02-pixels.txt"
 CHG=$(sed -n 's/.*changed_px= *\([0-9]*\).*/\1/p' "$OUT/02-pixels.txt" | tail -1)
-echo "  02 vs 01 changed_px=${CHG:-?}（阈值 50000，pixel-stats 口径）"
-if [ -z "$CHG" ] || [ "$CHG" -le 50000 ]; then
-  log "[FAIL] 第二幕与桌面差 ${CHG:-?}px（≤50000）：看板不是独立一层"
-  exit 1
-fi
+python3 - "$OUT/01-desktop.png" "$OUT/02-panel.png" "$CHG" <<'PY'
+import sys
+from PIL import Image, ImageChops
+a = Image.open(sys.argv[1]).convert("RGB")
+b = Image.open(sys.argv[2]).convert("RGB")
+chg = int(sys.argv[3] or 0)
+fails = []
+print(f"  02 vs 01 changed_px={chg}（阈值 50000）")
+if chg <= 50000:
+    fails.append(f"changed_px={chg}")
+# 面板矩形内覆盖率（阈值 >2，纸色对纸色）
+box = (190, 90, 1090, 710)
+da = a.crop(box); db = b.crop(box)
+diff = ImageChops.difference(da, db)
+peak = diff.split()[0]
+for band in diff.split()[1:]:
+    peak = ImageChops.lighter(peak, band)
+mask = peak.point(lambda v: 255 if v > 2 else 0)
+n = sum(1 for v in mask.getdata() if v)
+cov = n / (mask.size[0] * mask.size[1])
+print(f"  面板矩形内覆盖率 {cov:.1%}（要求 ≥85%）")
+if cov < 0.85:
+    fails.append(f"覆盖率 {cov:.1%}")
+# 图标 ≥3 仍可见
+cells = 0
+for i in range(6):
+    cx = 34 + (i % 2) * 118
+    cy = 48 + (i // 2) * 126
+    cell = b.crop((cx, cy, cx + 110, cy + 118))
+    ink = sum(1 for p in cell.getdata() if (p[0]*299 + p[1]*587 + p[2]*114)//1000 < 170)
+    if ink > 150:
+        cells += 1
+print(f"  02 里桌面图标仍可见 {cells}/6（要求 ≥3）")
+if cells < 3:
+    fails.append(f"图标 {cells}/6")
+print("  PASS 第二幕：面板展开 + 桌面图标仍在" if not fails else "  FAIL 第二幕：" + "、".join(fails))
+sys.exit(0 if not fails else 1)
+PY
+[ $? -eq 0 ] || { log "第 2 幕面板判据不过，停止"; exit 1; }
 
-log "== 2b) 看板语义断言（board-on / 三面板 hidden / 大号 0 + 运行中）"
-python3 "$QCI/qmp-keys.py" "$QMP_SOCK" "b" >/dev/null 2>&1
-sleep 3   # 上面已经按过一次 b 回桌面，这里再切回看板做语义断言
-BOARD=$($SSH '/opt/node/bin/node /tmp/cdp-eval.mjs 9333 /tmp/board-assert.js' 2>&1)
-echo "  CDP $BOARD"
-printf '%s\n' "$BOARD" >"$OUT/02-board-dom.json"
-python3 - "$OUT/02-board-dom.json" <<'PY'
+# 面板语义断言（CDP 读真实 DOM）：开始菜单真的打开、有 AI 输入框、面板不是胶囊态
+MENU=$($SSH '/opt/node/bin/node /tmp/cdp-eval.mjs 9333 /tmp/ui-menu-check.js' 2>&1)
+echo "  CDP $MENU"
+printf '%s\n' "$MENU" >"$OUT/02-menu-dom.json"
+python3 - "$OUT/02-menu-dom.json" <<'PY'
 import json, sys
 raw = open(sys.argv[1]).read().strip()
 try:
     d = json.loads(raw)
 except Exception as e:
-    print(f"[FAIL] 读不到看板 DOM 状态: {e} / 原始: {raw[:200]}")
-    sys.exit(1)
+    print(f"[FAIL] 读不到面板 DOM: {e} / 原始 {raw[:200]}"); sys.exit(1)
 fails = []
-if d.get("board_on") is not True:
-    fails.append("body 上没有 board-on 类")
-if not d.get("ambient_shown"):
-    fails.append("看板 #ambient 仍是 hidden")
-for k in ("desk", "startmenu", "bar"):
-    if d.get(k) != "hidden":
-        fails.append(f"{k} 的 visibility={d.get(k)}（应为 hidden）")
-if d.get("num") != "0":
-    fails.append(f"看板大号数字={d.get('num')!r}（应为 '0'）")
-if d.get("label") != "运行中":
-    fails.append(f"看板标签={d.get('label')!r}（应为 '运行中'）")
-print("  语义断言: " + ("、".join(fails) if fails else "board-on ✓ 三面板 hidden ✓ 大号 0 + 运行中 ✓"))
-if fails:
-    sys.exit(1)
+if d.get("start_hidden") is not False:
+    fails.append("开始菜单没打开")
+if not d.get("has_ai_input"):
+    fails.append("没有 AI 输入框")
+if (d.get("app_tiles") or 0) < 3:
+    fails.append(f"应用磁贴只有 {d.get('app_tiles')} 个")
+if d.get("capsule"):
+    fails.append("面板还停在胶囊态")
+print("  面板断言: " + ("、".join(fails) if fails else "开始菜单打开 ✓ AI 输入框 ✓ 磁贴 %d 个 ✓" % (d.get("app_tiles") or 0)))
+sys.exit(0 if not fails else 1)
 PY
-[ $? -ne 0 ] && { log "看板语义断言失败，停止"; exit 1; }
-python3 "$QCI/qmp-keys.py" "$QMP_SOCK" "b" >/dev/null 2>&1
+[ $? -eq 0 ] || { log "第 2 幕面板语义断言不过，停止"; exit 1; }
+# 收起开始菜单（不收起面板）：F1 会被 sway 抢去切面板，Esc 会被页面当成收面板，
+# 所以直接调页面自己的 toggleStart(false)
+$SSH '/opt/node/bin/node /tmp/cdp-eval.mjs 9333 /tmp/ui-close-menu.js' >/dev/null 2>&1
 sleep 2
-
 # ---- 3) 建任务 + approve + 打开页面（撞挑战 → manual）----
 # inject 刚重启过 ai-browserd：必须等 CDP 就绪再建空间，否则 new_space 20s 超时
 log "== 等 ai-browserd/CDP 就绪"
@@ -473,6 +515,30 @@ for i in $(seq 1 10); do
 done
 sleep 5
 shot 03-task-window
+# 第三幕语义断言（CDP）：任务卡在面板里可见、徽章 waiting、步骤条落在「等你确认」
+dom_task_check() { # $1=标签  $2..=必须出现的子串（空格分隔，任一缺失即失败）
+  local label="$1"; shift
+  local js="$OUT/${label}-dom.json"
+  $SSH '/opt/node/bin/node /tmp/cdp-eval.mjs 9333 /tmp/ui-task-check.js' >"$js" 2>&1
+  python3 - "$js" "$label" "$@" <<'PY'
+import json, sys
+raw = open(sys.argv[1]).read().strip()
+label, want = sys.argv[2], sys.argv[3:]
+try:
+    d = json.loads(raw)
+except Exception as e:
+    print(f"  [FAIL] {label} 读不到 DOM: {e} / 原始 {raw[:200]}"); sys.exit(1)
+blob = " ".join([str(d.get("tasks_text", "")), " ".join(d.get("badges", [])),
+                 " ".join(d.get("steps", [])), " ".join(d.get("buttons", [])),
+                 str(d.get("status", "")), str(d.get("docs_text", ""))])
+missing = [w for w in want if w not in blob]
+print(f"  {label} 面板文本: {blob[:260]}")
+print(f"  {label} 断言: " + ("缺 " + "、".join(missing) if missing else "全过（" + "、".join(want) + "）"))
+sys.exit(0 if not missing else 1)
+PY
+  [ $? -eq 0 ] || { log "$label 语义断言不过，停止"; exit 1; }
+}
+dom_task_check 03-task-window "waiting" "DEMO_ORDER" "等你确认"
 
 # 第三幕之后立刻 takeover：shell 收到 manual 才会画「浏览器 · 你在操作 / 交还 AI 继续」的卡。
 # 之前 03/04 是连拍、takeover 在 05 之前才发生，所以 04 拍到的还是 waiting 卡（两幕只差 166px）。
@@ -493,6 +559,7 @@ $SCP "$STATE/step4.sh" root@127.0.0.1:/tmp/step4.sh >/dev/null 2>&1
 $SSH 'timeout 60 bash /tmp/step4.sh' 2>&1 | sed 's/^/  /'
 sleep 6
 shot 04-manual-card
+dom_task_check 04-manual-card "manual" "你在操作" "交还 AI 继续"
 
 # ---- 4) 可选的帧流演示（默认关闭）----
 # S 键把业务空间画面切进 shell canvas；本机上帧流拿不到画面（canvas 全黑 distinct=9），
@@ -529,6 +596,7 @@ scp_put "$STATE/step5.sh" root@127.0.0.1:/tmp/step5.sh
 ssh_run 'timeout 90 bash /tmp/step5.sh' | sed 's/^/  /'
 sleep 6
 shot 05-handback-running
+dom_task_check 05-handback-running "running"
 
 # ---- 6) 人确认完成 → done ----
 log "== 6) complete → done"
@@ -547,10 +615,32 @@ EOF
 scp_put "$STATE/step6.sh" root@127.0.0.1:/tmp/step6.sh
 ssh_run 'timeout 60 bash /tmp/step6.sh' | sed 's/^/  /'
 sleep 6
-# 第六幕：切到「项目资料」页，让结果文件真的出现在界面上（'r' 打开该页）
-python3 "$QCI/qmp-keys.py" "$QMP_SOCK" "r" >/dev/null 2>&1
+# 第六幕：切到「项目资料」页，让结果文件真的出现在界面上（'r' 打开该页）。
+# 用 CDP 发键而不是 QMP：layer 模式下面板窗口不一定有焦点，QMP 灌键可能落到别处。
+$SSH '/opt/node/bin/node /tmp/cdp-key.mjs 9333 r' >/dev/null 2>&1
 sleep 3
 shot 06-done
+dom_task_check 06-done "done" "result.txt" "41 字节"
+
+# ---- 相邻幕像素判据（单一口径 pixel-stats.py：任一通道 |Δ|>8）----
+# 阈值 >50000；唯一例外是 03→04：那一幕只改任务卡内部（徽章/步骤条/按钮），
+# 画面主体不动，所以阈值降到 >5000 —— 不是放宽标准，是这一对本来就不该有整屏变化。
+log "== 相邻幕 changed_px（阈值 50000，03→04 例外 5000）"
+prev=""
+for act in 01-desktop 02-panel 03-task-window 04-manual-card 05-handback-running 06-done; do
+  [ -s "$OUT/$act.png" ] || { log "缺 $act.png，停止"; exit 1; }
+  if [ -n "$prev" ]; then
+    thr=50000
+    [ "$act" = "04-manual-card" ] && thr=5000
+    line=$(python3 "$QCI/pixel-stats.py" "$OUT/$prev.png" "$OUT/$act.png" 2>&1 | tail -1)
+    chg=$(printf '%s' "$line" | sed -n 's/.*changed_px= *\([0-9]*\).*/\1/p')
+    status=OK
+    { [ -z "$chg" ] || [ "$chg" -le "$thr" ]; } && status=FAIL
+    echo "  $prev → $act changed_px=${chg:-?}（阈值 $thr）$status"
+    [ "$status" = "OK" ] || { log "相邻幕变化不足，停止"; exit 1; }
+  fi
+  prev="$act"
+done
 
 # 业务页面：sway 里第二个真窗口（AI 打开的那一页）
 TID=$($SSH 'cat /tmp/demo-task-id' | tr -dc 'a-zA-Z0-9_')
