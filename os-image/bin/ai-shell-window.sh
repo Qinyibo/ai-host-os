@@ -18,7 +18,7 @@ for d in "$XDG_RUNTIME_DIR"/wayland-*; do [ -S "$d" ] && export WAYLAND_DISPLAY=
 
 exec /opt/chromium-full/chrome-linux/chrome \
   --ozone-platform=wayland --disable-gpu \
-  --app="http://127.0.0.1:${PORT}/" \
+  --app="http://127.0.0.1:${PORT}/?desktop=1" \
   --user-data-dir=/var/lib/ai-shell/kiosk \
   --no-first-run --no-default-browser-check \
   --disable-session-crashed-bubble --hide-scrollbars --disable-infobars \

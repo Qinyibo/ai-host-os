@@ -60,3 +60,11 @@ h1{font-size:18px;margin:0 0 12px}
 
 /* hidden 属性必须真的隐藏：.ambient/.screen 的 display 会覆盖 UA 的 [hidden] */
 .ambient[hidden], .screen[hidden] { display: none !important; }
+
+.shortcuts { position: fixed; left: 18px; top: 16px; display: flex; gap: 10px; }
+.shortcut { font-size: 13px; color: var(--muted); background: var(--panel); border: 1px solid var(--line); border-radius: 999px; padding: 5px 12px; }
+.launcher { position: fixed; left: 18px; bottom: 56px; width: 320px; background: var(--panel); border: 1px solid var(--line); border-radius: 14px; padding: 12px; }
+.search { width: 100%; box-sizing: border-box; font-size: 14px; padding: 9px 12px; border-radius: 9px; border: 1px solid var(--line); background: #fff; color: var(--ink); }
+.tiles { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin-top: 10px; }
+.tile { font-size: 13px; padding: 14px 6px; border-radius: 10px; border: 1px solid var(--line); background: var(--field); color: var(--ink); cursor: pointer; }
+.tile:hover { border-color: var(--accent); }

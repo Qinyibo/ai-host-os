@@ -45,6 +45,7 @@ QMP_SOCK="${DEMO_QMP:-$STATE/qmp.sock}"
 [ "$REUSE" = "1" ] && { SSH_PORT="${DISPLAY_SSH_PORT:-2223}"; QMP_SOCK="$WORK/run/display/qmp.sock"; }
 
 mkdir -p "$STATE" "$OUT"
+rm -f "$OUT"/*.png
 SSH="ssh -i $KEY -p $SSH_PORT -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o ConnectTimeout=5 -o LogLevel=ERROR root@127.0.0.1"
 SCP="scp -q -i $KEY -P $SSH_PORT -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null"
 
@@ -56,7 +57,7 @@ boot_vm() {
   qemu-img create -q -f qcow2 -F raw -b "$IMG" "$STATE/disk.qcow2"
   truncate -s 8G "$STATE/data.img"
   setsid nohup qemu-system-x86_64 \
-    -machine q35,accel=kvm -cpu host -m 4096 -smp 2 \
+    -machine q35,accel=kvm -cpu host -m ${DEMO_MEM:-4096} -smp 2 \
     -drive if=pflash,format=raw,unit=0,readonly=on,file=/usr/share/OVMF/OVMF_CODE_4M.fd \
     -drive if=pflash,format=raw,unit=1,file="$STATE/OVMF_VARS.fd" \
     -drive file="$STATE/disk.qcow2",if=virtio,format=qcow2 \
@@ -188,24 +189,44 @@ if [ "${DEMO_DISABLE_KIOSK:-1}" = "1" ]; then
 fi
 inject
 log "启动桌面会话（ai-shell-kiosk = sway + app 窗口）"
-$SSH 'systemctl restart ai-shell-kiosk; for i in $(seq 1 40); do pgrep -x sway >/dev/null && break; sleep 1; done; echo sway=$(pgrep -xc sway)'
-sleep 8
+$SSH 'systemctl restart ai-shell-kiosk; for i in $(seq 1 60); do pgrep -x sway >/dev/null && ls /run/ai-shell/wayland-* >/dev/null 2>&1 && break; sleep 1; done; echo sway=$(pgrep -xc sway); ls /run/ai-shell/ 2>/dev/null'
+sleep 5
 
 # ---- 前置断言：sway 必须在跑，且有 wayland socket ----
 log "== 前置断言：sway + wayland socket"
 PRE=$($SSH 'echo "sway=$(pgrep -xc sway)"; echo "sockets=$(ls /run/ai-shell/wayland-* 2>/dev/null | wc -l)"; echo "nosandbox=$(ps -eo args | grep -E "chrome-linux/chrome |chromium-full" | grep -v grep | grep -c -- "--no-sandbox")"' 2>/dev/null)
 echo "$PRE" | sed 's/^/  /'
-echo "$PRE" | grep -q '^sway=[1-9]' || die "sway 没起来（屏幕上会是 console）"
+if ! echo "$PRE" | grep -q '^sway=[1-9]'; then
+  $SSH 'journalctl -u ai-shell-kiosk -n 25 --no-pager; echo ---; tail -20 /tmp/kiosk*' 2>&1 | sed 's/^/  KIOSK /'
+  die "sway 没起来（屏幕上会是 console）"
+fi
 echo "$PRE" | grep -q '^sockets=1' || $SSH 'ls /run/ai-shell/wayland-*' >/dev/null 2>&1 || die "没有 wayland socket"
 
 # ---- 1) 桌面 ----
 PORT=$($SSH 'cat /run/ai-host/ui.port' | tr -dc '0-9')
 log "== 1) 桌面（shell 窗口）port=$PORT"
 sleep 6
-# 先敲一下把桌面唤醒（任何键鼠交互都会回桌面），再拍第一幕
-python3 "$QCI/qmp-keys.py" "$QMP_SOCK" "x" >/dev/null 2>&1
-sleep 2
-shot 01-desktop
+# 先敲一下把桌面唤醒（任何键鼠交互都会回桌面），再拍第一幕；
+# kiosk 重启后 Chromium 首帧可能还没画完，最多重试 3 次（每次重新唤醒 + 截屏）
+OK=0
+for attempt in 1 2 3; do
+  python3 "$QCI/qmp-keys.py" "$QMP_SOCK" "x" >/dev/null 2>&1
+  sleep 6
+  shot 01-desktop
+  if python3 - "$OUT/01-desktop.png" <<'PYCHECK'
+import sys
+from PIL import Image
+im = Image.open(sys.argv[1]).convert("RGB")
+w, h = im.size
+bar = im.crop((0, h - 51, w, h))
+dark = sum(1 for p in bar.getdata() if (p[0]*299 + p[1]*587 + p[2]*114)//1000 < 120)
+print(f"  system_bar_dark_px={dark}")
+sys.exit(0 if dark > 50 else 1)
+PYCHECK
+  then OK=1; log "第一幕：底部系统栏存在（第 $attempt 次）"; break; fi
+  log "第 $attempt 次没拍到系统栏，重试"
+done
+[ "$OK" = 1 ] || { log "第 1 幕没有系统栏，停止"; exit 1; }
 python3 - "$OUT/01-desktop.png" <<'PY'
 import sys
 from PIL import Image
@@ -239,9 +260,8 @@ PY
 log "== 2) 状态栏「0 项运行中」"
 $SSH 'PORT=$(cat /run/ai-host/ui.port); TOK=$(cat /run/ai-host/ui.token); \
       curl -s -H "X-Ai-Token: $TOK" "http://127.0.0.1:$PORT/api/tasks"' 2>&1 | sed 's/^/  /'
-python3 "$QCI/qmp-key.py" "$QMP_SOCK" esc >/dev/null 2>&1 || true
-sleep 1
-shot 02-idle-board no-wake
+sleep 4
+shot 02-status-bar
 
 # ---- 3) 建任务 + approve + 打开页面（撞挑战 → manual）----
 log "== 3) 建 L2 任务 → approve → AI 打开页面"
@@ -275,16 +295,28 @@ EOF
 )
 echo "$P3" | tail -2 | sed 's/^/  /'
 TID=$(echo "$P3" | tr ' ' '\n' | sed -n 's/^TID=//p' | tail -1)
-sleep 2
-sleep 3
+# 等 shell 的下一次 tick（3s 一次）把任务画出来再截
+for i in $(seq 1 10); do
+  n=$($SSH 'PORT=$(cat /run/ai-host/ui.port); TOK=$(cat /run/ai-host/ui.token); curl -s -H "X-Ai-Token: $TOK" "http://127.0.0.1:$PORT/api/tasks"' 2>/dev/null | grep -c "$TID")
+  [ "${n:-0}" -ge 1 ] && break
+  sleep 2
+done
+sleep 5
 shot 03-task-window
 shot 04-manual-card
 
 # ---- 4) 业务画面进 shell（S 键 → canvas 帧流）----
 log "== 4) S 键把业务空间画面切进 shell"
-python3 "$QCI/qmp-keys.py" "$QMP_SOCK" "s" >/dev/null 2>&1
-sleep 3
-shot 05-space-frame
+for attempt in 1 2; do
+  [ "$attempt" = "2" ] && python3 "$QCI/qmp-keys.py" "$QMP_SOCK" "s" >/dev/null 2>&1
+  python3 "$QCI/qmp-keys.py" "$QMP_SOCK" "s" >/dev/null 2>&1
+  sleep 7
+  shot 05-space-frame
+  a=$(sha256sum "$OUT/04-manual-card.png" | cut -d' ' -f1)
+  b=$(sha256sum "$OUT/05-space-frame.png" | cut -d' ' -f1)
+  [ "$a" != "$b" ] && { log "画面已切换（与接管卡不同图）"; break; }
+  log "第 $attempt 次 S 没切到画面，重试"
+done
 python3 "$QCI/qmp-keys.py" "$QMP_SOCK" "s" >/dev/null 2>&1
 sleep 1
 
@@ -309,7 +341,7 @@ mkdir -p "/work/$tid/results"; echo "order submitted after human verification" >
 echo '{"op":"complete"}' > /ai/tasks/$tid/ctl
 echo "  final -> $(st "$tid")"
 EOF
-sleep 2
+sleep 5
 shot 06-done
 
 # 业务页面：sway 里第二个真窗口（AI 打开的那一页）

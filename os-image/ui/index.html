@@ -14,6 +14,12 @@
   <div class="ambient-hint">按 Esc 唤醒桌面</div>
 </div>
 
+<section class="shortcuts">
+  <span class="shortcut">项目资料</span>
+  <span class="shortcut">任务</span>
+  <span class="shortcut">系统</span>
+</section>
+
 <main class="desk">
   <section class="panel">
     <h1>任务</h1>
@@ -21,6 +27,18 @@
     <p id="empty" class="empty" hidden>还没有任务</p>
   </section>
 </main>
+
+<section class="launcher" id="launcher">
+  <input id="search" class="search" placeholder="搜索应用、文件、任务…" autocomplete="off">
+  <div class="tiles">
+    <button class="tile">文件</button>
+    <button class="tile">浏览器</button>
+    <button class="tile">终端</button>
+    <button class="tile">任务</button>
+    <button class="tile">设置</button>
+    <button class="tile">待机看板</button>
+  </div>
+</section>
 
 <footer class="bar">
   <div class="bar-left">
@@ -33,7 +51,7 @@
     <span class="clock" id="clock">--:--</span>
   </div>
 </footer>
-<script>window.__AI_TOKEN__="__AI_TOKEN_VALUE__";window.__BR__={port:"__BR_PORT__",token:"__BR_TOKEN__"};</script>
+<script>window.__AI_TOKEN__="__AI_TOKEN__";window.__BR__={port:"__BR_PORT__",token:"__BR_TOKEN__"};</script>
 <script src="/app.js"></script>
 <canvas id="screen" class="screen" hidden></canvas>
 </body>

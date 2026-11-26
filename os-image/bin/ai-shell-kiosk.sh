@@ -26,6 +26,7 @@ URL="http://127.0.0.1:${PORT}/?desktop=1"
 export HOME=/var/lib/ai-shell
 export XDG_RUNTIME_DIR="$SESSION_DIR"
 export XDG_SESSION_TYPE=wayland
+export TZ=Asia/Shanghai
 export LD_LIBRARY_PATH="/usr/local/lib/ai-host/kiosk-libs${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
 # Playwright 版 Chromium 没带 Google API key，会顶一条信息条；给占位值消掉
 export GOOGLE_API_KEY=no
