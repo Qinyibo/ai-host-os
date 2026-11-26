@@ -95,14 +95,20 @@ function wakeDesktop() {
   showAmbient(false);
   armIdle();
 }
+function toggleBoard() {
+  const amb = $('ambient');
+  if (!amb) return;
+  const show = amb.hidden;
+  showAmbient(show);
+  if (!show) armIdle();
+}
 document.addEventListener('keydown', (e) => {
   if (e.key === 's' || e.key === 'S') { toggleScreen(); wakeDesktop(); return; }
   if (e.key === 'r' || e.key === 'R') { openDocs(); wakeDesktop(); return; }
-  if (e.key === 'Escape') {
-    const amb = $('ambient');
-    if (amb) { const show = amb.hidden; showAmbient(show); if (!show) armIdle(); }
-    return;
-  }
+  // 'b' 与 Esc 都能切待机看板；Chromium 的 --app 窗口会吞掉 Escape（全屏退出语义），
+  // demo/键盘用户用 'b' 更可靠。
+  if (e.key === 'b' || e.key === 'B') { toggleBoard(); return; }
+  if (e.key === 'Escape') { toggleBoard(); return; }
   wakeDesktop();
 });
 document.addEventListener('mousemove', wakeDesktop);

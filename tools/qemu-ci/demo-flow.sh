@@ -308,12 +308,12 @@ log "== 2) 状态栏「0 项运行中」"
 $SSH 'PORT=$(cat /run/ai-host/ui.port); TOK=$(cat /run/ai-host/ui.token); \
       curl -s -H "X-Ai-Token: $TOK" "http://127.0.0.1:$PORT/api/tasks"' 2>&1 | sed 's/^/  /'
 # 第二幕：待机看板（shell 的空闲态，看板里就是「0 项运行中」）。
-# 桌面空闲 3 分钟才会自己切看板；demo 不等，用 Esc 直接切（app.js: Esc = 切换看板）。
+# 桌面空闲 3 分钟才会自己切看板；demo 用 'b' 直接切（'b' 与 Esc 等价，Esc 会被 --app 窗口吞）。
 # 第一幕和这一幕必须是两个不同画面，否则「六幕」实际只有五幕。
-python3 "$QCI/qmp-keys.py" "$QMP_SOCK" "esc" >/dev/null 2>&1
+python3 "$QCI/qmp-keys.py" "$QMP_SOCK" "b" >/dev/null 2>&1
 sleep 4
 shot 02-idle-board
-python3 "$QCI/qmp-keys.py" "$QMP_SOCK" "esc" >/dev/null 2>&1
+python3 "$QCI/qmp-keys.py" "$QMP_SOCK" "b" >/dev/null 2>&1
 sleep 2
 
 # ---- 3) 建任务 + approve + 打开页面（撞挑战 → manual）----
