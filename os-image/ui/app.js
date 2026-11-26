@@ -146,6 +146,20 @@ function fmtClock() {
   return String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0');
 }
 
+// 远程控制台：屏幕上就要看到「打开什么地址 + 配对码」，用户零安装
+let pairInfo = null;
+async function refreshPair() {
+  try {
+    const p = await api('/api/pair');
+    pairInfo = p;
+    const txt = p.url + ' · 配对码 ' + p.code;
+    const amb = $('amb-pair');
+    if (amb) amb.textContent = txt;
+    const bar = $('bar-pair');
+    if (bar) bar.textContent = p.url;
+  } catch (e) { /* 配对码不可用不影响桌面 */ }
+}
+
 async function tick() {
   try {
     const s = await api('/api/tasks');
@@ -154,6 +168,8 @@ async function tick() {
   } catch (e) { $('status').textContent = '读取失败: ' + e.message; }
   $('clock').textContent = fmtClock();
 }
+refreshPair();
+setInterval(refreshPair, 30000);
 // 默认是桌面（系统栏 + 任务面板）；待机看板只在「空闲 60s」或用户按 Esc 时出现，
 // 任何键鼠交互立刻回桌面。
 const FORCE_DESKTOP = new URLSearchParams(location.search).has("desktop");

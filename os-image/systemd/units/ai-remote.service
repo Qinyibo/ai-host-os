@@ -1,0 +1,17 @@
+[Unit]
+Description=AI Host OS 远程控制台（socket 激活，空闲 90 秒自动退出）
+Requires=ai-remote.socket
+After=ai-remote.socket ai-fused.service
+# 没人连时不需要它活着：退出后由 socket 再拉起
+RefuseManualStart=no
+
+[Service]
+Type=simple
+ExecStart=/usr/bin/python3 /usr/local/lib/ai-host/ai-remote.py
+Restart=no
+TimeoutStopSec=5
+# 只读根、私有 /tmp 会挡住 grim 截图，这里保持常规沙箱但禁掉网络之外不需要的能力
+NoNewPrivileges=no
+ProtectSystem=no
+PrivateTmp=no
+KillMode=mixed

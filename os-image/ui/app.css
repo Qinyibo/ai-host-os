@@ -153,3 +153,7 @@ button.shortcut:hover{border-color:var(--accent);color:var(--accent)}
 #start-btn{background:transparent;border:0;font:inherit;font-weight:700;color:var(--accent);cursor:pointer;padding:0}
 /* 开始菜单打开时把桌面内容压暗一点，视觉上是「一层」 */
 body.start-on .desk{opacity:.55}
+
+/* 远程控制台：待机看板大号地址 + 配对码；系统栏小字地址 */
+.ambient-pair{margin-top:18px;font-size:22px;font-weight:700;color:var(--accent);font-variant-numeric:tabular-nums}
+.pair{color:var(--muted);font-size:12px;font-variant-numeric:tabular-nums}

@@ -1639,6 +1639,59 @@ fn ui_spaces_json() -> Vec<u8> {
 
 /// /api/results：桌面「项目资料」页——真读 /var/lib/ai-host/work/<task_id>/results/ 下的文件。
 /// 直接读后端目录而不是 /work，避免 fuse 自读自。
+/// 本机局域网 IPv4（给远程控制台显示用）
+fn local_ip() -> String {
+    std::process::Command::new("sh")
+        .arg("-c")
+        .arg("ip -4 route get 1.1.1.1 2>/dev/null | sed -n 's/.*src \\([0-9.]*\\).*/\\1/p' | head -1")
+        .output()
+        .ok()
+        .and_then(|o| String::from_utf8(o.stdout).ok())
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| "127.0.0.1".to_string())
+}
+
+/// /api/pair：远程控制台的 6 位配对码，5 分钟有效，过期自动换新的
+fn pair_json() -> serde_json::Value {
+    let p = "/run/ai-host/pair.json";
+    let now = now_secs() as i64;
+    if let Ok(t) = std::fs::read_to_string(p) {
+        if let Ok(v) = serde_json::from_str::<serde_json::Value>(&t) {
+            if v.get("expires").and_then(|x| x.as_i64()).unwrap_or(0) > now {
+                return serde_json::json!({
+                    "code": v.get("code").cloned().unwrap_or(serde_json::json!("")),
+                    "expires": v.get("expires").cloned().unwrap_or(serde_json::json!(0)),
+                    "ip": local_ip(),
+                    "port": 8080,
+                    "url": format!("http://{}:8080", local_ip()),
+                });
+            }
+        }
+    }
+    let seed = (now as u64)
+        .wrapping_mul(6364136223846793005)
+        .wrapping_add(std::process::id() as u64)
+        .wrapping_add((now as u64) >> 7)
+        .wrapping_add(std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.subsec_nanos() as u64)
+            .unwrap_or(0));
+    let code = format!("{:06}", seed % 1_000_000);
+    let expires = now + 300;
+    let doc = serde_json::json!({"code": code, "expires": expires});
+    if let Ok(mut f) = std::fs::File::create(p) {
+        use std::io::Write;
+        let _ = f.write_all(doc.to_string().as_bytes());
+    }
+    let _ = std::fs::set_permissions(p, std::os::unix::fs::PermissionsExt::from_mode(0o600));
+    let ip = local_ip();
+    serde_json::json!({
+        "code": code, "expires": expires, "ip": ip, "port": 8080,
+        "url": format!("http://{ip}:8080"),
+    })
+}
+
 /// 本机时区名（给桌面 shell 的时钟用；VM 时区没设时前端就退回本地时间）
 fn local_tz_name() -> String {
     if let Ok(s) = std::fs::read_to_string("/etc/timezone") {
@@ -1958,6 +2011,16 @@ fn ui_handle(mut stream: std::net::TcpStream, token: &str) {
     } else if path == "/api/spaces" {
         if authed {
             (200, "application/json", ui_spaces_json())
+        } else {
+            (401, "application/json", b"{\"error\":\"unauthorized: token required\"}".to_vec())
+        }
+    } else if path == "/api/pair" {
+        if authed {
+            (
+                200,
+                "application/json",
+                serde_json::to_vec(&pair_json()).unwrap_or_else(|_| b"{}".to_vec()),
+            )
         } else {
             (401, "application/json", b"{\"error\":\"unauthorized: token required\"}".to_vec())
         }

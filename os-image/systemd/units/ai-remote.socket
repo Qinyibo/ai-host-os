@@ -1,0 +1,11 @@
+[Unit]
+Description=AI Host OS 远程控制台监听（socket 激活：没人连时零进程）
+Documentation=https://github.com/ai-host-os
+
+[Socket]
+ListenStream=0.0.0.0:8080
+Accept=no
+NoDelay=yes
+
+[Install]
+WantedBy=sockets.target
