@@ -205,6 +205,10 @@ async function tick() {
     renderTasks(s);
   } catch (e) { $('status').textContent = '读取失败: ' + e.message; }
   $('clock').textContent = fmtClock();
+  // 项目资料跟着数据走，不等任务 done：真实使用里结果文件可能随时落地，
+  // 用户要的是「AI 到底干成了没有」随时看得见（05 幕曾经文件已 41 字节、界面还写
+  // 「这个任务还没有产出文件」，这就是本项目要解决的那个问题本身）。
+  try { await refreshDocs(); } catch (e) { /* 结果区刷新失败不阻塞时钟/状态 */ }
   // 胶囊态也要能一眼看出在跑什么
   const capMeta = $('capsule-meta');
   if (capMeta) {
@@ -305,15 +309,36 @@ tick();
 setInterval(tick, 3000);
 
 // ---- 项目资料：真读 /api/results（后端直接读 /var/lib/ai-host/work/<task>/results）----
+// tick 每 3 秒调 refreshDocs：结果区永远反映「磁盘上现在有什么」，而不是「上次打开时有什么」。
+// docsSeq 是「最后一次渲染才写 DOM」的序号：tick 的定时刷新和点「项目资料」可能并发，
+// 不加这个会出现「空态文案 + 文件列表同时显示」的半新半旧状态（05 幕实测遇到过）。
+let docsBusy = false;
+let docsSeq = 0;
+async function refreshDocs() {
+  if (docsBusy) return; // 上一轮还没回来就不叠加请求
+  docsBusy = true;
+  try { await renderDocs(); } finally { docsBusy = false; }
+}
 async function renderDocs() {
+  const my = ++docsSeq;
   let data = { files: [], task_id: '', error: '' };
   try { data = await api('/api/results'); } catch (e) { data.error = e.message; }
+  if (my !== docsSeq) return; // 有更晚的一次渲染在跑，让它写
   $('docs-task').textContent = (data.task_id ? '· ' + data.task_id : '');
   const ul = $('docs-files');
   ul.innerHTML = '';
   const files = data.files || [];
-  $('docs-empty').hidden = files.length > 0;
-  if (data.error) { $('docs-empty').hidden = false; $('docs-empty').textContent = '读取失败: ' + data.error; }
+  // 空态文案与文件列表**互斥**，双保险：既设 hidden，也把文案清空。
+  // 只靠 hidden 不够——05 幕实测出现过「result.txt 已显示 + 还说『这个任务还没有产出文件』」
+  // 同屏并存；用户要的是「AI 到底干成了没有」一眼看清，两句话打架就是这个项目要解决的问题本身。
+  const emptyEl = $('docs-empty');
+  if (files.length > 0) {
+    emptyEl.hidden = true;
+    emptyEl.textContent = '';
+  } else {
+    emptyEl.hidden = false;
+    emptyEl.textContent = data.error ? ('读取失败: ' + data.error) : '这个任务还没有产出文件';
+  }
   for (const f of files) {
     const li = document.createElement('li');
     li.className = 'doc';
