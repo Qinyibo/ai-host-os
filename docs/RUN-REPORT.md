@@ -2,62 +2,56 @@
 
 实测结果，不是计划。每条都能用 `out/<run-id>/` 里的原件复核。
 
-## 当前状态：Phase 2 六幕全绿（2026-11-26 19:46）
+## 当前状态：Phase 2 六幕全绿（2026-11-26 20:51）
 
 | 项 | 值 |
 | --- | --- |
 | 命令 | `bash tools/qemu-ci/demo-flow.sh`（一条命令：前置自检 → 起 VM → 热注入 → 六幕 → 断言 → 截图 + JSON） |
-| run-id | `demo-20261126-194208` |
-| 结果 | **exit 0**（19:42:09 前置自检通过 → 19:46:41 完成，含启动共 4 分 32 秒；六幕本身 19:43:23–19:46:41 = 3 分 18 秒） |
-| 证据目录 | `out/demo-20261126-194208/`；六张图与 JSON 同时发布到 `docs/evidence/demo-flow/` 与 `docs/evidence/demo-flow.json` |
-| 加速器 / 内存 | `kvm` / 4096 MB / 2 vCPU（宿主机可用内存 31111MB） |
+| run-id | `demo-20261126-204653` |
+| 结果 | **exit 0**（20:47 前置自检通过 → 20:51:23 完成；六幕本身 20:48:13–20:51:23 = 3 分 10 秒） |
+| 证据目录 | `out/demo-20261126-204653/`；六张图与 JSON 同时发布到 `docs/evidence/demo-flow/` 与 `docs/evidence/demo-flow.json` |
+| 加速器 / 内存 | `kvm` / 4096 MB / 2 vCPU |
 | 镜像 | 8.0GB 表观 / **3.5GB 实占**（`/srv/ai-host-os/images/ai-host-os-demo.img`） |
 
 ### 六幕判据（语义为主，像素只防同帧）
 
 | 幕 | 语义断言（CDP 读真实 DOM / sway 树） | 挂钟 |
 | --- | --- | --- |
-| 01 桌面 | 面板 `rect=420×64 @ (848,728)`、`floating=true`、`fullscreen=0`；图标 6/6；主色 6.1%（<95%） | 19:43:23 |
-| 02 面板展开 | `rect=900×620 @ (190,90)`；面板矩形内覆盖率 95.1%；桌面图标仍见 5/6；开始菜单打开 + AI 输入框 + 15 磁贴 | 19:43:54 |
-| 03 建任务 | `waiting` + `DEMO_ORDER` + 「等你确认」 | 19:44:25 |
-| 04 人接管 | `manual` + 「你在操作」+ 「交还 AI 继续」 | 19:45:06 |
-| 05 交还 | `running` + **结果区已显示 `result.txt · 41 字节`**，空态文案 `hidden=true / display=none / 文案长度=0` | 19:45:37 |
-| 06 完成 | `done` + `result.txt · 41 字节` + 正文 `order submitted after human verification` | 19:46:04 |
+| 01 桌面 | 面板 `rect=420×64 @ (848,728)`、`floating=true`、`fullscreen=0`；**桌面图标 4/4**；主色 6.1%（<95%） | 20:48:13 |
+| 02 面板展开 | `rect=900×620 @ (190,90)`；面板矩形内覆盖率 95.4%；桌面图标仍 **4/4**；开始菜单 15 磁贴 + AI 输入框；菜单溢出时滚动提示「还有 10 个 · 滚动查看 ↓」 | 20:48:41 |
+| 03 建任务 | `waiting` + `DEMO_ORDER` + 「等你确认」 | 20:49:08 |
+| 04 人接管 | `manual` + 「你在操作」+ 「交还 AI 继续」 | 20:49:54 |
+| 05 交还 | `running` + 结果区已显示 `result.txt · 41 字节`，空态 `hidden=true / display=none / 文案长度=0` | 20:50:22 |
+| 06 完成 | `done` + `result.txt · 41 字节` + 正文 `order submitted after human verification` | 20:50:50 |
 
 相邻幕像素闸门（`pixel-stats.py --gate`，三级阈值：整屏 >50000 / 容器内 >5000 / 其他 >20000）：
 
 ```text
-01-desktop → 02-panel            changed_px=489542 bbox=(190, 90, 1268, 792)  area=73.9% tier=①整屏级 thr=50000 OK
-02-panel → 03-task-window        changed_px=288951 bbox=(199, 108, 1076, 693) area=50.1% tier=①整屏级 thr=50000 OK
-03-task-window → 04-manual-card  changed_px=9460   bbox=(229, 174, 494, 484)   area=8.0%  tier=②容器内(panel) thr=5000 OK
-04-manual-card → 05-handback     changed_px=18109  bbox=(229, 161, 1076, 693)  area=44.0% tier=②容器内(panel) thr=5000 OK
-05-handback → 06-done            changed_px=7667   bbox=(229, 173, 1013, 691)  area=39.7% tier=②容器内(panel) thr=5000 OK
+01-desktop → 02-panel            changed_px=514517 bbox=(190, 90, 1268, 792)  area=73.9% tier=①整屏级 thr=50000 OK
+02-panel → 03-task-window        changed_px=283609 bbox=(197, 108, 1072, 710)  area=51.4% tier=①整屏级 thr=50000 OK
+03-task-window → 04-manual-card  changed_px=9608   bbox=(229, 174, 1076, 691)  area=42.8% tier=②容器内(panel) thr=5000 OK
+04-manual-card → 05-handback     changed_px=17984  bbox=(229, 161, 1063, 693)  area=43.3% tier=②容器内(panel) thr=5000 OK
+05-handback → 06-done            changed_px=7747   bbox=(229, 173, 1076, 691)  area=42.8% tier=②容器内(panel) thr=5000 OK
 ```
 
 ### 六张图（sha256 前 16 位）
 
 | 幕 | sha16 | 字节 |
 | --- | --- | --- |
-| 01-desktop | `4a5a0faeaeab7cb5` | 60,871 |
-| 02-panel | `75e3ae24f5584679` | 79,794 |
-| 03-task-window | `f543be39c1a45266` | 72,895 |
-| 04-manual-card | `1b7cbaf450e1584e` | 69,999 |
-| 05-handback-running | `b94077d501acbabf` | 60,238 |
-| 06-done | `e3a4a218ba4bfa2c` | 67,444 |
+| 01-desktop | `57a54ad9f8a7c320` | 61,475 |
+| 02-panel | `f5dd854cd4e1da34` | 81,889 |
+| 03-task-window | `89d8591c9989e6d7` | 77,267 |
+| 04-manual-card | `e129ec2df2303233` | 74,468 |
+| 05-handback-running | `9ed150a7d431b532` | 65,192 |
+| 06-done | `29d57ba4fb8c0ff1` | 71,296 |
 
 ### 同一轮的其他断言
 
 - `/api/ctl` 三条状态迁移（`pause`/`resume`/`complete`）+ 无 token `http=401` 全过。
 - 没有浏览器外壳：非 app 窗口 **0**，app 窗口 **3**，`--no-sandbox` 标志 **0**。
-- 审计事件：`challenge_detected=1`。（本轮 `task.state_changed=0`：这条计数按审计日志里的精确 action 名统计，demo 的 `ctl` 走 REST 通道未产生该 action —— 数字照实记录，不解释成通过。）
-
-### 已知缺口（照实记）
-
-- 已发布的 `docs/evidence/demo-flow.json` 里 `summary` 是空对象：本轮跑的那份脚本把 `curl` 输出和 `---` 分隔符拼在了同一行，
-  `json.loads` 必失败。已在 `tools/qemu-ci/demo-flow.sh` 修好（`echo` 先换行 + `grep -c` 不再 `|| echo 0` 重复计数 + 新增 `mem_used_mb_at_end`），
-  并用本轮真实的 `run/demo-flow/summary.txt` 在宿主侧验证解析成功；**下一轮 demo 的 JSON 就会带上 summary**。
-- 内存采样：本轮 JSON 里还没有真实的内存字段（`mem_used_mb_at_end` 是这轮之后才加进脚本的）。可引用的口径是桌面里程碑的独立实测：
-  `used 592MB / 3910MB`（空闲）、四应用同开峰值 `used 693MB`（证据 `docs/evidence/desktop/mem-desktop.txt`）。
+- 汇总 JSON 已经完整：`summary`（任务 states + tasks）、`mem_used_mb_at_end=642`、`mem_total_mb=3910`、
+  `audit_challenge=1`、`audit_state_changed=0`（这条按审计日志精确 action 名统计，本轮 `ctl` 走 REST 未产生该 action，照实记）。
+- 内存口径：六幕跑完时 `used 642MB / 3910MB`（含 Chromium 池 + 桌面 + 面板 + 三个业务窗口）。
 
 ## 历史记录：Phase 1 闭环（2026-11-25）
 

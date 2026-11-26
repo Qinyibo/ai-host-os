@@ -25,7 +25,7 @@ cd /mnt/d/AI-Host-OS && bash tools/qemu-ci/demo-flow.sh
 
 | 能力 | 实测 | 证据 |
 | --- | --- | --- |
-| 真桌面：壁纸 + 桌面图标（`ai-desktop`，layer-shell background 层） | 6/6 图标可见、主色占比 6.1%；关掉它整屏差 1,023,999px | `docs/evidence/desktop/` |
+| 真桌面：壁纸 + 桌面图标（`ai-desktop`，layer-shell background 层） | **装了 4 个就画 4 个**（文件 / ArtCraft / 终端 / 设置，单列竖排、全是真图标）；主色占比 6.1%；关掉它整屏差 1,023,999px | `docs/evidence/desktop/`、`docs/evidence/demo-flow/01-desktop.png` |
 | 应用窗口默认浮动（960×640 + 级联错位），平铺保留在 `Super+t` | 三应用同开时壁纸占比 54.9%（硬线 >15%） | `docs/evidence/desktop/02-three-apps.png` |
 | AI 胶囊 / 面板：收起 420×64、展开 900×620，全部是**真窗口**（sway IPC 改几何） | `rect=420×64 @848,728`、`900×620 @190,90`，`floating=true` | `out/demo-*/0{1,2}-panel-*.json` |
 | AI 做事 + 人接管：任务卡 8 种状态、`等你确认`/`你在操作`/`交还 AI 继续` | 六幕 03–06 语义断言全过（CDP 读真实 DOM） | `docs/evidence/demo-flow/` |
