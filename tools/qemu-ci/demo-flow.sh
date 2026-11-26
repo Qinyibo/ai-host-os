@@ -207,22 +207,21 @@ app_window() { # $1=profile $2=url  在 sway 里开一个 app 窗口（无标签
   $SSH "su -s /bin/bash ai-shell -c 'export HOME=/var/lib/ai-shell XDG_RUNTIME_DIR=/run/ai-shell WAYLAND_DISPLAY=wayland-1 GOOGLE_API_KEY=no GOOGLE_DEFAULT_CLIENT_ID=no GOOGLE_DEFAULT_CLIENT_SECRET=no LD_LIBRARY_PATH=/usr/local/lib/ai-host/kiosk-libs; setsid $CHROME --ozone-platform=wayland --disable-gpu --app=\"$2\" --user-data-dir=\"/var/lib/ai-shell/prof-$1\" --no-first-run --disable-session-crashed-bubble --hide-scrollbars > /tmp/chrome-$1.log 2>&1 &'"
 }
 
-blank_check() { # 空白图：distinct<=2 或主色>95%（console/纯色）直接 FAIL
+blank_check() { # 用户定的硬线：distinct<=2 或主色>95% → 判空白（全分辨率，不缩放）
   python3 - "$1" "$2" <<'PY'
 import sys
+from collections import Counter
 from PIL import Image
 p, name = sys.argv[1], sys.argv[2]
-im = Image.open(p).convert("RGB").resize((160, 100))
-cols = im.getcolors(160 * 100) or []
-cols.sort(reverse=True)
-distinct = len(cols)
-dom = (cols[0][0] / (160 * 100)) if cols else 1.0
-top = cols[0][1] if cols else None
-print(f"  PIXELS {name} distinct={distinct} dominant={dom:.3f} top={top}")
-# 空白图判定：纯色/近纯色（distinct<=3 或主色 >99.9%）才算空白。
-# 我们的 shell 界面本身就是大面积纸色 + 少量卡片，不能用 95% 当阈值。
-if distinct <= 3 or dom > 0.999:
-    print(f"[FAIL] 第 {name} 幕是空白图（distinct={distinct} dominant={dom:.2f}）")
+im = Image.open(p).convert("RGB")
+w, h = im.size
+c = Counter(im.getdata())
+top_rgb, top_cnt = c.most_common(1)[0]
+distinct = len(c)
+dom = top_cnt / (w * h)
+print(f"  PIXELS {name} distinct={distinct} dominant={dom:.3f} top={top_rgb} size={w}x{h}")
+if distinct <= 2 or dom > 0.95:
+    print(f"[FAIL] 第 {name} 幕是空白图（distinct={distinct} dominant={dom:.1%} top={top_rgb}）")
     sys.exit(1)
 PY
 }
@@ -251,8 +250,9 @@ shot() {
     python3 "$QCI/ppm2png.py" "$STATE/shot.ppm" "$png" >/dev/null 2>&1
   fi
   blank_check "$png" "$1" || { log "第 $1 幕空白，停止"; exit 1; }
-  # 重复帧判定：相邻两幕 changed==0 就是「状态没推进 / 界面没重绘」，直接失败。
+  # 重复帧判定：相邻两幕 changed_px==0 就是「状态没推进 / 界面没重绘」，直接失败。
   # 只看 distinct 会漏（两幕都 distinct=428 但完全相同）。
+  # changed_px 口径固定：任一通道 |Δ| > 8 的像素数（与对外报告的数是同一个定义）。
   if [ -n "${PREV_PNG:-}" ] && [ -s "$PREV_PNG" ]; then
     python3 - "$PREV_PNG" "$png" "$1" <<'PYD'
 import sys
@@ -261,13 +261,20 @@ a = Image.open(sys.argv[1]).convert('RGB')
 b = Image.open(sys.argv[2]).convert('RGB')
 if a.size != b.size:
     print(f"  [WARN] 尺寸不同 {a.size} vs {b.size}"); sys.exit(0)
-diff = ImageChops.difference(a, b)
-bbox = diff.getbbox()
-if bbox is None:
-    print(f"[FAIL] 第 {sys.argv[3]} 幕与上一幕完全相同（changed=0，重复帧）")
+diff = ImageChops.difference(a, b).convert('L')
+# 任一通道差 > 8（先取通道最大差，再阈值）
+rgbdiff = ImageChops.difference(a, b)
+mx = rgbdiff.split()
+peak = mx[0]
+for band in mx[1:]:
+    peak = ImageChops.lighter(peak, band)
+mask = peak.point(lambda v: 255 if v > 8 else 0)
+n = sum(1 for v in mask.getdata() if v)
+bbox = mask.getbbox()
+if n == 0 or bbox is None:
+    print(f"[FAIL] 第 {sys.argv[3]} 幕与上一幕相同（changed_px=0，重复帧）")
     sys.exit(1)
-n = sum(1 for p in diff.getdata() if p != (0, 0, 0))
-print(f"  diff 上一幕: changed={n}px bbox={bbox}")
+print(f"  diff 上一幕: changed_px={n} (>8) bbox={bbox}")
 PYD
     if [ $? -ne 0 ]; then log "第 $1 幕与上一幕同帧，停止"; exit 1; fi
   fi

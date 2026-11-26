@@ -1378,7 +1378,13 @@ fn ui_tasks_json() -> Vec<u8> {
                 "state": state,
                 "step": st.get("step").cloned().unwrap_or(serde_json::json!("0/0")),
                 "elapsed_sec": (now - created).max(0),
+                // 任务窗要显示「允许读取范围」和「保存位置」，都是真实字段，不做前端拼凑
+                "scopes": st.get("scopes").cloned().unwrap_or(serde_json::json!([])),
+                "results_dir": format!("/work/{name}/results"),
             });
+            if let Some(p) = st.get("prompt").and_then(|v| v.as_str()) {
+                doc["prompt"] = serde_json::Value::String(p.to_string());
+            }
             if !tab_origin.is_empty() {
                 doc["tab_origin"] = serde_json::Value::String(tab_origin);
             }

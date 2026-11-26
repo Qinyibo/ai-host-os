@@ -17,8 +17,26 @@ async function api(path) {
   return r.json();
 }
 
-function renderTasks(summary) {
-  const list = $('tasks');
+const STEP_DEFS = ['批准', 'AI 执行', '等你确认', '完成'];
+// 步骤条的当前位置完全由真实状态推出：waiting 带 handoff（tab_origin）才是「等你确认」，
+// 不带 handoff 的 waiting 是「等你批准」。
+function stepIndex(state, hasHandoff) {
+  if (state === 'done') return 3;
+  if (state === 'cancelled') return -1;
+  if (state === 'manual') return 2;
+  if (state === 'running' || state === 'paused') return 1;
+  if (state === 'waiting') return hasHandoff ? 2 : 0;
+  return 1;
+}
+function stepList(state, hasHandoff) {
+  const cur = stepIndex(state, hasHandoff);
+  return '<div class="steps">' + STEP_DEFS.map((name, i) => {
+    const cls = i < cur ? 'done' : (i === cur ? 'now' : 'todo');
+    return '<span class="step ' + cls + '">' + name + '</span>';
+  }).join('') + '</div>';
+}
+
+function renderTasks(summary) {  const list = $('tasks');
   const states = summary.states || {};
   const running = states.running || 0;
   const waiting = states.waiting || 0;
@@ -32,10 +50,16 @@ function renderTasks(summary) {
   for (const t of tasks.slice(0, 50)) {
     const li = document.createElement('li');
     li.className = 'task';
+    const scopes = Array.isArray(t.scopes) ? t.scopes : [];
     li.innerHTML =
       '<span class="badge ' + esc(t.state) + '">' + esc(t.state) + '</span>' +
       '<span class="label">' + esc(t.label) + '</span>' +
-      '<span class="meta">' + esc(t.step || '') + ' · ' + esc(t.elapsed_sec || 0) + 's</span>';
+      '<span class="meta">' + esc(t.step || '') + ' · ' + esc(t.elapsed_sec || 0) + 's</span>' +
+      stepList(t.state, !!t.tab_origin) +
+      '<div class="kv"><span>允许读取</span><b>' +
+        (scopes.length ? scopes.map(esc).join(' · ') : '—') + '</b></div>' +
+      '<div class="kv"><span>保存位置</span><b>' + esc(t.results_dir || '—') + '</b></div>' +
+      (t.prompt ? '<div class="kv"><span>任务说明</span><b>' + esc(t.prompt) + '</b></div>' : '');
     if (t.state === 'manual' || t.state === 'waiting') {
       li.classList.add('manual-locked');
       const manual = t.state === 'manual';

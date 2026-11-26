@@ -37,7 +37,13 @@ h1{font-size:18px;margin:0 0 12px}
 .status{color:var(--muted);font-variant-numeric:tabular-nums}
 .sep{width:1px;height:20px;background:var(--line)}
 .clock{font-variant-numeric:tabular-nums}
-.ambient{position:fixed;inset:0;background:var(--paper);display:flex;flex-direction:column;
+.ambient{position:fixed;inset:0;
+  /* 看板也透出壁纸渐变：满屏铺纯纸色会让主色占比 >95%，撞上「空白图」硬判据 */
+  background:
+    radial-gradient(1200px 800px at 20% 0%, #eef0e2 0%, transparent 60%),
+    radial-gradient(900px 600px at 100% 100%, #e7ead9 0%, transparent 55%),
+    var(--paper);
+  display:flex;flex-direction:column;
   align-items:center;justify-content:center;gap:6px;z-index:10}
 .ambient-num{font-size:64px;font-weight:700;font-variant-numeric:tabular-nums;color:var(--ink)}
 .ambient-label{font-size:14px;color:var(--muted);letter-spacing:.2em}
@@ -65,6 +71,17 @@ h1{font-size:18px;margin:0 0 12px}
   font-size:13px;white-space:pre-wrap;word-break:break-all}
 button.shortcut{cursor:pointer;font-family:inherit}
 button.shortcut:hover{border-color:var(--accent);color:var(--accent)}
+
+/* 任务窗明细：步骤条 / 允许读取 / 保存位置 */
+.task{flex-wrap:wrap}
+.steps{flex-basis:100%;display:flex;gap:6px;margin-top:8px}
+.step{font-size:12px;padding:3px 10px;border-radius:999px;border:1px solid var(--line);color:var(--muted);background:#fff}
+.step.done{background:#dfe8dd;border-color:#c6d6c2;color:var(--accent)}
+.step.now{background:var(--warning);border-color:var(--warning);color:#fff}
+.step.todo{opacity:.7}
+.kv{flex-basis:100%;display:flex;gap:10px;font-size:13px;margin-top:4px}
+.kv span{color:var(--muted);min-width:64px}
+.kv b{font-weight:600;word-break:break-all}
 
 .screen[hidden] { display: none !important; }
 .screen { position: fixed; inset: 0; width: 100%; height: 100%; background: #1b1b1b; display: block; }
