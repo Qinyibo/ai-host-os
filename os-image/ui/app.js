@@ -74,13 +74,15 @@ async function tick() {
 }
 // 默认是桌面（系统栏 + 任务面板）；待机看板只在「空闲 60s」或用户按 Esc 时出现，
 // 任何键鼠交互立刻回桌面。
-const IDLE_MS = 60000;
+const FORCE_DESKTOP = new URLSearchParams(location.search).has("desktop");
+const IDLE_MS = 180000; // 默认桌面；空闲 3 分钟且无任务时才切待机看板（demo 首屏必须是桌面）
 let idleTimer = null;
 function showAmbient(show) {
   const amb = $('ambient');
   if (amb) amb.hidden = !show;
 }
 function armIdle() {
+  if (FORCE_DESKTOP) return; // 演示/回归：强制停在桌面视图
   clearTimeout(idleTimer);
   idleTimer = setTimeout(() => {
     const running = Number($('amb-running')?.textContent || 0);

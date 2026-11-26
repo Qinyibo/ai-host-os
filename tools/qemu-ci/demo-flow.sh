@@ -156,6 +156,11 @@ PY
 
 shot() {
   local png="$OUT/$1.png"
+  # 空闲 3 分钟会自动切待机看板：截图前发一个无副作用的键把桌面唤醒
+  if [ "${2:-wake}" = "wake" ]; then
+    python3 "$QCI/qmp-key.py" "$QMP_SOCK" spc >/dev/null 2>&1 || true
+    sleep 1
+  fi
   # 等窗口真的映射出来（app_id >= 1），最多 15s；避免截到空桌面
   local n=0
   for _ in $(seq 1 15); do
@@ -197,6 +202,9 @@ echo "$PRE" | grep -q '^sockets=1' || $SSH 'ls /run/ai-shell/wayland-*' >/dev/nu
 PORT=$($SSH 'cat /run/ai-host/ui.port' | tr -dc '0-9')
 log "== 1) 桌面（shell 窗口）port=$PORT"
 sleep 6
+# 先敲一下把桌面唤醒（任何键鼠交互都会回桌面），再拍第一幕
+python3 "$QCI/qmp-keys.py" "$QMP_SOCK" "x" >/dev/null 2>&1
+sleep 2
 shot 01-desktop
 python3 - "$OUT/01-desktop.png" <<'PY'
 import sys
@@ -233,7 +241,7 @@ $SSH 'PORT=$(cat /run/ai-host/ui.port); TOK=$(cat /run/ai-host/ui.token); \
       curl -s -H "X-Ai-Token: $TOK" "http://127.0.0.1:$PORT/api/tasks"' 2>&1 | sed 's/^/  /'
 python3 "$QCI/qmp-key.py" "$QMP_SOCK" esc >/dev/null 2>&1 || true
 sleep 1
-shot 02-idle-board
+shot 02-idle-board no-wake
 
 # ---- 3) 建任务 + approve + 打开页面（撞挑战 → manual）----
 log "== 3) 建 L2 任务 → approve → AI 打开页面"

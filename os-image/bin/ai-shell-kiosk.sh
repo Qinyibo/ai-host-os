@@ -21,7 +21,7 @@ done
 [ -s "$PORT_FILE" ] || { echo "ai-shell-kiosk: 等不到 $PORT_FILE" >&2; exit 1; }
 PORT=$(tr -dc '0-9' < "$PORT_FILE")
 [ -n "$PORT" ] || { echo "ai-shell-kiosk: ui.port 为空" >&2; exit 1; }
-URL="http://127.0.0.1:${PORT}/"
+URL="http://127.0.0.1:${PORT}/?desktop=1"
 
 export HOME=/var/lib/ai-shell
 export XDG_RUNTIME_DIR="$SESSION_DIR"
