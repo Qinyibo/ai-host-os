@@ -1,6 +1,11 @@
 # Q3b：中文输入法（sway + fcitx5 + Chromium）卡在哪一层
 
-**日期**：2026-11-26　**耗时**：约 30 分钟（到点停止）　**结论**：**未打通**，卡在 **fcitx5 的 pinyin 引擎没有加载**（不是 Chromium，也不是合成器）。
+> **历史记录（多轮排查过程）。最终结论已改写为「已解决」，见 [`docs/OPEN-QUESTIONS.md`](../OPEN-QUESTIONS.md) Q3b：**
+> 根因是①kiosk 缺 `--enable-features=WaylandTextInputV3`、②上下文当前输入法是 `keyboard-us`（需会话内
+> `fcitx5-remote -s pinyin`）、③取证时 QMP 第一发按键丢失；合成器 → fcitx5 的激活链路从未断。
+> 本文下面「未打通 / 卡在 pinyin 引擎没加载」是当时那一轮（30 分钟到点）的中间结论，已被推翻，保留作留档。
+
+**日期**：2026-11-26　**耗时**：约 30 分钟（到点停止）　**当时结论（已作废）**：**未打通**，卡在 **fcitx5 的 pinyin 引擎没有加载**（不是 Chromium，也不是合成器）。
 
 ## 一、已经排除的层（有原始证据）
 

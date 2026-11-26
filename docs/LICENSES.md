@@ -44,7 +44,7 @@
 
 | 包名 | 镜像内版本 | license | 出处 URL | 用它的哪个能力 | 许可原文 |
 | --- | --- | --- | --- | --- | --- |
-| fcitx5 | 5.1.7-1build3 | LGPL-2.1+ | https://fcitx-im.org | 中文输入法框架（**尚未接通**，见 `docs/OPEN-QUESTIONS.md` Q3b） | 上游 `LICENSE` |
+| fcitx5 | 5.1.7-1build3 | LGPL-2.1+ | https://fcitx-im.org | 中文输入法框架（**已接通**，系统级实测打出「你好」，见 `docs/OPEN-QUESTIONS.md` Q3b） | 上游 `LICENSE` |
 | fcitx5-chinese-addons | 5.1.3-1build3 | LGPL-2.1+ | https://github.com/fcitx/fcitx5-chinese-addons | 拼音引擎 | 上游 `LICENSE` |
 
 ## 4. 字体
@@ -95,3 +95,7 @@ awk '/^Package: pcmanfm$/{f=1} f&&/^Version:/{print;exit}' /tmp/status.txt
 apt-get download pcmanfm && dpkg-deb -x pcmanfm_*.deb /tmp/x && \
   grep -m1 '^License:' /tmp/x/usr/share/doc/pcmanfm/copyright
 ```
+
+**例外（台账里已标注）**：`ouch` 是上游静态二进制，不是 dpkg 包，`dpkg status` 里查不到它——
+版本用镜像内 `ouch --version` 复核（0.8.3），许可原文是上游 `LICENSE`（MIT），存 `docs/licenses/ouch.LICENSE.txt`。
+`mesa-vulkan-drivers` / `libvulkan1` / libav* 的许可原文体积大未入库，台账给了上游文件位置（`COPYING` / `LICENSE.txt` / `legal.html`）。

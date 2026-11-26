@@ -368,7 +368,7 @@ for i in range(4):
 print("  桌面图标格可见 %d/4" % cells)
 '
 
-# ---- 1) 桌面（壁纸 + 6 图标 + AI 胶囊）----
+# ---- 1) 桌面（壁纸 + 4 个桌面图标 + AI 胶囊）----
 PORT=$($SSH 'cat /run/ai-host/ui.port' | tr -dc '0-9')
 log "== 1) 桌面（面板收起成 420×64 胶囊）port=$PORT"
 # 主判据是语义而不是像素：/api/panel 现在把 sway 树里的真实 rect 一起回给我们，
@@ -438,7 +438,7 @@ top = c.most_common(1)[0][1] / (w * h)
 print(f"  主色占比 {top:.1%}（要求 <95%）")
 if top >= 0.95:
     fails.append(f"主色 {top:.1%}")
-print("  PASS 第一幕：6 图标 + 胶囊（矩形+像素） + 主色 <95%" if not fails else "  FAIL 第一幕：" + "、".join(fails))
+print("  PASS 第一幕：4 图标（装了 4 个就画 4 个） + 胶囊（矩形+像素） + 主色 <95%" if not fails else "  FAIL 第一幕：" + "、".join(fails))
 sys.exit(0 if not fails else 1)
 PY
 [ $? -eq 0 ] || { log "第 1 幕桌面判据不过，停止"; exit 1; }

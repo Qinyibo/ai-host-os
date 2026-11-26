@@ -11,12 +11,38 @@ AI 的入口是一条常驻的胶囊，任务跑在受控的浏览器空间里�
 ## 三行跑起来
 
 ```bash
-# ① 前置：Linux（WSL2 需 nestedVirtualization=true）/ KVM 可读写 / 空闲内存 ≥6GB / 磁盘 ≥10GB / 端口 2224 空闲
-bash tools/qemu-ci/install-deps.sh && bash tools/qemu-ci/build-image.sh demo   # 只需一次，约 12 分钟
-# ② 跑：一条命令，起 VM → 热注入 → 六幕全流程 → 断言 → 截图 + JSON（约 4 分钟）
+# ① 前置（一次）：装依赖 + 构建 demo 镜像（要联网；首次含 apt 下载，缓存命中后重建约 3 分钟）
+bash tools/qemu-ci/install-deps.sh && bash tools/qemu-ci/build-image.sh demo
+# ② 跑（一条命令、无人交互）：起 VM → 热注入 → 六幕全流程 → 断言 → 截图 + JSON
 cd /mnt/d/AI-Host-OS && bash tools/qemu-ci/demo-flow.sh
-# ③ 看：六幕截图 + demo-flow.json 在 /mnt/d/AI-Host-OS/out/demo-<时间戳>/，最该看的是 02-panel.png（面板展开）和 06-done.png（结果落地）
+# ③ 看：六幕截图 + demo-flow.json 在 out/demo-<时间戳>/；最该看 02-panel.png（面板展开）和 06-done.png（结果落地）
 ```
+
+**实测耗时（2026-11-26 干净状态：无 VM、无残留锁、端口 2224 空闲）**：
+`demo-flow.sh` **268 秒（4 分 28 秒）**，exit code **0**；其中六幕本身 22:46:44 → 22:49:55 = **3 分 11 秒**；
+跑完自动清 VM，2224 释放（日志 `/srv/ai-host-os/logs/demo-e2e-clean.log`）。
+
+### 版本要求
+
+| 项 | 要求 | 说明 |
+| --- | --- | --- |
+| 系统 | Ubuntu 24.04（noble）或 WSL2 上的同版本发行版 | 本机 WSL 发行版名 **`ai-host-build`**（`wsl -d ai-host-build`），仓库在 `/mnt/d/AI-Host-OS` |
+| WSL2 | `.wslconfig` 里 `nestedVirtualization=true` | 否则 `/dev/kvm` 不存在，脚本第一项前置就报错退出 |
+| KVM | `/dev/kvm` 可读写 | 无 KVM 会退化为 TCG，六幕会慢到不可用（脚本会明确报「KVM 不可用」） |
+| 内存 / 磁盘 | 宿主空闲 ≥6GB，磁盘 ≥10GB | VM 用 `-m 4096`；镜像表观 8GB / 实占 3.5GB |
+| 命令 | `qemu-system-x86_64`、`qemu-img`、`/usr/share/OVMF/OVMF_{CODE,VARS}_4M.fd`、`python3`+`Pillow`、`ssh`/`scp` | `install-deps.sh` 会一次装齐 |
+| 端口 | 2224 空闲（外部 MCP 验收另需 8088） | 脚本自己检查，占用会明确报是谁占的 |
+
+### 失败怎么办
+
+| 现象 | 原因 / 处理 |
+| --- | --- |
+| 第一行就退，打印 `缺少命令: xxx` | 先跑 `bash tools/qemu-ci/install-deps.sh` |
+| `KVM 不可用` | WSL2 开 `nestedVirtualization=true` 后 `wsl --shutdown`；或确认 `/dev/kvm` 权限 |
+| `FATAL: another session holds demo.lock` | 有上一轮还在跑：`pgrep -f demo-flow.sh` 看 PID，别并发跑（两轮会互相覆盖截图） |
+| `端口 2224 被占用` | 脚本只清「自己 state 目录」的残留 VM，别人的 VM 一律不碰——按提示换 `DEMO_SSH_PORT=2225` 或手工收尾 |
+| 断言 FAIL | 当轮产物留在 `out/demo-<时间戳>/`（不会被下一轮覆盖），先看该目录 `demo-flow.json` 里 `fails` 字段 |
+| 想看更细的日志 | 全程日志在 `/srv/ai-host-os/logs/demo-*.log`；VM 串口日志在 `/srv/ai-host-os/run/demo/serial.log` |
 
 脚本**自己检查前置**（KVM、依赖命令、Pillow、OVMF、ssh 私钥、demo 镜像、宿主内存、磁盘），缺什么就报哪一条并退出，
 不让人猜；同一时刻只允许一个实例（flock），失败的一轮留在 `out/`，绝不覆盖已提交的证据。
@@ -30,7 +56,7 @@ cd /mnt/d/AI-Host-OS && bash tools/qemu-ci/demo-flow.sh
 | AI 胶囊 / 面板：收起 420×64、展开 900×620，全部是**真窗口**（sway IPC 改几何） | `rect=420×64 @848,728`、`900×620 @190,90`，`floating=true` | `out/demo-*/0{1,2}-panel-*.json` |
 | AI 做事 + 人接管：任务卡 8 种状态、`等你确认`/`你在操作`/`交还 AI 继续` | 六幕 03–06 语义断言全过（CDP 读真实 DOM） | `docs/evidence/demo-flow/` |
 | 结果**随时可见**：任务还在 running 时结果文件就已经显示在「项目资料」 | `result.txt · 41 字节` + 正文 | `docs/evidence/demo-flow/05-handback-running.png` |
-| 远程接入 / MCP：`/api/v1/*` + `POST /mcp`（8 个工具）、长期 token 多客户端可撤销 | 无 token `http=401`；`tools/list` 返回 8 个工具；`screenshot` 返回 1280×800 PNG | `docs/evidence/remote/` |
+| 远程接入 / MCP：`/api/v1/*` + `POST /mcp`（8 个工具）、长期 token 多客户端可撤销 | 无 token `http=401`；`tools/list` 返回 8 个工具；**外部客户端（Windows 侧独立 curl）实测** `exec`/`logs`/`screenshot` 全通，截屏 1280×800 | `docs/evidence/remote/`、[`docs/specs/REMOTE.md`](docs/specs/REMOTE.md) |
 | 基础应用（全部真跑过）：PCManFM / mpv / imv / ArtCraft Launcher / Foot / Xarchiver | 12 条 `.desktop`，pcmanfm 真列 `/` 26 项、mpv 真放 H.264 | `docs/evidence/apps/` |
 | 软件 Vulkan（lavapipe）+ nftables 默认 drop | `deviceName = llvmpipe (LLVM 17.0.6)`；`policy drop`，`https443=200`、`tcp25=BLOCKED` | `docs/evidence/apps/vulkan-icd.txt`、`docs/evidence/apps/nft-ruleset.txt` |
 
@@ -91,7 +117,7 @@ ai-host-os/
 
 | 限制 | 现状 | 计划 |
 | --- | --- | --- |
-| 中文输入法（fcitx5） | 候选面板能出，但 Chromium 的 `text-input-v3` 未激活，按键直接进页面 | Q3b，见 [`docs/OPEN-QUESTIONS.md`](docs/OPEN-QUESTIONS.md) |
+| 中文输入法（fcitx5） | **系统级链路已打通**：实测在 Chromium 里打出「你好」（`docs/evidence/ime-zh.png`）。修法三步见 [`docs/OPEN-QUESTIONS.md`](docs/OPEN-QUESTIONS.md) Q3b | 剩余两小项：候选面板没上屏、面板自己输入框的焦点 bug |
 | QEMU 里没有绝对定位指针 | 桌面图标点击用相对指针（`qmp-click-rel.py`），真机用 libinput 正常 | 真机联调时移除 |
 | 办公套件不预装 | 文档/表格/演示三个占位绑 ArtCraft Launcher（省约 400MB） | 用户按需下载 |
 | SMS OTP 通道 | 无手机、adb 未进镜像，验证码场景走「人接管」 | 手机到位后 |
