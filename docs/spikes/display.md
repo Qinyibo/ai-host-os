@@ -52,3 +52,11 @@
 
 **建议**：优先做 1（成本最低、能立刻验证「页面能上屏」）；软件合成器作为 Plan B，
 在 1 失败或真机无 GPU 时再投入。
+
+## D. 中文 IME 可行性（cage 路线）—— 不通，卡在协议层
+
+- `wayland-info` 显示 cage 只暴露 `zwp_virtual_keyboard_manager_v1` / `zwlr_virtual_pointer_manager_v1`，
+  **没有 `zwp_text_input_manager_v3` 与 `zwp_input_method_manager_v2`**；
+- 外起 `Xwayland` 被拒：`Permission denied to bind to xwayland_shell_v1`；
+- 结论：fcitx5 无法在 cage 下接管输入，IME 需等自研合成器实现 text-input/input-method 协议。
+  详见 `docs/OPEN-QUESTIONS.md` Q3。
