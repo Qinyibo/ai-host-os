@@ -500,6 +500,18 @@ else
   echo "chromium 未安装，跳过"
 fi
 
+hr; echo "## 浏览器沙箱（安全红线：Chromium 不许关沙箱）"
+ps -eo user,args= > /tmp/ai-ps.txt 2>/dev/null || true
+BROWSER_LINES="$(grep -E 'headless_shell|/opt/chromium-full' /tmp/ai-ps.txt | grep -v grep || true)"
+if echo "$BROWSER_LINES" | grep -q -- '--no-sandbox'; then
+  echo "chrome_no_sandbox_flag=1"
+else
+  echo "chrome_no_sandbox_flag=0"
+fi
+echo "chrome_runs_as=$(echo "$BROWSER_LINES" | awk '{print $1}' | sort -u | tr '\n' ',' )"
+echo "chrome_headless_ua=$(grep -c 'HeadlessChrome' /tmp/ai-ps.txt 2>/dev/null || echo 0)"
+echo "browserd_active=$(systemctl is-active ai-browserd 2>/dev/null || true)"
+
 hr; echo "## boot time (kernel)"
 
 awk '/^btime/{printf "btime=%s (%s)\n", $2, strftime("%F %T", $2)}' /proc/stat || true

@@ -243,6 +243,23 @@ else
   mkdir -p "$CTX/chromium/chrome-linux"
 fi
 
+# 完整 Chromium（Playwright build）：桌面 shell kiosk 上屏用（headless_shell 不能上屏）
+CHROME_FULL=/root/.cache/ms-playwright/chromium-1148/chrome-linux
+if [ -d "$CHROME_FULL" ]; then
+  log "打包完整 chromium（$(du -sh "$CHROME_FULL" | cut -f1)）"
+  rm -rf "$CTX/chromium-full"
+  mkdir -p "$CTX/chromium-full"
+  cp -a "$CHROME_FULL" "$CTX/chromium-full/chrome-linux"
+else
+  log "警告：没有完整 chromium（$CHROME_FULL），桌面 kiosk 无法上屏"
+  mkdir -p "$CTX/chromium-full/chrome-linux"
+fi
+
+# kiosk 开关：只有 demo/真机镜像写 1；CI/hot 无头镜像留空
+mkdir -p "$CTX/ai-host"
+if [ "$DEMO" = "1" ] && [ "$HOT" != "1" ]; then echo 1 > "$CTX/ai-host/kiosk.enabled"; else : > "$CTX/ai-host/kiosk.enabled"; fi
+cp "$REPO/os-image/bin/ai-shell-kiosk.sh" "$CTX/ai-shell-kiosk.sh"
+
 # Node 24 + @deepseek-ai/dsh：由 tools/qemu-ci/prepare-dsh.sh 预置在 artifacts 里
 for d in node dsh; do
   if [ -d "$WORK/artifacts/$d" ]; then

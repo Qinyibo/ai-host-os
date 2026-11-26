@@ -1,0 +1,25 @@
+[Unit]
+Description=AI Host OS desktop shell (cage + Chromium kiosk)
+Documentation=docs/specs/DESKTOP-UI.md
+Wants=ai-fused.service
+After=ai-fused.service systemd-user-sessions.service
+# 只有 demo/真机镜像把 kiosk.enabled 写成 1；CI 无头镜像一律跳过
+ExecCondition=/bin/sh -c 'grep -qx 1 /etc/ai-host/kiosk.enabled'
+# 没有 DRM 设备（无头 QEMU）时不起
+ConditionPathExists=/dev/dri/card0
+
+[Service]
+Type=simple
+User=ai-shell
+Group=ai-shell
+Environment=HOME=/var/lib/ai-shell
+ExecStartPre=+/bin/mkdir -p /run/ai-shell
+ExecStartPre=+/bin/chown ai-shell:ai-shell /run/ai-shell
+ExecStartPre=+/bin/chmod 700 /run/ai-shell
+ExecStart=/usr/local/lib/ai-host/ai-shell-kiosk.sh
+Restart=always
+RestartSec=3
+NoNewPrivileges=yes
+
+[Install]
+WantedBy=multi-user.target

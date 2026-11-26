@@ -1427,11 +1427,6 @@ fn ui_handle(mut stream: std::net::TcpStream, token: &str) {
     let target = it.next().unwrap_or("/");
     let (path, query) = target.split_once('?').unwrap_or((target, ""));
 
-    let qtok = query
-        .split('&')
-        .find_map(|kv| kv.strip_prefix("token="))
-        .map(url_decode)
-        .unwrap_or_default();
     let htok = req
         .lines()
         .find_map(|l| {
@@ -1440,7 +1435,8 @@ fn ui_handle(mut stream: std::net::TcpStream, token: &str) {
                 .map(|_| l["x-ai-token:".len()..].trim().to_string())
         })
         .unwrap_or_default();
-    let authed = !token.is_empty() && (qtok == token || htok == token);
+    // 只认 X-Ai-Token 头：token 不允许出现在 URL（会进地址栏/历史/referrer）。
+    let authed = !token.is_empty() && htok == token;
 
     // POST /api/handback：桌面 shell 的「交还 AI 继续」按钮。
     // handoff token 只在服务端读取 state.json，不暴露给页面。
@@ -1495,7 +1491,13 @@ fn ui_handle(mut stream: std::net::TcpStream, token: &str) {
         } else {
             (401, "application/json", b"{\"error\":\"unauthorized: token required\"}".to_vec())
         }
-    } else if let Some((ct, body)) = ui_static(if path == "/" { "index.html" } else { path.trim_start_matches('/') }) {
+    } else if let Some((ct, mut body)) = ui_static(if path == "/" { "index.html" } else { path.trim_start_matches('/') }) {
+        // 首屏把 token 注入页面（127.0.0.1 只读、随机端口、no-store），
+        // 页面立刻搬进 sessionStorage 并抹掉全局；URL 里永远没有 token。
+        if path == "/" || path == "/index.html" {
+            let html = String::from_utf8_lossy(&body).replace("__AI_TOKEN__", token);
+            body = html.into_bytes();
+        }
         (200, Box::leak(ct.into_boxed_str()), body)
     } else {
         (404, "application/json", b"{\"error\":\"not found\"}".to_vec())
@@ -1529,8 +1531,7 @@ fn ui_server() {
         let _ = std::fs::set_permissions("/run/ai-host/ui.token", std::fs::Permissions::from_mode(0o600));
     }
     eprintln!(
-        "ui: 桌面 shell http://127.0.0.1:{port}/?token={}（root={}）",
-        token,
+        "ui: 桌面 shell http://127.0.0.1:{port}/（token 在 /run/ai-host/ui.token，仅 X-Ai-Token 头；root={}）",
         ui_root().display()
     );
     std::thread::spawn(move || {

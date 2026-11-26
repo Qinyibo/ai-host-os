@@ -33,6 +33,9 @@ COPY guest/collect.sh /usr/local/lib/ai-ci/collect.sh
 COPY plugin-fuse-os/ /usr/local/lib/ai-host/plugin-fuse-os/
 COPY boot-health.sh /usr/local/lib/ai-host/boot-health.sh
 COPY ai-data-init.sh /usr/local/bin/ai-data-init.sh
+COPY ai-shell-kiosk.sh /usr/local/lib/ai-host/ai-shell-kiosk.sh
+# kiosk.enabled：只有 demo/真机镜像写 1（build-image.sh 生成），CI 无头镜像为空
+COPY ai-host/ /etc/ai-host/
 COPY ui/ /usr/share/ai-host/ui/
 COPY fonts/ /usr/share/fonts/opentype/noto-sc/
 COPY fonts/oppo-sans/ /usr/share/fonts/opentype/oppo-sans/
@@ -48,6 +51,9 @@ COPY workspaced/ /usr/local/lib/ai-host/workspaced/
 
 # Chromium headless shell（浏览器池 spike）+ CDP 采集脚本；只用于测量，不进业务
 COPY chromium/ /opt/chromium/
+# 完整 Chromium（Playwright build）：DRM/Wayland 上跑桌面 shell kiosk 用；
+# headless_shell 不能上屏，两者都保留（池子是 headless，桌面是有头）
+COPY chromium-full/ /opt/chromium-full/
 COPY browser-spike/ /usr/local/lib/ai-host/browser-spike/
 COPY net-probe.sh /usr/local/lib/ai-host/net-probe.sh
 COPY dsh-scale-zero.sh /usr/local/lib/ai-host/dsh-scale-zero.sh
@@ -58,6 +64,11 @@ RUN set -eux; \
     mkdir -p /etc/systemd/system/timers.target.wants; \
     mkdir -p /etc/systemd/system/sockets.target.wants; \
     mkdir -p /ai /var/lib/ai-host/ci /var/lib/ai-host/tasks /var/lib/ai-host/browser; \
+    # 非 root 桌面/浏览器用户：Chromium 沙箱在 root 下不可用（只能 --no-sandbox，禁止）
+    useradd -r -M -d /var/lib/ai-shell -s /usr/sbin/nologin ai-shell 2>/dev/null || true; \
+    mkdir -p /var/lib/ai-shell /var/lib/ai-host/audit; \
+    chown -R ai-shell:ai-shell /var/lib/ai-host/browser /var/lib/ai-host/audit /var/lib/ai-shell; \
+    for g in video render input; do getent group "$g" >/dev/null 2>&1 && usermod -aG "$g" ai-shell || true; done; \
     mkdir -p /artifacts; \
     # B2 文件索引：SQLite 库与 spool 必须在镜像里就建好；守护本身是 socket 激活，
     # 不随开机常驻（4GB 机上空转时它不应占内存）
@@ -83,6 +94,9 @@ RUN set -eux; \
     chmod 0755 /usr/local/lib/ai-host/dsh-daemon/run.sh; \
     chmod 0755 /usr/local/lib/ai-host/boot-health.sh; \
     chmod 0755 /usr/local/bin/ai-data-init.sh; \
+    chmod 0755 /usr/local/lib/ai-host/ai-shell-kiosk.sh; \
+    ln -sf /etc/systemd/system/ai-shell-kiosk.service \
+           /etc/systemd/system/multi-user.target.wants/ai-shell-kiosk.service; \
     ln -sf /etc/systemd/system/ai-boot-health.service \
            /etc/systemd/system/multi-user.target.wants/ai-boot-health.service; \
     ln -sf /etc/systemd/system/ai-data.service \

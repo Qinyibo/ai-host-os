@@ -6,7 +6,7 @@
 //   - 队列任务先 rename 成 .processing 再处理；崩溃重启后自动 requeue，不静默丢
 //   - evict 前原子落盘 storageState（tmp+rename）；restore 可把 cookie 会话恢复
 //   - 任何失败写审计 /var/lib/ai-host/audit/events.jsonl
-import { spawn } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import net from "node:net";
 import http from "node:http";
 import fs from "node:fs";
@@ -171,11 +171,41 @@ function send(method, params = {}, sessionId) {
   });
 }
 
+// 默认 UA 带 "HeadlessChrome"，是最容易被站点判死的一处痕迹；
+// 用同一 Chromium 版本号拼一个普通桌面 UA（不做任何 canvas/WebGL 伪造）。
+let _ua = null;
+function normalChromeUa() {
+  if (_ua) return _ua;
+  let ver = process.env.CHROME_UA_VERSION ?? "130.0.0.0";
+  try {
+    const out = spawnSync(CHROME, ["--version"], { encoding: "utf8", timeout: 5000 });
+    const m = /(\d+\.\d+\.\d+\.\d+)/.exec(out.stdout || "");
+    if (m) ver = m[1];
+  } catch {}
+  _ua = `Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/${ver} Safari/537.36`;
+  return _ua;
+}
+
 async function connectCdp() {
+  // 安全红线：Chromium 沙箱必须开。root 无法开沙箱（Chromium 直接拒绝启动），
+  // 所以这里 fail loud —— 服务必须以 ai-shell 用户跑（ai-browserd.service User=）。
+  if (typeof process.getuid === "function" && process.getuid() === 0) {
+    log("拒绝以 root 运行（Chromium 沙箱必须可用；用 ai-shell 用户）");
+    audit("browserd.refused", { reason: "root_without_sandbox" });
+    process.exit(1);
+  }
   const chromeArgs = [
     `--remote-debugging-port=${PORT}`, `--user-data-dir=${USER_DIR}`,
-    "--no-sandbox", "--disable-gpu", "--disable-dev-shm-usage",
-    "--disable-background-networking", "--headless",
+    "--disable-gpu", "--disable-dev-shm-usage",
+    "--disable-background-networking",
+    // 去自动化痕迹：navigator.webdriver=false；UA 不带 HeadlessChrome（见 normalChromeUa）
+    "--disable-blink-features=AutomationControlled",
+    // 后台 tab 不许节流：AI 的任务经常在不可见标签里跑
+    "--disable-background-timer-throttling",
+    "--disable-renderer-backgrounding",
+    "--disable-backgrounding-occluded-windows",
+    `--user-agent=${normalChromeUa()}`,
+    "--headless",
   ];
   const resolverRules = await buildResolverRules();
   if (resolverRules) {

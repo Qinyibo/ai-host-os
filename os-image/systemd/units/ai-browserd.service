@@ -6,10 +6,16 @@ Wants=network.target
 [Service]
 Type=simple
 Slice=ai-browser.slice
+# 安全红线：Chromium 沙箱必须开。以 root 跑就只能 --no-sandbox，那是把整个桌面
+# 暴露给任意网页漏洞；这里固定用非 root 的 ai-shell 用户（userns 沙箱可用）。
+User=ai-shell
+Group=ai-shell
 Environment=PATH=/opt/node/bin:/usr/local/bin:/usr/bin:/bin
 Environment=BROWSER_STATE=/var/lib/ai-host/browser
 Environment=CDP_PORT=9334
-ExecStartPre=/bin/mkdir -p /var/lib/ai-host/browser/queue/replies /var/lib/ai-host/browser/spaces
+Environment=HOME=/var/lib/ai-shell
+ExecStartPre=+/bin/mkdir -p /var/lib/ai-host/browser/queue/replies /var/lib/ai-host/browser/spaces /var/lib/ai-host/audit /var/lib/ai-shell
+ExecStartPre=+/bin/chown -R ai-shell:ai-shell /var/lib/ai-host/browser /var/lib/ai-host/audit /var/lib/ai-shell
 ExecStart=/opt/node/bin/node /usr/local/lib/ai-host/browser-pool/ai-browserd.mjs
 Restart=always
 RestartSec=3

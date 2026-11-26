@@ -70,6 +70,10 @@ inject() {
   $SCP -q "$REPO/os-image/systemd/units/ai-workspaced.service" root@127.0.0.1:/etc/systemd/system/ai-workspaced.service
   $SCP -q "$REPO/os-image/systemd/units/ai-workspaced.socket" root@127.0.0.1:/etc/systemd/system/ai-workspaced.socket
   $SCP -q "$REPO/os-image/systemd/units/ai-data.service" root@127.0.0.1:/etc/systemd/system/ai-data.service
+  $SCP -q "$REPO/os-image/systemd/units/ai-browserd.service" root@127.0.0.1:/etc/systemd/system/ai-browserd.service
+  $SCP -q "$REPO/os-image/systemd/units/ai-shell-kiosk.service" root@127.0.0.1:/etc/systemd/system/ai-shell-kiosk.service
+  $SCP -q "$REPO/os-image/bin/ai-shell-kiosk.sh" root@127.0.0.1:/usr/local/lib/ai-host/ai-shell-kiosk.sh
+  $SCP -q "$REPO/os-image/bin/ai-shell-kiosk.sh" root@127.0.0.1:/usr/local/lib/ai-host/ai-shell-kiosk.sh
   $SCP -q "$REPO/os-image/bin/ai-data-init.sh" root@127.0.0.1:/usr/local/bin/ai-data-init.sh
   # guest 侧探针脚本也进注入清单：改断言不必重打镜像（30s 闭环）
   $SCP -q "$REPO/tools/qemu-ci/guest/collect.sh" root@127.0.0.1:/usr/local/lib/ai-ci/collect.sh
@@ -81,6 +85,11 @@ inject() {
 
 restart_services() {
   # FUSE 守护换个二进制必须先卸载旧挂载，否则 mount2 失败、/ai 变 stale
+  # 非 root Chromium 用户（安全红线）：幂等创建，浏览器/审计目录交给它
+  $SSH 'id ai-shell >/dev/null 2>&1 || useradd -r -M -d /var/lib/ai-shell -s /usr/sbin/nologin ai-shell; \
+        mkdir -p /var/lib/ai-shell /var/lib/ai-host/audit; \
+        for g in video render input; do getent group "$g" >/dev/null 2>&1 && usermod -aG "$g" ai-shell || true; done; \
+        chown -R ai-shell:ai-shell /var/lib/ai-host/browser /var/lib/ai-host/audit /var/lib/ai-shell 2>/dev/null || true'
   $SSH 'systemctl stop ai-fused 2>/dev/null; systemctl stop ai-workspaced.service ai-workspaced.socket 2>/dev/null; umount -l /work 2>/dev/null; umount -l /ai 2>/dev/null; systemctl daemon-reload; systemctl enable --now ai-workspaced.socket 2>/dev/null; systemctl start ai-fused 2>/dev/null; systemctl restart ai-browserd dsh-daemon 2>/dev/null; sleep 1; systemctl is-active ai-fused'
 }
 

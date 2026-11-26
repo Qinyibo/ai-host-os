@@ -1,10 +1,18 @@
 'use strict';
-const token = new URLSearchParams(location.search).get('token') || '';
+// token 只在首屏由 ai-fused 注入到页面里（不进 URL、不进历史/referrer）；
+// 立刻搬到 sessionStorage 并从全局抹掉，之后所有请求走 X-Ai-Token 头。
+const token = (() => {
+  const injected = window.__AI_TOKEN__ || '';
+  try { delete window.__AI_TOKEN__; } catch (_) { window.__AI_TOKEN__ = undefined; }
+  if (injected) { try { sessionStorage.setItem('ai.token', injected); } catch (_) {} return injected; }
+  try { return sessionStorage.getItem('ai.token') || ''; } catch (_) { return ''; }
+})();
+const authHeaders = (extra) => Object.assign({'X-Ai-Token': token}, extra || {});
 const $ = (id) => document.getElementById(id);
 const esc = (v) => String(v).replace(/[&<>"']/g, (c) => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 
 async function api(path) {
-  const r = await fetch(path + '?token=' + encodeURIComponent(token), {cache: 'no-store'});
+  const r = await fetch(path, {cache: 'no-store', headers: authHeaders()});
   if (!r.ok) throw new Error('HTTP ' + r.status);
   return r.json();
 }
@@ -40,8 +48,8 @@ function renderTasks(summary) {
         const btn = card.querySelector('button');
         btn.disabled = true;
         try {
-          const r = await fetch('/api/handback?token=' + encodeURIComponent(token), {
-            method: 'POST', headers: {'Content-Type': 'application/json'},
+          const r = await fetch('/api/handback', {
+            method: 'POST', headers: authHeaders({'Content-Type': 'application/json'}),
             body: JSON.stringify({task_id: t.id}),
           });
           const j = await r.json();

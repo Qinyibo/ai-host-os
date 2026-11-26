@@ -213,7 +213,9 @@ fi
 
 # /ai/browser 最小闭环：pool → new_space → evict → 再开
 if python3 -c "import json,sys; sys.exit(0 if json.load(open(sys.argv[1])).get('browser_chain') else 1)" "$OUTDIR/metrics.json" 2>/dev/null; then
-  assert_json "m['browser_chain']['ok'] is True" "/ai/browser 闭环（读 pool → 开空间 → 驱逐 → 再开）"
+  assert_json "m.get('chrome_no_sandbox_flag') == 0" "Chromium 未使用 --no-sandbox（安全红线）"
+  assert_json "m.get('chrome_runs_as') in ('ai-shell,', '')" "Chromium 以非 root 的 ai-shell 运行"
+  assert_json "m.get('browser_chain']['ok'] is True" "/ai/browser 闭环（读 pool → 开空间 → 驱逐 → 再开）"
   assert_json "m['browser_chain']['meta_after_evict']['state'] == 'evicted'" "驱逐后 meta.state=evicted"
   assert_json "m['browser_chain']['pool_after_reopen']['active_spaces'] >= 1" "再开后池里有活跃空间"
   assert_json "m['browser_chain']['cookie_persisted'] is True" "驱逐→恢复后 cookie 仍在（不丢登录态）"
