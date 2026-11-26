@@ -310,7 +310,10 @@ log "== 等 ai-browserd/CDP 就绪"
 $SSH 'for i in $(seq 1 40); do curl -sf -m 2 http://127.0.0.1:9334/json/version >/dev/null 2>&1 && { echo cdp_ready; break; }; sleep 1; done'
 
 log "== 3) 建 L2 任务 → approve → AI 打开页面"
-P3=$($SSH 'timeout 90 bash -s' <<'EOF'
+# 用「写成本地脚本 → scp → 远端 bash 执行」，不用 `bash -s` 喂 stdin：
+# stdin 方式下远端 bash 会变成孤儿（ppid=1）并占住 ssh 通道，宿主永远等不到返回——
+# 13:05 那一轮就是这样挂在 step3 三分钟（guest 侧其实已经建好空间、任务已 waiting）。
+cat > "$STATE/step3.sh" <<'EOF'
 set -u
 NODE=/opt/node/bin/node
 j() { $NODE -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{try{console.log(process.argv[1].split(".").reduce((a,k)=>a&&a[k],JSON.parse(s))??"")}catch(e){console.log("")}})' "$1"; }
@@ -321,7 +324,7 @@ cat > /tmp/demo-site/captcha.html <<'HTML'
 <p>提交前请完成人工验证。</p><button id="verify">需要人工验证</button></body></html>
 HTML
 pkill -f 'http.server 8899' 2>/dev/null || true
-(cd /tmp/demo-site && nohup python3 -m http.server 8899 --bind 127.0.0.1 >/dev/null 2>&1 &)
+(cd /tmp/demo-site && setsid nohup python3 -m http.server 8899 --bind 127.0.0.1 </dev/null >/dev/null 2>&1 &)
 sleep 1
 echo '{"label":"DEMO_ORDER","prompt":"提交一笔订单","kind":"browser","scopes":["http://127.0.0.1:8899"],"ttl_s":900}' > /ai/tasks/new
 new=$(cat /ai/tasks/new); tid=$(echo "$new" | j task_id); rt=$(echo "$new" | j req_id)
@@ -337,7 +340,8 @@ done
 echo "$tid" > /tmp/demo-task-id
 echo "TID=$tid SID=$sid STATE=$(cat /ai/tasks/$tid/status | j state)"
 EOF
-)
+$SCP "$STATE/step3.sh" root@127.0.0.1:/tmp/step3.sh >/dev/null 2>&1
+P3=$($SSH 'timeout 120 bash /tmp/step3.sh' 2>&1)
 echo "$P3" | tail -2 | sed 's/^/  /'
 TID=$(echo "$P3" | tr ' ' '\n' | sed -n 's/^TID=//p' | tail -1)
 # 等 shell 的下一次 tick（3s 一次）把任务画出来再截
