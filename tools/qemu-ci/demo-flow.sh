@@ -19,14 +19,15 @@ source "$(dirname "$0")/lib.sh"
 
 STATE="$WORK/run/demo-flow"
 KEY="$WORK/hot/id_ed25519"
-OUT="$REPO/docs/evidence/demo-flow"
-JSON="$REPO/docs/evidence/demo-flow.json"
+OUT="${DEMO_OUT_DIR:-$REPO/docs/evidence/demo-flow}"
+JSON="${DEMO_JSON:-$REPO/docs/evidence/demo-flow.json}"
 IMG="${DEMO_IMG:-$IMAGES/ai-host-os-demo.img}"
 
 # 本轮是否由我们起 qemu：只有自己起的才在退出时杀，--reuse 的 display VM 绝不动。
 QEMU_OWN=0
 cleanup() {
-  local rc=$?
+  # 显式传入退出码：被 INT/TERM 打断时 $? 可能是 0，会把「被杀」伪装成「成功」
+  local rc=${1:-$?}
   trap - EXIT INT TERM
   if [ "${QEMU_OWN:-0}" = "1" ]; then
     local qp pat
@@ -43,7 +44,9 @@ cleanup() {
   rm -rf "${LOCKDIR:-/tmp/ai-demo-flow.lock.d}"
   exit "$rc"
 }
-trap cleanup EXIT INT TERM
+trap cleanup EXIT
+trap 'cleanup 130' INT
+trap 'cleanup 143' TERM
 
 # 同一时刻只允许一个 demo-flow（并发会互相覆盖同一批截图）。
 # 用目录锁而不是 flock：flock 的 fd 会被 qemu/ssh 子进程继承，进程死了锁还在。

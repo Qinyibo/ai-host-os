@@ -19,7 +19,11 @@ shot() { # $1=name
     G 'bash /usr/local/bin/ai-shot.sh >/dev/null 2>&1; base64 -w0 /tmp/shot.png' > "$b64"
     if [ -s "$b64" ]; then
       base64 -d "$b64" > "$png" 2>/dev/null
-      [ -s "$png" ] && { log "截图 $png"; return 0; }
+      if [ -s "$png" ]; then
+        n=$(python3 -c "from PIL import Image;im=Image.open('$png').convert('RGB');print(len(im.getcolors(3000000)))" 2>/dev/null || echo 0)
+        if [ "${n:-0}" -gt 500 ]; then log "截图 $png (colors=$n)"; return 0; fi
+        log "截图 $1 只有 $n 色，重拍"
+      fi
     fi
     sleep 2
   done
@@ -65,7 +69,10 @@ shot 01-desktop
 
 log "== 2) 状态栏（真读 0 项运行中）"
 G 'P=$(cat /run/ai-host/ui.port); T=$(cat /run/ai-host/ui.token); curl -s -H "X-Ai-Token: $T" "http://127.0.0.1:$P/api/tasks"'
-sleep 4
+# 等时钟跳到下一分钟：保证 02 与 01 不是同一帧
+sec=$(date +%S); wait=$((62 - 10#$sec)); [ "$wait" -lt 2 ] && wait=2
+sleep "$wait"
+sleep 3
 shot 02-status-bar
 
 log "== 3) 建 L2 任务 + approve + 打开页面（撞验证）"
@@ -84,19 +91,20 @@ done
 echo "  state=$st"
 sleep 4
 shot 03-task-window
-shot 04-manual-card
 
-log "== 4) S 键把业务画面切进 shell"
-python3 "$QCI/qmp-keys.py" "$STATE/qmp.sock" "s" >/dev/null 2>&1
-sleep 7
-shot 05-space-frame
-python3 "$QCI/qmp-keys.py" "$STATE/qmp.sock" "s" >/dev/null 2>&1
-sleep 1
-
-log "== 5) takeover → handback → done"
+# 人 takeover → manual（桌面出现接管卡）
 HT=$(G "cat /var/lib/ai-host/tasks/$TID/state.json" | python3 -c 'import json,sys;print(json.load(sys.stdin).get("handoff_token",""))' 2>/dev/null)
 G "echo '{\"op\":\"takeover\",\"actor\":\"human\",\"token\":\"$HT\",\"tab_origin\":\"127.0.0.1\"}' > /ai/tasks/$TID/ctl; cat /ai/tasks/$TID/status" | head -3 | sed 's/^/  /'
-G "echo '{\"op\":\"handback\",\"actor\":\"human\",\"token\":\"$HT\",\"tab_origin\":\"127.0.0.1\"}' > /ai/tasks/$TID/ctl; mkdir -p /work/$TID/results; echo done > /work/$TID/results/result.txt; echo '{\"op\":\"complete\"}' > /ai/tasks/$TID/ctl; cat /ai/tasks/$TID/status" | head -3 | sed 's/^/  /'
+sleep 5
+shot 04-manual-card
+
+log "== 4) handback → running（任务继续）"
+G "echo '{\"op\":\"handback\",\"actor\":\"human\",\"token\":\"$HT\",\"tab_origin\":\"127.0.0.1\"}' > /ai/tasks/$TID/ctl; cat /ai/tasks/$TID/status" | head -2 | sed 's/^/  /'
+sleep 4
+shot 05-handback-running
+
+log "== 5) done"
+G "mkdir -p /work/$TID/results; echo done > /work/$TID/results/result.txt; echo '{\"op\":\"complete\"}' > /ai/tasks/$TID/ctl; cat /ai/tasks/$TID/status" | head -3 | sed 's/^/  /'
 sleep 5
 shot 06-done
 
