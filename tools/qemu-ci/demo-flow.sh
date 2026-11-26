@@ -76,9 +76,19 @@ QMP_SOCK="${DEMO_QMP:-$STATE/qmp.sock}"
 # 再起一个就是两个 VM 互撞（六张图的产出会互相覆盖）。占用就停手，交给人清理。
 if [ "$REUSE" = "0" ]; then
   if ss -ltnH "sport = :$SSH_PORT" 2>/dev/null | grep -q .; then
-    log "端口 $SSH_PORT 被占用："
-    ss -ltnp 2>/dev/null | grep ":$SSH_PORT" >&2 || true
-    die "ssh 端口 $SSH_PORT 已被占用（多半是上一轮残留的 qemu）。本轮不启动；先 pgrep -af qemu-system 确认并清理"
+    # 占用者如果是「本 state 目录的 disk.qcow2」起的 qemu，就是上一轮没清干净的自己人：杀掉继续。
+    # 别人的 VM（别的目录/别的人）一律不碰，直接退出。
+    holder=$(ss -ltnpH "sport = :$SSH_PORT" 2>/dev/null | sed -n 's/.*pid=\([0-9]*\).*/\1/p' | head -1)
+    if [ -n "${holder:-}" ] && [ -r "/proc/$holder/cmdline" ] && tr -d '\0' < "/proc/$holder/cmdline" | grep -q "$STATE/disk.qcow2"; then
+      log "2224 上是本轮的残留 qemu（pid=$holder），清掉再起"
+      kill -9 "$holder" 2>/dev/null || true
+      for _ in $(seq 1 25); do ss -ltnH "sport = :$SSH_PORT" 2>/dev/null | grep -q . || break; sleep 0.2; done
+    fi
+    if ss -ltnH "sport = :$SSH_PORT" 2>/dev/null | grep -q .; then
+      log "端口 $SSH_PORT 被占用（不是本轮的 qemu）："
+      ss -ltnp 2>/dev/null | grep ":$SSH_PORT" >&2 || true
+      die "ssh 端口 $SSH_PORT 已被占用。本轮不启动；先 pgrep -af qemu-system 确认是谁在用"
+    fi
   fi
 fi
 
