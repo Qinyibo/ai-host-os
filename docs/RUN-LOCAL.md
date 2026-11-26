@@ -13,13 +13,20 @@
 D:\AI-Host-OS\运行系统.cmd
 ```
 
-第一次会先构建 demo 镜像（约 3 分钟），之后直接开窗口。
+第一次会先构建 demo 镜像（约 3 分钟），之后开窗口。
 
 ### 方式 2：命令行
 
 ```powershell
+# 默认无窗口（不弹任何窗口，不干扰宿主桌面）——本文件里的脚本化调用都用这个
 wsl -d ai-host-build -- bash /mnt/d/AI-Host-OS/tools/qemu-ci/run-local.sh
+
+# 想看屏幕就加 --gtk：GTK 窗口会经 WSLg 弹到 Windows 桌面（开机早期是白屏，属正常）
+wsl -d ai-host-build -- bash /mnt/d/AI-Host-OS/tools/qemu-ci/run-local.sh --gtk
 ```
+
+> 注意：`运行系统.cmd` 会自动带 `--gtk`，所以你双击它仍然照常开窗口；
+> 而自动化脚本（`verify-local-demo.sh`、各类 probe）走默认无窗口，不会在你屏幕上留白块。
 
 GTK 窗口起不来（WSLg 没开）时：
 

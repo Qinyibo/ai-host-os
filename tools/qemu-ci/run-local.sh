@@ -2,15 +2,21 @@
 # run-local — 带窗口跑 demo 镜像（给人看、给人敲命令）
 #
 # 与 ci.sh 完全分开：不做断言、不自动关机、不收集指标。
-#   bash run-local.sh            # 有 WSLg 就开 GTK 窗口
+#   bash run-local.sh            # 无窗口（默认）：不弹任何窗口，不干扰宿主桌面
+#   bash run-local.sh --gtk      # 有 WSLg 就开 GTK 窗口（想盯着看屏幕时才加）
 #   bash run-local.sh --vnc      # 用 VNC（GTK 起不来时）
 #   bash run-local.sh --serial   # 只挂串口（无图形时排查用）
+#
+# 默认无窗口是刻意的：GTK 窗口会经 WSLg 弹到 Windows 桌面左上角，
+# guest 开机早期是白屏，看起来就是"桌面上多了一大片白"。
+# 截图一律走 guest 内 grim，不需要这个窗口。
 set -uo pipefail
 source "$(dirname "$0")/lib.sh"
 
-MODE="gtk"
+MODE="none"
 for a in "$@"; do
   case "$a" in
+    --gtk) MODE="gtk" ;;
     --vnc) MODE="vnc" ;;
     --serial) MODE="serial" ;;
     --rebuild) REBUILD=1 ;;
@@ -36,7 +42,7 @@ SERIAL="$STATE/serial.log"
 QMP="$STATE/qmp.sock"
 rm -f "$QMP"; : >"$SERIAL"
 
-DISPLAY_ARGS=()
+DISPLAY_ARGS=(-display none)
 if [ "$MODE" = "gtk" ]; then
   if [ -d /mnt/wslg ]; then
     export DISPLAY="${DISPLAY:-:0}"
@@ -60,7 +66,11 @@ if [ "$MODE" = "serial" ]; then
   DISPLAY_ARGS=(-display none)
 fi
 
-log "启动 demo（4GB / KVM / 1280x800）；关窗口不会关机，guest 里执行 poweroff 退出"
+if [ "$MODE" = "none" ]; then
+  log "无窗口模式：不弹任何窗口（想盯屏幕就加 --gtk；截图看 docs/evidence 或 guest 内 grim）"
+fi
+
+log "启动 demo（4GB / KVM / 1280x800）；guest 里执行 poweroff 退出"
 qemu-system-x86_64 \
   -machine q35,accel=kvm -cpu host -m 4096 -smp 2 \
   -drive if=pflash,format=raw,unit=0,readonly=on,file=/usr/share/OVMF/OVMF_CODE_4M.fd \
