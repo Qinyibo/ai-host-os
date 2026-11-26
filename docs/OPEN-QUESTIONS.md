@@ -117,3 +117,47 @@ fcitx5 侧 `WAYLAND_DEBUG` 原文（`out/ime-im-20261126-221407/fcitx5-wd.log`�
 - 「Chromium 131 Playwright 构建被裁剪、不建 text-input 对象」——被 `get_text_input=1` 推翻。
 - 「sway 1.9 暴露协议但不转发 IM 激活」——被 `activate()` / `grab_keyboard` 原文推翻。
 - cage 阶段「合成器没有 IME 协议」——换 sway 后协议齐全，历史结论作废。
+
+## Q3c. 候选面板：fcitx5 在画，sway 不映射（2026-11-27 00:10 定性）
+
+Q3b 解决的是「拼音能不能上屏」；这一条是「上屏前能不能挑词」。
+**中文能打出来了（Q3b 已闭环），但候选词列表在任何 Wayland 客户端里都看不到。**
+
+### 证据一：fcitx5 确实在画候选
+
+`WAYLAND_DEBUG=1` 抓 fcitx5 自己的 Wayland 会话。foot（原生 Wayland 客户端）里打完 `nihao`：
+
+```text
+ -> zwp_input_method_v2@17.get_input_popup_surface(new id zwp_input_popup_surface_v2@25, wl_surface@12)
+ -> wl_surface@12.attach(wl_buffer@26, 0, 0)
+ -> wl_surface@12.damage(0, 0, 315, 31)
+ -> wl_surface@12.attach(wl_buffer@23, 0, 0)
+ -> wl_surface@12.damage(0, 0, 285, 31)
+ -> wl_surface@12.damage(0, 0, 370, 31)
+```
+
+damage 宽度 285/311/315/370 随候选词长度变化 → **画的就是候选条**（31px 高）。
+同一轮 Chromium 里只有 `damage(0, 0, 27, 31)`，像只有输入法状态小图标。
+
+### 证据二：合成器输出里没有它
+
+grim 抓的是**合成器输出**（不是客户端自绘）。foot 那张 `03-foot-preedit.png` 是深色终端，
+若真有一条 315×31 的纸色候选条会非常显眼——实际画面里只有带下划线的预编辑 `ni hao`，没有候选条。
+Chromium 那张（`05-preedit.png`，即 `docs/evidence/ime-zh-preedit.png`）同样只有预编辑。
+
+### 结论
+
+**sway 1.9 / wlroots 没有把 `zwp_input_popup_surface_v2` 映射上屏**，与客户端无关
+（原生 Wayland 的 foot 和 Chromium 一样看不到）。这不是 fcitx5 配置问题——fcitx5 5.1.7 的
+waylandim 没有「关闭 popup surface」的选项（`libwaylandim.so` 里只有协议符号）。
+试过写 `~/.config/fcitx5/conf/waylandim.conf` 的 `EnableInputPopupSurface=False`：**无效**（协议照样创建）。
+
+### 三条可选路径（等拍板，今晚不动）
+
+1. **换合成器**：labwc / Wayfire 会映射 input popup surface——大改，已有迁移评估（`docs/ARCH-CANDIDATES.md`）；
+2. **页面内候选**：我们自己的两个输入框已有 JS 拼音兜底和候选条（`#ime-bar`、`pinyin-table.js`），
+   但系统 IME 抓着键盘时页面收不到 `keydown`，**必须二选一**（例如面板窗口内关闭系统 IME、只留页面内候选）；
+3. **接受现状**：能打中文、不能选词（对「轻度办公」是够用的下限）。
+
+证据：`out/foot-ime-20261127-000035/`（`fcitx5-wd.log` + `03-foot-preedit.png`）、
+`out/ime-im-20261126-235624/`（Chromium 侧同现象）。复现：`bash tools/qemu-ci/foot-ime-probe.sh`。

@@ -308,6 +308,22 @@ document.addEventListener('keydown', (e) => {
 });
 document.addEventListener('mousemove', wakeDesktop);
 document.addEventListener('click', wakeDesktop);
+
+// 一次点击就能打字：面板是 sway 管理的普通窗口，第一次点它时 Wayland 只把窗口激活，
+// 焦点不落到控件上，用户会觉得「要再点一次」。这里在 pointerdown 捕获阶段补一次 focus()，
+// 让「点一下 → 立刻输入」成立；只对 input/textarea 生效，点按钮/磁贴不受影响。
+document.addEventListener('pointerdown', (e) => {
+  const t = e.target;
+  const inp = t && t.closest ? t.closest('input, textarea') : null;
+  if (!inp || document.activeElement === inp) return;
+  setTimeout(() => {
+    try {
+      if (document.activeElement !== inp) inp.focus();
+      const n = (inp.value || '').length;
+      try { inp.setSelectionRange(n, n); } catch (_) { /* number 类输入框不支持 */ }
+    } catch (_) { /* 聚焦失败不阻塞点击本身 */ }
+  }, 0);
+}, true);
 bindCapsule();
 wakeDesktop();
 tick();

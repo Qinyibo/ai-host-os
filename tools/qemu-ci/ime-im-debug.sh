@@ -38,7 +38,7 @@ done
 ssh_run 'cp -f /tmp/ime-test.html /tmp/ime.html; echo page_ready=$(test -s /tmp/ime.html && echo yes || echo no)' | sed 's/^/  /'
 
 log "① fcitx5（WAYLAND_DEBUG=1）"
-ssh_run 'su -s /bin/bash ai-shell -c "bash /tmp/ime-im-debug.sh"' | tee "$OUT/01-fcitx.txt" | sed 's/^/  /'
+ssh_run "su -s /bin/bash ai-shell -c 'bash /tmp/ime-im-debug.sh ${IME_POPUP:-1}'" | tee "$OUT/01-fcitx.txt" | sed 's/^/  /'
 
 log "② Chromium 最小页面（WAYLAND_DEBUG=1 + 组合 flag）"
 ssh_run "su -s /bin/bash ai-shell -c 'bash /tmp/ime-launch.sh $CDP_PORT'" | tee "$OUT/02-launch.txt" | sed 's/^/  /'
