@@ -30,10 +30,11 @@ python3 $REPO/tools/qemu-ci/qmp-keys.py "$STATE/qmp.sock" "$CMD" --enter >/dev/n
 for i in $(seq 1 40); do $SSH true 2>/dev/null && break; sleep 1; done
 $SSH true 2>/dev/null || { echo "FATAL no ssh"; exit 1; }
 
+$SCP /srv/ai-host-os/artifacts/rust-target/release/ai-fused root@127.0.0.1:/usr/local/bin/ai-fused.new
 $SCP $REPO/os-image/bin/ai-shell-kiosk.sh $REPO/os-image/bin/ai-shell-window.sh root@127.0.0.1:/usr/local/lib/ai-host/ 2>/dev/null
 $SCP $REPO/os-image/bin/ai-shot.sh root@127.0.0.1:/usr/local/bin/ai-shot.sh 2>/dev/null
 $SCP -r $REPO/os-image/ui/. root@127.0.0.1:/usr/share/ai-host/ui/ 2>/dev/null
-$SSH 'chmod 755 /usr/local/lib/ai-host/ai-shell-*.sh /usr/local/bin/ai-shot.sh; command -v grim >/dev/null || (DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends grim >/tmp/grim.log 2>&1); systemctl restart ai-shell-kiosk; sleep 12; echo kiosk=$(systemctl is-active ai-shell-kiosk) sway=$(pgrep -xc sway)'
+$SSH 'mv -f /usr/local/bin/ai-fused.new /usr/local/bin/ai-fused; chmod 755 /usr/local/bin/ai-fused; systemctl stop ai-fused; umount -l /work 2>/dev/null; umount -l /ai 2>/dev/null; systemctl start ai-fused; sleep 2; systemctl restart ai-browserd; for i in $(seq 1 40); do curl -sf -m 2 http://127.0.0.1:9334/json/version >/dev/null 2>&1 && break; sleep 1; done; chmod 755 /usr/local/lib/ai-host/ai-shell-*.sh /usr/local/bin/ai-shot.sh; command -v grim >/dev/null || (DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends grim >/tmp/grim.log 2>&1); systemctl restart ai-shell-kiosk; sleep 12; echo kiosk=$(systemctl is-active ai-shell-kiosk) sway=$(pgrep -xc sway)'
 
 shot() {
   $SSH 'bash /usr/local/bin/ai-shot.sh >/dev/null 2>&1' || true
