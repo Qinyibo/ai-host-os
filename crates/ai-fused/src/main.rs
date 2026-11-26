@@ -1410,6 +1410,69 @@ fn ui_spaces_json() -> Vec<u8> {
     }
 }
 
+/// /api/results：桌面「项目资料」页——真读 /var/lib/ai-host/work/<task_id>/results/ 下的文件。
+/// 直接读后端目录而不是 /work，避免 fuse 自读自。
+fn ui_results_json(query: &str) -> Vec<u8> {
+    const MAX_INLINE: u64 = 8192;
+    let want = query
+        .split('&')
+        .find_map(|kv| kv.strip_prefix("task_id="))
+        .map(|v| v.trim().to_string())
+        .unwrap_or_default();
+    let mut ids: Vec<String> = if want.is_empty() {
+        task_names()
+    } else {
+        vec![want]
+    };
+    if ids.len() > 1 || ids.first().map(|s| s.is_empty()).unwrap_or(true) {
+        // 没指定任务：按 state.json 的修改时间倒序，取第一个有 results 目录的
+        ids.sort_by_key(|n| {
+            std::fs::metadata(format!("/var/lib/ai-host/tasks/{n}/state.json"))
+                .and_then(|m| m.modified())
+                .ok()
+        });
+        ids.reverse();
+    }
+    for tid in ids {
+        if tid.is_empty() || tid.contains('/') || tid.contains("..") {
+            continue;
+        }
+        let dir = format!("/var/lib/ai-host/work/{tid}/results");
+        let rd = match std::fs::read_dir(&dir) {
+            Ok(rd) => rd,
+            Err(_) => continue,
+        };
+        let mut files = Vec::new();
+        for e in rd.flatten() {
+            let name = e.file_name().to_string_lossy().to_string();
+            let meta = match e.metadata() {
+                Ok(m) => m,
+                Err(_) => continue,
+            };
+            if !meta.is_file() {
+                continue;
+            }
+            let size = meta.len();
+            let content = if size <= MAX_INLINE {
+                std::fs::read(e.path())
+                    .ok()
+                    .and_then(|b| String::from_utf8(b).ok())
+            } else {
+                None
+            };
+            files.push(serde_json::json!({
+                "name": name, "size": size, "content": content
+            }));
+        }
+        files.sort_by(|a, b| a["name"].as_str().cmp(&b["name"].as_str()));
+        let doc = serde_json::json!({
+            "ok": true, "task_id": tid, "dir": dir, "files": files
+        });
+        return serde_json::to_vec(&doc).unwrap_or_else(|_| b"{}".to_vec());
+    }
+    b"{\"ok\":true,\"task_id\":\"\",\"dir\":\"\",\"files\":[]}".to_vec()
+}
+
 fn ui_static(name: &str) -> Option<(String, Vec<u8>)> {
     // 白名单：只允许这三个文件，杜绝路径穿越
     let (file, ctype) = match name {
@@ -1503,6 +1566,12 @@ fn ui_handle(mut stream: std::net::TcpStream, token: &str) {
     } else if path == "/api/spaces" {
         if authed {
             (200, "application/json", ui_spaces_json())
+        } else {
+            (401, "application/json", b"{\"error\":\"unauthorized: token required\"}".to_vec())
+        }
+    } else if path == "/api/results" {
+        if authed {
+            (200, "application/json", ui_results_json(query))
         } else {
             (401, "application/json", b"{\"error\":\"unauthorized: token required\"}".to_vec())
         }

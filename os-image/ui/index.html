@@ -15,7 +15,7 @@
 </div>
 
 <section class="shortcuts">
-  <span class="shortcut">项目资料</span>
+  <button class="shortcut" type="button" id="open-docs">项目资料</button>
   <span class="shortcut">任务</span>
   <span class="shortcut">系统</span>
 </section>
@@ -25,6 +25,12 @@
     <h1>任务</h1>
     <ul id="tasks" class="tasks"></ul>
     <p id="empty" class="empty" hidden>还没有任务</p>
+  </section>
+
+  <section class="panel docs" id="docs" hidden>
+    <h1>项目资料 <span class="docs-sub" id="docs-task"></span></h1>
+    <p class="empty" id="docs-empty" hidden>这个任务还没有产出文件</p>
+    <ul class="docs-files" id="docs-files"></ul>
   </section>
 </main>
 

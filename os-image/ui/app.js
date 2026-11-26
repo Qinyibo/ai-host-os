@@ -36,14 +36,16 @@ function renderTasks(summary) {
       '<span class="badge ' + esc(t.state) + '">' + esc(t.state) + '</span>' +
       '<span class="label">' + esc(t.label) + '</span>' +
       '<span class="meta">' + esc(t.step || '') + ' · ' + esc(t.elapsed_sec || 0) + 's</span>';
-    if (t.state === 'manual') {
+    if (t.state === 'manual' || t.state === 'waiting') {
       li.classList.add('manual-locked');
+      const manual = t.state === 'manual';
       const card = document.createElement('div');
       card.className = 'handoff-card';
       card.innerHTML =
-        '<div class="ho-title">浏览器 · 你在操作</div>' +
+        '<div class="ho-title">浏览器 · ' + (manual ? '你在操作' : '等你接管') + '</div>' +
         '<div class="ho-origin">' + esc(t.tab_origin || '(未知域名)') + '</div>' +
-        '<button class="ho-btn" type="button">交还 AI 继续</button>';
+        (manual ? '' : '<div class="ho-hint">AI 停在需要人确认的页面，处理完点这里继续</div>') +
+        '<button class="ho-btn" type="button">' + (manual ? '交还 AI 继续' : '我来接管') + '</button>';
       card.querySelector('button').addEventListener('click', async () => {
         const btn = card.querySelector('button');
         btn.disabled = true;
@@ -95,6 +97,7 @@ function wakeDesktop() {
 }
 document.addEventListener('keydown', (e) => {
   if (e.key === 's' || e.key === 'S') { toggleScreen(); wakeDesktop(); return; }
+  if (e.key === 'r' || e.key === 'R') { openDocs(); wakeDesktop(); return; }
   if (e.key === 'Escape') {
     const amb = $('ambient');
     if (amb) { const show = amb.hidden; showAmbient(show); if (!show) armIdle(); }
@@ -107,6 +110,40 @@ document.addEventListener('click', wakeDesktop);
 wakeDesktop();
 tick();
 setInterval(tick, 3000);
+
+// ---- 项目资料：真读 /api/results（后端直接读 /var/lib/ai-host/work/<task>/results）----
+async function renderDocs() {
+  let data = { files: [], task_id: '', error: '' };
+  try { data = await api('/api/results'); } catch (e) { data.error = e.message; }
+  $('docs-task').textContent = (data.task_id ? '· ' + data.task_id : '');
+  const ul = $('docs-files');
+  ul.innerHTML = '';
+  const files = data.files || [];
+  $('docs-empty').hidden = files.length > 0;
+  if (data.error) { $('docs-empty').hidden = false; $('docs-empty').textContent = '读取失败: ' + data.error; }
+  for (const f of files) {
+    const li = document.createElement('li');
+    li.className = 'doc';
+    const head = document.createElement('div');
+    head.className = 'doc-head';
+    head.textContent = f.name + ' · ' + f.size + ' 字节';
+    li.appendChild(head);
+    if (typeof f.content === 'string' && f.content) {
+      const pre = document.createElement('pre');
+      pre.className = 'doc-body';
+      pre.textContent = f.content;
+      li.appendChild(pre);
+    }
+    ul.appendChild(li);
+  }
+}
+async function openDocs(show) {
+  const docs = $('docs');
+  const want = (show === undefined) ? docs.hidden : show;
+  docs.hidden = !want;
+  if (want) await renderDocs();
+}
+$('open-docs').addEventListener('click', (e) => { e.stopPropagation(); openDocs(); });
 
 // ---- 业务空间画面：canvas 帧流（业务 Chromium 永不出现在屏幕上）----
 const br = window.__BR__ || { port: '', token: '' };

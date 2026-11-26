@@ -52,6 +52,19 @@ h1{font-size:18px;margin:0 0 12px}
 .ho-origin{color:var(--muted);font-size:13px;margin:2px 0 8px}
 .ho-btn{background:var(--accent);color:#fff;border:0;border-radius:8px;padding:6px 12px;cursor:pointer}
 .ho-btn:disabled{opacity:.6;cursor:default}
+.ho-hint{color:var(--muted);font-size:12px;margin:0 0 8px}
+
+/* 项目资料（结果文件） */
+.docs{margin-top:16px}
+.docs[hidden]{display:none !important}
+.docs-sub{font-size:12px;font-weight:400;color:var(--muted);margin-left:6px;font-variant-numeric:tabular-nums}
+.docs-files{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:10px}
+.doc{background:var(--field);border-radius:10px;padding:10px 12px}
+.doc-head{font-weight:600;font-size:13px}
+.doc-body{margin:6px 0 0;padding:8px 10px;background:#fff;border:1px solid var(--line);border-radius:8px;
+  font-size:13px;white-space:pre-wrap;word-break:break-all}
+button.shortcut{cursor:pointer;font-family:inherit}
+button.shortcut:hover{border-color:var(--accent);color:var(--accent)}
 
 .screen[hidden] { display: none !important; }
 .screen { position: fixed; inset: 0; width: 100%; height: 100%; background: #1b1b1b; display: block; }

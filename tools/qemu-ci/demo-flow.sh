@@ -425,6 +425,9 @@ EOF
 $SCP "$STATE/step6.sh" root@127.0.0.1:/tmp/step6.sh >/dev/null 2>&1
 $SSH 'timeout 60 bash /tmp/step6.sh' 2>&1 | sed 's/^/  /'
 sleep 6
+# 第六幕：切到「项目资料」页，让结果文件真的出现在界面上（'r' 打开该页）
+python3 "$QCI/qmp-keys.py" "$QMP_SOCK" "r" >/dev/null 2>&1
+sleep 3
 shot 06-done
 
 # 业务页面：sway 里第二个真窗口（AI 打开的那一页）
