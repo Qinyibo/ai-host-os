@@ -1425,6 +1425,208 @@ fn ui_tasks_json() -> Vec<u8> {
     serde_json::to_vec(&doc).unwrap_or_else(|_| b"{}".to_vec())
 }
 
+/// /api/apps：开始菜单 / 桌面图标的应用来源——真扫 /usr/share/applications/*.desktop，
+/// 不写死清单。只取 Name/Name[zh_CN]/Icon/Exec/Categories，过滤 NoDisplay/Hidden。
+fn scan_apps() -> Vec<(String, String, String, String, String)> {
+    let mut out = Vec::new();
+    for dir in ["/usr/share/applications", "/usr/local/share/applications"] {
+        let rd = match std::fs::read_dir(dir) {
+            Ok(rd) => rd,
+            Err(_) => continue,
+        };
+        for e in rd.flatten() {
+            let p = e.path();
+            if p.extension().and_then(|s| s.to_str()) != Some("desktop") {
+                continue;
+            }
+            let text = match std::fs::read_to_string(&p) {
+                Ok(t) => t,
+                Err(_) => continue,
+            };
+            let (mut name, mut name_zh, mut icon, mut exec, mut cats) = (
+                String::new(), String::new(), String::new(), String::new(), String::new(),
+            );
+            let mut hidden = false;
+            for line in text.lines() {
+                let line = line.trim();
+                if line.starts_with('#') {
+                    continue;
+                }
+                let (k, v) = match line.split_once('=') {
+                    Some(kv) => kv,
+                    None => continue,
+                };
+                let v = v.trim();
+                match k {
+                    "Name" => name = v.to_string(),
+                    "Name[zh_CN]" => name_zh = v.to_string(),
+                    "Icon" => icon = v.to_string(),
+                    "Exec" => exec = v.to_string(),
+                    "Categories" => cats = v.to_string(),
+                    "NoDisplay" | "Hidden" => {
+                        if v.eq_ignore_ascii_case("true") {
+                            hidden = true;
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            if hidden || exec.is_empty() {
+                continue;
+            }
+            let display = if name_zh.is_empty() { name } else { name_zh };
+            if display.is_empty() {
+                continue;
+            }
+            // Exec 里的 %U/%f/%i 是字段码，启动时要去掉
+            let clean: Vec<&str> = exec.split_whitespace().filter(|t| !t.starts_with('%')).collect();
+            if clean.is_empty() {
+                continue;
+            }
+            let category = if cats.contains("Office") {
+                "办公"
+            } else if cats.contains("Graphics")
+                || cats.contains("AudioVideo")
+                || cats.contains("Development")
+                || cats.contains("Education")
+            {
+                "创作"
+            } else {
+                "系统"
+            };
+            let id = p.file_name().unwrap_or_default().to_string_lossy().to_string();
+            out.push((id, display, icon, clean.join(" "), category.to_string()));
+        }
+    }
+    out.sort_by(|a, b| a.4.cmp(&b.4).then(a.1.cmp(&b.1)));
+    out
+}
+
+fn ui_apps_json() -> Vec<u8> {
+    let apps: Vec<serde_json::Value> = scan_apps()
+        .into_iter()
+        .map(|(id, name, icon, exec, category)| {
+            serde_json::json!({"id": id, "name": name, "icon": icon, "exec": exec, "category": category})
+        })
+        .collect();
+    serde_json::to_vec(&serde_json::json!({"ok": true, "apps": apps})).unwrap_or_else(|_| b"{}".to_vec())
+}
+
+/// /api/launch：从开始菜单/桌面图标启动应用。只允许启动扫描到的 .desktop 条目，
+/// 不接受任意命令（白名单就是 scan_apps 的结果），并且以 ai-shell 身份在 sway 会话里起。
+fn ui_launch(id: &str) -> Vec<u8> {
+    let hit = scan_apps().into_iter().find(|a| a.0 == id);
+    let Some((aid, aname, _icon, exec, _cat)) = hit else {
+        return b"{\"ok\":false,\"error\":\"APP_NOT_FOUND\"}".to_vec();
+    };
+    if let Some(bin) = exec.split_whitespace().next() {
+        if !std::path::Path::new(bin).is_absolute()
+            && std::process::Command::new("sh")
+                .args(["-c", &format!("command -v '{}'", bin.replace('\'', ""))])
+                .output()
+                .map(|o| !o.status.success())
+                .unwrap_or(true)
+        {
+            return serde_json::to_vec(&serde_json::json!({
+                "ok": false, "error": "BINARY_NOT_INSTALLED", "app": aname, "cmd": exec
+            }))
+            .unwrap_or_else(|_| b"{}".to_vec());
+        }
+    }
+    let log = format!("/tmp/app-{}.log", aid.replace('/', "_"));
+    let cmd = format!(
+        "export HOME=/var/lib/ai-shell XDG_RUNTIME_DIR=/run/ai-shell WAYLAND_DISPLAY=wayland-1; \
+         setsid {} >{log} 2>&1 < /dev/null &",
+        exec
+    );
+    let spawned = std::process::Command::new("su")
+        .args(["-s", "/bin/bash", "ai-shell", "-c", &cmd])
+        .spawn()
+        .is_ok();
+    serde_json::to_vec(&serde_json::json!({
+        "ok": spawned, "app": aname, "id": aid, "cmd": exec, "log": log
+    }))
+    .unwrap_or_else(|_| b"{}".to_vec())
+}
+
+/// /api/search?q=：开始菜单的搜索框。应用走 scan_apps（内存扫描 .desktop），
+/// 文件走已有的 /ai/files/query DSL（ai-workspaced 内存索引，不扫盘）。
+fn ui_search_json(q: &str) -> Vec<u8> {
+    let needle = q.trim().to_lowercase();
+    let mut apps = Vec::new();
+    if !needle.is_empty() {
+        for (id, name, icon, exec, category) in scan_apps() {
+            let hit = name.to_lowercase().contains(&needle)
+                || id.to_lowercase().contains(&needle)
+                || exec.to_lowercase().contains(&needle);
+            if hit {
+                apps.push(serde_json::json!({
+                    "id": id, "name": name, "icon": icon, "exec": exec, "category": category
+                }));
+            }
+            if apps.len() >= 12 {
+                break;
+            }
+        }
+    }
+    let mut files: Vec<serde_json::Value> = Vec::new();
+    if needle.len() >= 2 {
+        let doc = serde_json::json!({
+            "path_prefix": "/work/", "name_glob": format!("*{needle}*"), "kind": "file", "limit": 20
+        });
+        if let Some(s) = query_files(doc) {
+            if let Ok(v) = serde_json::from_slice::<serde_json::Value>(&s) {
+                for key in ["items", "results", "entries"] {
+                    if let Some(arr) = v.get(key).and_then(|x| x.as_array()) {
+                        for it in arr.iter().take(10) {
+                            files.push(it.clone());
+                        }
+                        break;
+                    }
+                }
+            }
+        }
+    }
+    serde_json::to_vec(&serde_json::json!({
+        "ok": true, "query": q, "apps": apps, "files": files
+    }))
+    .unwrap_or_else(|_| b"{}".to_vec())
+}
+
+/// POST /api/task_new：开始菜单里的「AI 对话框」提交一句话任务。
+/// 走的是同一条 /ai/tasks/new 契约（FUSE），只是从页面触发；用外部进程写，
+/// 避免 ai-fused 自己读写自己的挂载点。
+fn ui_task_new(prompt: &str) -> Vec<u8> {
+    let label = prompt.chars().take(24).collect::<String>();
+    let payload = serde_json::json!({
+        "label": if label.is_empty() { "AI_CHAT" } else { label.as_str() },
+        "prompt": prompt,
+        "kind": "browser",
+        "scopes": [],
+        "ttl_s": 900,
+    })
+    .to_string();
+    let script = format!(
+        "printf '%s' '{}' > /ai/tasks/new && sleep 0.2 && cat /ai/tasks/new",
+        payload.replace('\'', "")
+    );
+    let out = std::process::Command::new("sh").args(["-c", &script]).output();
+    match out {
+        Ok(o) if o.status.success() => {
+            let reply = String::from_utf8_lossy(&o.stdout).to_string();
+            let tid = serde_json::from_str::<serde_json::Value>(&reply)
+                .ok()
+                .and_then(|v| v.get("task_id").and_then(|x| x.as_str()).map(|s| s.to_string()))
+                .unwrap_or_default();
+            serde_json::to_vec(&serde_json::json!({
+                "ok": true, "prompt": prompt, "task_id": tid, "reply": reply.trim()
+            }))
+            .unwrap_or_else(|_| b"{}".to_vec())
+        }
+        _ => b"{\"ok\":false,\"error\":\"TASK_NEW_FAILED\"}".to_vec(),
+    }
+}
+
 fn ui_spaces_json() -> Vec<u8> {
     // 直接读 ai-browserd 落盘的 pool.json（真数据，不做二次加工）
     let p = "/var/lib/ai-host/browser/pool.json";
@@ -1581,6 +1783,56 @@ fn ui_handle(mut stream: std::net::TcpStream, token: &str) {
         return;
     }
 
+    // POST /api/task_new：开始菜单 AI 对话框提交任务（同 /ai/tasks/new 契约）
+    if path == "/api/task_new" && _method == "POST" {
+        if !authed {
+            let h = "HTTP/1.1 401 Unauthorized\r\nContent-Type: application/json\r\nContent-Length: 34\r\nConnection: close\r\n\r\n{\"error\":\"unauthorized: token required\"}";
+            let _ = stream.write_all(h.as_bytes());
+            let _ = stream.flush();
+            return;
+        }
+        let body_start = req.find("\r\n\r\n").map(|i| i + 4).unwrap_or(req.len());
+        let doc: serde_json::Value =
+            serde_json::from_str(req.get(body_start..).unwrap_or("")).unwrap_or(serde_json::json!({}));
+        let prompt = doc.get("prompt").and_then(|v| v.as_str()).unwrap_or("").to_string();
+        let resp = if prompt.trim().is_empty() {
+            b"{\"ok\":false,\"error\":\"prompt required\"}".to_vec()
+        } else {
+            ui_task_new(&prompt)
+        };
+        let head = format!(
+            "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+            resp.len()
+        );
+        let _ = stream.write_all(head.as_bytes());
+        let _ = stream.write_all(&resp);
+        let _ = stream.flush();
+        return;
+    }
+
+    // POST /api/launch：开始菜单/桌面图标启动应用（白名单 = 扫到的 .desktop，不接受任意命令）
+    if path == "/api/launch" && _method == "POST" {
+        if !authed {
+            let h = "HTTP/1.1 401 Unauthorized\r\nContent-Type: application/json\r\nContent-Length: 34\r\nConnection: close\r\n\r\n{\"error\":\"unauthorized: token required\"}";
+            let _ = stream.write_all(h.as_bytes());
+            let _ = stream.flush();
+            return;
+        }
+        let body_start = req.find("\r\n\r\n").map(|i| i + 4).unwrap_or(req.len());
+        let doc: serde_json::Value =
+            serde_json::from_str(req.get(body_start..).unwrap_or("")).unwrap_or(serde_json::json!({}));
+        let id = doc.get("id").and_then(|v| v.as_str()).unwrap_or("");
+        let resp = ui_launch(id);
+        let head = format!(
+            "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+            resp.len()
+        );
+        let _ = stream.write_all(head.as_bytes());
+        let _ = stream.write_all(&resp);
+        let _ = stream.flush();
+        return;
+    }
+
     // POST /api/ctl：任务窗的动作按钮（暂停 / 继续 / 完成 / 停止）。
     // 和写字面量 /ai/tasks/<id>/ctl 等价：同一套 task_ctl 协议，只是从页面触发。
     if path == "/api/ctl" && _method == "POST" {
@@ -1636,6 +1888,23 @@ fn ui_handle(mut stream: std::net::TcpStream, token: &str) {
     } else if path == "/api/results" {
         if authed {
             (200, "application/json", ui_results_json(query))
+        } else {
+            (401, "application/json", b"{\"error\":\"unauthorized: token required\"}".to_vec())
+        }
+    } else if path == "/api/apps" {
+        if authed {
+            (200, "application/json", ui_apps_json())
+        } else {
+            (401, "application/json", b"{\"error\":\"unauthorized: token required\"}".to_vec())
+        }
+    } else if path == "/api/search" {
+        if authed {
+            // query 是 "q=term&x=1" 这种形式，只取 q=（之前直接把整串当关键词，搜索永远空）
+            let needle = query
+                .split('&')
+                .find_map(|kv| kv.strip_prefix("q="))
+                .unwrap_or("");
+            (200, "application/json", ui_search_json(&url_decode(needle)))
         } else {
             (401, "application/json", b"{\"error\":\"unauthorized: token required\"}".to_vec())
         }

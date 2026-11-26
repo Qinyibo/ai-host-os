@@ -169,12 +169,21 @@ function toggleBoard() {
   if (!show) armIdle();
 }
 document.addEventListener('keydown', (e) => {
-  if (e.key === 's' || e.key === 'S') { toggleScreen(); wakeDesktop(); return; }
-  if (e.key === 'r' || e.key === 'R') { openDocs(); wakeDesktop(); return; }
-  // 'b' 与 Esc 都能切待机看板；Chromium 的 --app 窗口会吞掉 Escape（全屏退出语义），
-  // demo/键盘用户用 'b' 更可靠。
-  if (e.key === 'b' || e.key === 'B') { toggleBoard(); return; }
-  if (e.key === 'Escape') { toggleBoard(); return; }
+  const typing = e.target && /^(input|textarea|select)$/i.test(e.target.tagName || '');
+  // 单字母快捷键只在不在输入框里时生效，否则打字会把 's'/'r'/'b' 当成快捷键
+  if (!typing && (e.key === 's' || e.key === 'S')) { toggleScreen(); wakeDesktop(); return; }
+  if (!typing && (e.key === 'r' || e.key === 'R')) { openDocs(); wakeDesktop(); return; }
+  // 开始菜单：Super / F1 开合；打开时方向键选中、回车启动、Esc 收起
+  if (e.key === 'Meta' || e.key === 'OS' || e.key === 'F1') { e.preventDefault(); toggleStart(); return; }
+  if (!startOpen()) {
+    if (!typing && (e.key === 'b' || e.key === 'B')) { toggleBoard(); return; }
+    if (e.key === 'Escape') { toggleBoard(); return; }
+  } else {
+    if (e.key === 'Escape') { e.preventDefault(); toggleStart(false); return; }
+    if (e.key === 'ArrowDown') { e.preventDefault(); moveSel(1); return; }
+    if (e.key === 'ArrowUp') { e.preventDefault(); moveSel(-1); return; }
+    if (e.key === 'Enter') { e.preventDefault(); activateSel(); return; }
+  }
   wakeDesktop();
 });
 document.addEventListener('mousemove', wakeDesktop);
@@ -216,6 +225,213 @@ async function openDocs(show) {
   if (want) await renderDocs();
 }
 $('open-docs').addEventListener('click', (e) => { e.stopPropagation(); openDocs(); });
+
+// ---- 开始菜单 / 桌面图标：数据全部来自 /api/apps（真扫 .desktop）----
+let appList = [];
+let smSel = 0;
+let smItems = [];
+
+function startOpen() { const m = $('startmenu'); return m && !m.hidden; }
+
+async function loadApps() {
+  try { const d = await api('/api/apps'); appList = d.apps || []; } catch (e) { appList = []; }
+  renderStartApps();
+  renderDeskIcons();
+}
+
+const CATS = ['办公', '创作', '系统'];
+function renderStartApps() {
+  const box = $('sm-apps');
+  if (!box) return;
+  box.innerHTML = '';
+  for (const cat of CATS) {
+    const items = appList.filter((a) => a.category === cat);
+    if (!items.length) continue;
+    const h = document.createElement('div');
+    h.className = 'sm-cat';
+    h.textContent = cat;
+    box.appendChild(h);
+    const grid = document.createElement('div');
+    grid.className = 'sm-grid';
+    for (const a of items) {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.className = 'sm-app';
+      b.innerHTML = '<span class="sm-ico">' + esc((a.icon || a.name || '?').slice(0, 1)) + '</span>' +
+                    '<span class="sm-name">' + esc(a.name) + '</span>';
+      b.addEventListener('click', () => launchApp(a.id, a.name));
+      grid.appendChild(b);
+      smItems.push({ el: b, action: () => launchApp(a.id, a.name) });
+    }
+    box.appendChild(grid);
+  }
+}
+
+// 桌面 6 个图标：按名字/Exec 从同一个应用列表里挑，缺的显示「未安装」
+const DESK_SLOTS = [
+  { name: '文件', keys: ['文件', 'Files', 'Nautilus', 'Thunar', 'org.gnome.Nautilus'] },
+  { name: '浏览器', keys: ['浏览器', 'Chromium', 'Firefox', 'Web'] },
+  { name: 'ArtCraft', keys: ['ArtCraft', 'artcraft'] },
+  { name: '终端', keys: ['终端', 'Terminal', 'foot', 'Konsole', 'XTerm'] },
+  { name: '设置', keys: ['设置', 'Settings', '控制面板', '配置', 'configtool', 'Preferences'] },
+  { name: '快照', keys: ['快照', 'Snapshot', 'Timeshift'] },
+];
+function findApp(keys) {
+  for (const k of keys) {
+    const kl = k.toLowerCase();
+    const hit = appList.find((a) =>
+      (a.name || '').toLowerCase().includes(kl) ||
+      (a.id || '').toLowerCase().includes(kl) ||
+      (a.exec || '').toLowerCase().includes(kl));
+    if (hit) return hit;
+  }
+  return null;
+}
+function renderDeskIcons() {
+  const box = $('deskicons');
+  if (!box) return;
+  box.innerHTML = '';
+  for (const slot of DESK_SLOTS) {
+    const app = findApp(slot.keys);
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.className = 'dicon' + (app ? '' : ' missing');
+    b.innerHTML = '<span class="dicon-ico">' + esc((app && app.icon ? app.icon : slot.name).slice(0, 1)) + '</span>' +
+                  '<span class="dicon-name">' + esc(app ? app.name : slot.name + '（未安装）') + '</span>';
+    if (app) {
+      b.addEventListener('click', () => launchApp(app.id, app.name));
+      b.addEventListener('dblclick', () => launchApp(app.id, app.name));
+    } else {
+      b.disabled = true;
+    }
+    box.appendChild(b);
+  }
+}
+
+async function launchApp(id, name) {
+  if (!id) return;
+  try {
+    const r = await fetch('/api/launch', {
+      method: 'POST',
+      headers: authHeaders({'Content-Type': 'application/json'}),
+      body: JSON.stringify({id}),
+    });
+    const j = await r.json();
+    if (!j.ok) {
+      $('ai-state').textContent = '启动失败：' + (j.error || 'unknown') + (name ? '（' + name + '）' : '');
+      return;
+    }
+    toggleStart(false);
+    $('status').textContent = '已启动 ' + (j.app || name || id);
+  } catch (e) {
+    $('ai-state').textContent = '启动失败：' + e.message;
+  }
+}
+
+function toggleStart(show) {
+  const m = $('startmenu');
+  if (!m) return;
+  const want = (show === undefined) ? m.hidden : show;
+  m.hidden = !want;
+  document.body.classList.toggle('start-on', want);
+  if (want) {
+    $('sm-input').focus();
+    if (!appList.length) loadApps();
+  }
+}
+
+// 搜索：应用走 /api/search（后端扫 .desktop），文件走 /api/search 里的 workspaced 查询
+let searchSeq = 0;
+async function runSearch(q) {
+  const box = $('sm-results');
+  const seq = ++searchSeq;
+  if (!q) { box.hidden = true; box.innerHTML = ''; smItems = smItems.filter((i) => i.kind !== 'search'); return; }
+  let data = { apps: [], files: [] };
+  try { data = await api('/api/search?q=' + encodeURIComponent(q)); } catch (e) { /* 静默：搜索不可用不挡启动 */ }
+  if (seq !== searchSeq) return;
+  box.innerHTML = '';
+  box.hidden = false;
+  smItems = [];
+  const add = (title, rows, render) => {
+    if (!rows.length) return;
+    const h = document.createElement('div');
+    h.className = 'sm-cat';
+    h.textContent = title;
+    box.appendChild(h);
+    for (const r of rows) {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.className = 'sm-row';
+      b.innerHTML = render(r);
+      b.addEventListener('click', r.__act);
+      box.appendChild(b);
+      smItems.push({ el: b, action: r.__act, kind: 'search' });
+    }
+  };
+  for (const a of data.apps || []) {
+    a.__act = () => launchApp(a.id, a.name);
+  }
+  for (const f of data.files || []) {
+    f.__act = () => { $('ai-state').textContent = '文件：' + (f.path || f.name || ''); };
+  }
+  add('应用', data.apps || [], (a) => '<b>' + esc(a.name) + '</b><span class="sm-hint">' + esc(a.exec || '') + '</span>');
+  add('文件', data.files || [], (f) => '<b>' + esc(f.name || f.path || '') + '</b><span class="sm-hint">' + esc(f.path || '') + '</span>');
+  if (!smItems.length) {
+    const p = document.createElement('div');
+    p.className = 'sm-empty';
+    p.textContent = '没有匹配项';
+    box.appendChild(p);
+  }
+  smSel = 0;
+  paintSel();
+}
+
+function paintSel() {
+  smItems.forEach((it, i) => it.el.classList.toggle('sel', i === smSel));
+}
+function moveSel(d) {
+  if (!smItems.length) return;
+  smSel = (smSel + d + smItems.length) % smItems.length;
+  paintSel();
+}
+function activateSel() {
+  const it = smItems[smSel];
+  if (it) it.action();
+}
+
+$('start-btn').addEventListener('click', (e) => { e.stopPropagation(); toggleStart(); });
+$('sm-input').addEventListener('input', (e) => runSearch(e.target.value.trim()));
+$('sm-input').addEventListener('keydown', (e) => {
+  if (e.key === 'Enter') {
+    e.preventDefault();
+    if (smItems.length) activateSel();
+    else if (appList.length) launchApp(appList[0].id, appList[0].name);
+    else { $('sm-input').value = ''; runSearch(''); }
+  }
+});
+$('ai-input').addEventListener('keydown', async (e) => {
+  if (e.key !== 'Enter') return;
+  e.preventDefault();
+  const prompt = $('ai-input').value.trim();
+  if (!prompt) return;
+  $('ai-state').textContent = '提交中…';
+  try {
+    const r = await fetch('/api/task_new', {
+      method: 'POST',
+      headers: authHeaders({'Content-Type': 'application/json'}),
+      body: JSON.stringify({prompt}),
+    });
+    const j = await r.json();
+    if (!j.ok) throw new Error(j.error || 'failed');
+    $('ai-input').value = '';
+    $('ai-state').textContent = '已提交：' + (j.task_id || '') + ' · ' + prompt;
+    tick();
+  } catch (err) {
+    $('ai-state').textContent = '提交失败：' + err.message;
+  }
+});
+
+loadApps();
 
 // ---- 业务空间画面：canvas 帧流（业务 Chromium 永不出现在屏幕上）----
 const br = window.__BR__ || { port: '', token: '' };

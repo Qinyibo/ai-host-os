@@ -34,21 +34,23 @@
   </section>
 </main>
 
-<section class="launcher" id="launcher">
-  <input id="search" class="search" placeholder="搜索应用、文件、任务…" autocomplete="off">
-  <div class="tiles">
-    <button class="tile">文件</button>
-    <button class="tile">浏览器</button>
-    <button class="tile">终端</button>
-    <button class="tile">任务</button>
-    <button class="tile">设置</button>
-    <button class="tile">待机看板</button>
+<section class="deskicons" id="deskicons"></section>
+
+<section class="startmenu" id="startmenu" hidden>
+  <div class="sm-head">开始</div>
+  <input id="sm-input" class="sm-search" placeholder="搜索应用、文件…" autocomplete="off">
+  <div class="sm-results" id="sm-results" hidden></div>
+  <div class="sm-apps" id="sm-apps"></div>
+  <div class="sm-ai">
+    <div class="sm-ai-title">跟 AI 说</div>
+    <input id="ai-input" class="sm-ai-input" placeholder="例如：整理本周订单" autocomplete="off">
+    <div class="sm-ai-state" id="ai-state">最近任务：—</div>
   </div>
 </section>
 
 <footer class="bar">
   <div class="bar-left">
-    <span class="brand">交给 AI</span>
+    <button class="brand" type="button" id="start-btn">开始</button>
     <span class="entry">文件</span><span class="entry">浏览器</span><span class="entry">终端</span>
   </div>
   <div class="bar-right">
