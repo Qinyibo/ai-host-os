@@ -161,6 +161,12 @@ sleep 1
 shot 05-manual-card
 shot 06-done
 
+# ---- 屏幕上只有一个窗口：断言业务 Chromium 没上屏 ----
+log "== 断言：屏幕上只有 shell（业务 Chromium 必须在无头里）"
+VISIBLE=$($SSH 'ps -eo args | grep -E "chrome-linux/chrome|chromium-full" | grep -v grep | grep -v -- "--headless" | grep -v "cage -- " | wc -l' 2>/dev/null | tr -dc '0-9')
+KIOSK=$($SSH 'ps -eo args | grep -c "chromium-full/chrome-linux/chrome --ozone-platform=wayland"' 2>/dev/null | tr -dc '0-9')
+log "  可见业务 Chromium=$VISIBLE（必须 0），kiosk 实例=$KIOSK（应为 1）"
+
 # ---- 汇总 JSON ----
 $SSH 'NODE=/opt/node/bin/node; PORT=$(cat /run/ai-host/ui.port); TOK=$(cat /run/ai-host/ui.token); \
   curl -s -H "X-Ai-Token: $TOK" "http://127.0.0.1:$PORT/api/tasks"; echo "---"; \
@@ -172,7 +178,9 @@ python3 - "$STATE" "$JSON" "$OUT" <<'PY'
 import json, sys, pathlib, time
 state, out, shots = pathlib.Path(sys.argv[1]), pathlib.Path(sys.argv[2]), pathlib.Path(sys.argv[3])
 txt = (state / "summary.txt").read_text(errors="replace").splitlines()
-doc = {"generated_at": int(time.time()), "screenshots": sorted(p.name for p in shots.glob("*.png"))}
+doc = {"generated_at": int(time.time()), "screenshots": sorted(p.name for p in shots.glob("*.png")),
+       "visible_business_chromium": int(__import__("os").environ.get("VISIBLE","-1")),
+       "kiosk_instances": int(__import__("os").environ.get("KIOSK","-1"))}
 try: doc["summary"] = json.loads(txt[0])
 except Exception: doc["summary"] = {}
 doc["audit_state_changed"] = int(txt[2]) if len(txt) > 2 and txt[2].strip().isdigit() else None

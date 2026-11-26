@@ -89,3 +89,13 @@
 
 **风险边界**：平台判定关联看 IP、设备、行为、支付、手机号等多因素。
 我们只能把「登录态、出口、指纹」三样做扎实，**不能保证 100% 不被关联**。
+
+## 9. 4GB 内存策略（2026-11-26）
+
+- **水位阀**：guest `used > 70%` → 驱逐最久未用的**非钉住**空间（先存 storageState），
+  审计 `space.evicted{reason=watermark,used_pct}`
+- **OOM 保护**：`ai-fused`/`dsh-daemon` 的 `oom_score_adj` 为负（先不杀）；
+  `ai-browserd`/`ai-shell-kiosk` 为正（先杀）。真到 OOM 那一刻，死的是网页而不是 AI 任务
+- **屏幕规则**：屏幕上只允许桌面 shell 一个窗口；业务空间通过 CDP 帧流
+  （jpeg q60 ≈4fps）画进 shell 的 `<canvas>`，点击按缩放比转发回该空间。
+  业务 Chromium 永不映射到显示
