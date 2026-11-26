@@ -244,6 +244,33 @@ UI 元素：弹窗标题「浏览器 · 你在操作」+ 域名 + 说明「这�
 6. 待机看板只显示聚合数字，不显示任何任务内容（§4.3）。
 7. 任务窗里的链接一律不可点（文本展示）；需要打开的地址由人显式确认。
 
+### 6.1 可读性硬约束（不可回退，2026-11-26 两次返工后定）
+
+**规则**：面板里的正文（任务卡、步骤条、允许读取、保存位置、接管卡、结果正文）**任何时候都必须是实色**。
+不许用「页面级 / 容器级 opacity 压暗」表达「菜单在上面」「窗口失焦」「正在加载」这类状态。
+
+- 弹层与遮罩（`.capsule`、`.ambient`、`.screen`）在 `[hidden]` 时必须**真的** `display:none !important`——
+  它们的 `display:flex/block` 会压掉 UA 的 `[hidden]` 规则，剩下的就是一层盖住正文的半透明纱。
+  这就是 2026-11-26 三张交付图「正文发白、底栏和桌面图标正常」的直接原因（`.capsule` 用
+  `rgba(255,255,255,.92)` 铺满 8px inset，z 序又比 `.desk` 高）。
+- 「菜单打开」只允许用**非压暗**的方式提示：底栏 `border-top-color: var(--accent)` 这类细线强调。
+- 状态提示用文字/边框/颜色，不用遮罩；淡入动画必须在截图前结束（不许停在 `forwards` 的中间帧）。
+
+**由断言保证（回归测试就是验收脚本）**：`bash tools/qemu-ci/demo-flow.sh` 在 03/04/06 三幕拍图前跑
+`tools/qemu-ci/readability-check.js`，硬判：
+
+| 断言 | 判据 |
+| --- | --- |
+| 关键文字自身实色 | `getComputedStyle(el).opacity === "1"`（**字符串比较**），`filter === "none"`、`mix-blend-mode === "normal"` |
+| 关键文字没被盖住 | 在文字中心点 `document.elementFromPoint()` 必须命中它自己（不是某个 `[hidden]` 失灵的弹层） |
+| 祖先链不压暗 | `.desk` 到 `html` 的 opacity 乘积 ≥ 0.99 |
+| 没有停住的动画 | 面板区（`.panel/.desk/#tasks/#docs`）不得有未结束动画 |
+| 胶囊遮罩 | 展开态 `#capsule` 的 computed `display === "none"`，采样点命中数 = 0 |
+| 对比度 | 主色文字 ≥ 4.5，次要文字 ≥ 3.0 |
+
+另有两张放大图随交付图一起产出（`make-text-crops.py` → `docs/evidence/demo-flow/03-scope-text.png`、
+`06-result-text.png`），用于「人眼一眼能读」的复核——判据通过但图上看不清，同样算没完成。
+
 ---
 
 ## 7. 无障碍与键盘
