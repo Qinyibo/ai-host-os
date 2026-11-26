@@ -21,7 +21,8 @@ SHIFTED = {
     "#": "3", "%": "5", "^": "6", "~": "grave_accent",
 }
 # 具名键：整串匹配时只发一次（Esc 用来切 shell 的待机看板）
-NAMED = {"esc": "esc", "escape": "esc", "tab": "tab", "enter": "ret", "space": "spc"}
+NAMED = {"esc": "esc", "escape": "esc", "tab": "tab", "enter": "ret", "space": "spc",
+         "backspace": "backspace", "bsp": "backspace", "shift": "shift", "ctrl": "ctrl"}
 
 
 def codes_for(ch: str):

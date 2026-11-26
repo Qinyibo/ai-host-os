@@ -2,6 +2,19 @@
 
 实测结果，不是计划。每条都能用 `out/<run-id>/` 里的原件复核。
 
+## 系统级中文输入（Q3b）已闭环（2026-11-26 22:15）
+
+| 项 | 值 |
+| --- | --- |
+| 命令 | `IME_SSH_PORT=2239 IME_SWITCH=pinyin bash tools/qemu-ci/ime-im-debug.sh` |
+| run-id | `ime-im-20261126-221407` |
+| 结果 | 输入框先出现组成态 `ni hao`，按 `1` 选候选 → `你好`（CJK 2 字），空格后 `你好 ` |
+| 证据 | `docs/evidence/ime-zh.png`（你好）、`docs/evidence/ime-zh-preedit.png`（`ni hao` 组成态）、`out/ime-im-20261126-221407/` |
+| 关键计数 | fcitx5 侧 `commit_string=2` / `set_preedit_string=6`；Chromium 侧 `get_text_input=1`、`zwp_text_input_v3=45` |
+| IM 激活 | fcitx5 收到 `zwp_input_method_v2.activate()` + `grab_keyboard` + `keymap`（链路从未断） |
+| 两个真实原因 | ① kiosk 启动参数缺 `--enable-features=WaylandTextInputV3`；② 上下文当前输入法是 `keyboard-us`，需 `fcitx5-remote -s pinyin` |
+| 遗留 | 候选面板未上屏（`zwp_input_popup_surface_v2` 已建，截图不可见）；面板输入框焦点是前端 bug |
+
 ## 当前状态：Phase 2 六幕全绿（2026-11-26 20:51）
 
 | 项 | 值 |

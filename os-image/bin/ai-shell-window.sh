@@ -18,7 +18,7 @@ for d in "$XDG_RUNTIME_DIR"/wayland-*; do [ -S "$d" ] && export WAYLAND_DISPLAY=
 
 exec /opt/chromium-full/chrome-linux/chrome \
   --ozone-platform=wayland --disable-gpu \
-  --enable-wayland-ime \
+  --enable-wayland-ime --enable-features=WaylandTextInputV3 \
   --app="http://127.0.0.1:${PORT}/?desktop=1&layer=1" \
   --user-data-dir=/var/lib/ai-shell/kiosk \
   --remote-debugging-port=9333 \

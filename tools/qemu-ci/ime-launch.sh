@@ -14,6 +14,7 @@ sleep 1
 : > /tmp/wd.log
 WAYLAND_DEBUG=1 setsid /opt/chromium-full/chrome-linux/chrome \
   --ozone-platform=wayland --disable-gpu --enable-wayland-ime \
+  --enable-features=WaylandTextInputV3 \
   --app=file:///tmp/ime.html \
   --user-data-dir="/var/lib/ai-shell/prof-wl-$PORT" \
   --remote-debugging-port="$PORT" \
