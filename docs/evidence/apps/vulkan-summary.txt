@@ -1,0 +1,1 @@
+[17:01:41] ② vulkan（lavapipe 必须出现）ssh_run ls /usr/share/vulkan/icd.d/ 2>/dev/null; echo ---; vulkaninfo --summary 2>&1 | head -60

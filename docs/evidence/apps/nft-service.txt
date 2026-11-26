@@ -1,0 +1,2 @@
+enabled=enabled active=active
+Nov 26 17:01:29 ai-host-ci ai-firewall[263]: ruleset applied (policy drop 链数=3)

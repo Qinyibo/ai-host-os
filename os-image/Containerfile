@@ -21,6 +21,12 @@ COPY systemd/logind.conf.d/ /etc/systemd/logind.conf.d/
 COPY systemd/journald.conf.d/ /etc/systemd/journald.conf.d/
 COPY systemd/network/ /etc/systemd/network/
 
+# 主机防火墙（nftables）：规则集 + 应用脚本（默认 drop；失败只写 journal，不阻塞开机）
+COPY nft/ /etc/ai-host/nft/
+COPY ai-firewall.sh /usr/local/lib/ai-host/ai-firewall.sh
+# 桌面菜单里的「终端」条目（foot 自带的 org.codeberg.dnkl.foot.desktop 名字是 "Foot"）
+COPY apps/ /usr/share/applications/
+
 # ai-fused（Rust 编译产物，由 build-image.sh 打进 artifacts.tar；没有则为空包）
 COPY artifacts.tar /tmp/artifacts.tar
 
@@ -102,6 +108,9 @@ RUN set -eux; \
            /etc/systemd/system/multi-user.target.wants/ai-shell-kiosk.service; \
     ln -sf /etc/systemd/system/ai-boot-health.service \
            /etc/systemd/system/multi-user.target.wants/ai-boot-health.service; \
+    chmod 0755 /usr/local/lib/ai-host/ai-firewall.sh; \
+    ln -sf /etc/systemd/system/ai-remote-nft.service \
+           /etc/systemd/system/multi-user.target.wants/ai-remote-nft.service; \
     ln -sf /etc/systemd/system/ai-data.service \
            /etc/systemd/system/multi-user.target.wants/ai-data.service; \
     ln -sf /opt/dsh/node_modules/.bin/dsh /usr/local/bin/dsh; \

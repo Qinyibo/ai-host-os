@@ -1,0 +1,137 @@
+               total        used        free      shared  buff/cache   available
+Mem:            3910         685        2749          45         730        3224
+Swap:           3909           0        3909
+---
+12528 /sbin/init
+    0 [kthreadd]
+    0 [pool_workqueue_release]
+    0 [kworker/R-rcu_g]
+    0 [kworker/R-rcu_p]
+    0 [kworker/R-slub_]
+    0 [kworker/R-netns]
+    0 [kworker/0:0-events]
+    0 [kworker/0:0H-events_highpri]
+    0 [kworker/0:1-cgroup_destroy]
+    0 [kworker/u4:0-events_unbound]
+    0 [kworker/R-mm_pe]
+    0 [rcu_tasks_kthread]
+    0 [rcu_tasks_rude_kthread]
+    0 [rcu_tasks_trace_kthread]
+    0 [ksoftirqd/0]
+    0 [rcu_preempt]
+    0 [migration/0]
+    0 [idle_inject/0]
+    0 [cpuhp/0]
+    0 [cpuhp/1]
+    0 [idle_inject/1]
+    0 [migration/1]
+    0 [ksoftirqd/1]
+    0 [kworker/1:0-cgroup_destroy]
+    0 [kworker/1:0H-events_highpri]
+    0 [kdevtmpfs]
+    0 [kworker/R-inet_]
+    0 [kworker/u4:1-events_unbound]
+    0 [kauditd]
+    0 [khungtaskd]
+    0 [oom_reaper]
+    0 [kworker/R-write]
+    0 [kcompactd0]
+    0 [ksmd]
+    0 [kworker/u4:2-events_power_efficient]
+    0 [khugepaged]
+    0 [kworker/R-kinte]
+    0 [kworker/R-kbloc]
+    0 [kworker/R-blkcg]
+    0 [irq/9-acpi]
+    0 [kworker/1:1-events]
+    0 [kworker/R-tpm_d]
+    0 [kworker/R-ata_s]
+    0 [kworker/R-md]
+    0 [kworker/R-md_bi]
+    0 [kworker/R-edac-]
+    0 [kworker/R-devfr]
+    0 [watchdogd]
+    0 [kworker/1:1H-kblockd]
+    0 [kswapd0]
+    0 [ecryptfs-kthread]
+    0 [kworker/R-kthro]
+    0 [kworker/R-acpi_]
+    0 [kworker/R-mld]
+    0 [kworker/R-ipv6_]
+    0 [kworker/R-kstrp]
+    0 [kworker/u5:0]
+    0 [kworker/R-charg]
+    0 [kworker/0:1H-kblockd]
+    0 [scsi_eh_0]
+    0 [kworker/R-scsi_]
+    0 [scsi_eh_1]
+    0 [kworker/R-scsi_]
+    0 [scsi_eh_2]
+    0 [kworker/R-scsi_]
+    0 [scsi_eh_3]
+    0 [kworker/R-scsi_]
+    0 [scsi_eh_4]
+    0 [kworker/R-scsi_]
+    0 [scsi_eh_5]
+    0 [kworker/R-scsi_]
+    0 [kworker/u4:3-flush-253:0]
+    0 [kworker/u4:4-flush-253:0]
+    0 [kworker/u4:5-events_unbound]
+    0 [kworker/u4:6-events_unbound]
+    0 [kworker/u4:7-events_unbound]
+    0 [hwrng]
+    0 [kworker/0:2-events]
+    0 [kworker/1:2-rcu_gp]
+    0 [jbd2/vda2-8]
+    0 [kworker/R-ext4-]
+    0 [psimon]
+ 8960 /usr/lib/systemd/systemd-journald
+    0 [kworker/1:3-cgwb_release]
+    0 [kworker/0:3-events]
+ 6784 /usr/lib/systemd/systemd-udevd
+    0 [psimon]
+ 9344 /usr/lib/systemd/systemd-networkd
+    0 [kworker/R-crypt]
+ 8576 /usr/lib/systemd/systemd-logind
+ 4480 @dbus-daemon --system --address=systemd: --nofork --nopidfile --systemd-activation --syslog-only
+ 1792 seatd -g video
+ 3456 /usr/local/bin/ai-fused /ai
+ 7936 sshd: /usr/sbin/sshd -D [listener] 0 of 10-100 startups
+ 3840 /bin/login -f --
+ 1792 /sbin/agetty -o -p -- \u --keep-baud 115200,57600,38400,9600 - vt220
+66132 /opt/node/bin/node /usr/local/lib/ai-host/browser-pool/ai-browserd.mjs
+24488 sway -c /var/lib/ai-shell/.config/sway/config
+ 5632 swaybg -o * -c #f5f3ea
+10624 /usr/lib/systemd/systemd --user
+ 3104 (sd-pam)
+ 1664 sh -c /usr/local/lib/ai-host/ai-shell-window.sh
+215732 /opt/chromium-full/chrome-linux/chrome --ozone-platform=wayland --disable-gpu --app=http://127.0.0.1:44149/?desktop=1 --user-data-dir=/var/lib/ai-shell/kiosk --no-first-run --no-default-browser-check --disable-session-crashed-bubble --hide-scrollbars --disable-infobars --disable-component-update --disable-background-networking --noerrdialogs --disable-features=Translate,MediaRouter
+    0 [psimon]
+ 3840 -bash
+ 3456 /opt/chromium-full/chrome-linux/chrome_crashpad_handler --monitor-self --monitor-self-annotation=ptype=crashpad-handler --database=/var/lib/ai-shell/.config/chromium/Crash Reports --annotation=lsb-release=Ubuntu 24.04 LTS --annotation=plat=Linux --annotation=prod=Chrome_Linux --annotation=ver=131.0.6778.33 --initial-client-fd=5 --shared-client-connection
+ 3200 /opt/chromium-full/chrome-linux/chrome_crashpad_handler --no-periodic-tasks --monitor-self-annotation=ptype=crashpad-handler --database=/var/lib/ai-shell/.config/chromium/Crash Reports --annotation=lsb-release=Ubuntu 24.04 LTS --annotation=plat=Linux --annotation=prod=Chrome_Linux --annotation=ver=131.0.6778.33 --initial-client-fd=4 --shared-client-connection
+58112 /opt/chromium-full/chrome-linux/chrome --type=zygote --no-zygote-sandbox --string-annotations --crashpad-handler-pid=436 --enable-crash-reporter=, --noerrdialogs --user-data-dir=/var/lib/ai-shell/kiosk --change-stack-guard-on-fork=enable
+58496 /opt/chromium-full/chrome-linux/chrome --type=zygote --string-annotations --crashpad-handler-pid=436 --enable-crash-reporter=, --noerrdialogs --user-data-dir=/var/lib/ai-shell/kiosk --change-stack-guard-on-fork=enable
+16392 /opt/chromium-full/chrome-linux/chrome --type=zygote --string-annotations --crashpad-handler-pid=436 --enable-crash-reporter=, --noerrdialogs --user-data-dir=/var/lib/ai-shell/kiosk --change-stack-guard-on-fork=enable
+115456 /opt/chromium-full/chrome-linux/chrome --type=gpu-process --ozone-platform=wayland --string-annotations --crashpad-handler-pid=436 --enable-crash-reporter=, --noerrdialogs --user-data-dir=/var/lib/ai-shell/kiosk --change-stack-guard-on-fork=enable --gpu-preferences=UAAAAAAAAAAgAAAEAAAAAAAAAAAAAAAAAABgAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAABAAAAAAAAAAEAAAAAAAAAAIAAAAAAAAAAgAAAAAAAAA --use-gl=angle --use-angle=swiftshader-webgl --shared-files --metrics-shmem-handle=4,i,11941185222811845136,11533322202886668387,262144 --field-trial-handle=3,i,11918939508884496935,14073363121671222970,262144 --disable-features=EyeDropper,MediaRouter,Translate --variations-seed-version
+101660 /opt/chromium-full/chrome-linux/chrome --type=utility --utility-sub-type=network.mojom.NetworkService --lang=en-US --service-sandbox-type=network --string-annotations --crashpad-handler-pid=436 --enable-crash-reporter=, --noerrdialogs --user-data-dir=/var/lib/ai-shell/kiosk --change-stack-guard-on-fork=enable --shared-files=network_parent_dirs_pipe:100,v8_context_snapshot_data:101 --metrics-shmem-handle=4,i,1817882131092192413,4388248847841169496,524288 --field-trial-handle=3,i,11918939508884496935,14073363121671222970,262144 --disable-features=EyeDropper,MediaRouter,Translate --variations-seed-version
+18712 /opt/chromium-full/chrome-linux/chrome --type=broker
+50568 /opt/chromium-full/chrome-linux/chrome --type=utility --utility-sub-type=storage.mojom.StorageService --lang=en-US --service-sandbox-type=utility --string-annotations --crashpad-handler-pid=436 --enable-crash-reporter=, --noerrdialogs --user-data-dir=/var/lib/ai-shell/kiosk --change-stack-guard-on-fork=enable --shared-files=v8_context_snapshot_data:100 --metrics-shmem-handle=4,i,5520505689240016619,9501340990128489795,524288 --field-trial-handle=3,i,11918939508884496935,14073363121671222970,262144 --disable-features=EyeDropper,MediaRouter,Translate --variations-seed-version
+66216 /opt/chromium-full/chrome-linux/chrome --type=renderer --string-annotations --crashpad-handler-pid=436 --enable-crash-reporter=, --noerrdialogs --user-data-dir=/var/lib/ai-shell/kiosk --change-stack-guard-on-fork=enable --ozone-platform=wayland --disable-gpu-compositing --lang=en-US --num-raster-threads=1 --renderer-client-id=6 --time-ticks-at-unix-epoch=-1795683687931583 --launch-time-ticks=2820611 --shared-files=v8_context_snapshot_data:100 --metrics-shmem-handle=4,i,12263730940740177774,2704694233525406794,2097152 --field-trial-handle=3,i,11918939508884496935,14073363121671222970,262144 --disable-features=EyeDropper,MediaRouter,Translate --variations-seed-version
+126788 /opt/chromium-full/chrome-linux/chrome --type=renderer --string-annotations --crashpad-handler-pid=436 --enable-crash-reporter=, --noerrdialogs --user-data-dir=/var/lib/ai-shell/kiosk --change-stack-guard-on-fork=enable --ozone-platform=wayland --disable-gpu-compositing --lang=en-US --num-raster-threads=1 --renderer-client-id=5 --time-ticks-at-unix-epoch=-1795683687931583 --launch-time-ticks=2822232 --shared-files=v8_context_snapshot_data:100 --metrics-shmem-handle=4,i,5889455283224189115,11268384149407184502,2097152 --field-trial-handle=3,i,11918939508884496935,14073363121671222970,262144 --disable-features=EyeDropper,MediaRouter,Translate --variations-seed-version
+79652 /opt/chromium/chrome-linux/headless_shell --remote-debugging-port=9334 --user-data-dir=/var/lib/ai-host/browser/profile --disable-gpu --disable-dev-shm-usage --disable-background-networking --disable-blink-features=AutomationControlled --disable-background-timer-throttling --disable-renderer-backgrounding --disable-backgrounding-occluded-windows --user-agent=Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.6778.33 Safari/537.36 --headless about:blank
+36224 /opt/chromium/chrome-linux/headless_shell --type=zygote --no-zygote-sandbox --headless
+36608 /opt/chromium/chrome-linux/headless_shell --type=zygote --headless
+10552 /opt/chromium/chrome-linux/headless_shell --type=zygote --headless
+93568 /opt/chromium/chrome-linux/headless_shell --type=gpu-process --disable-dev-shm-usage --headless --ozone-platform=headless --use-angle=swiftshader-webgl --gpu-preferences=UAAAAAAAAAAgAAAEAAAAAAAAAAAAAAAAAABgAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAABAAAAAAAAAAEAAAAAAAAAAIAAAAAAAAAAgAAAAAAAAA --use-gl=angle --use-angle=swiftshader-webgl --shared-files --field-trial-handle=3,i,2048280635247968002,1210225262156241372,262144 --disable-features=PaintHolding --variations-seed-version
+54272 /opt/chromium/chrome-linux/headless_shell --type=utility --utility-sub-type=network.mojom.NetworkService --lang=en-US@posix --service-sandbox-type=none --disable-dev-shm-usage --use-angle=swiftshader-webgl --use-gl=angle --headless=old --shared-files=v8_context_snapshot_data:100 --field-trial-handle=3,i,2048280635247968002,1210225262156241372,262144 --disable-features=PaintHolding --variations-seed-version
+65504 /opt/chromium/chrome-linux/headless_shell --type=renderer --headless=old --disable-dev-shm-usage --disable-background-timer-throttling --remote-debugging-port=9334 --allow-pre-commit-input --ozone-platform=headless --disable-gpu-compositing --disable-blink-features=AutomationControlled --lang=en-US@posix --num-raster-threads=1 --renderer-client-id=4 --time-ticks-at-unix-epoch=-1795683687931584 --launch-time-ticks=7535570 --shared-files=v8_context_snapshot_data:100 --field-trial-handle=3,i,2048280635247968002,1210225262156241372,262144 --disab
+    0 [su] <defunct>
+10624 /usr/lib/systemd/systemd --user
+ 3020 (sd-pam)
+36108 pcmanfm
+86940 mpv --no-audio --vo=wlshm --loop-file=inf /tmp/sample.mp4
+    0 [su] <defunct>
+158768 artcraft-launcher
+ 7924 sshd: root@notty
+ 3840 ps -eo rss=,args=

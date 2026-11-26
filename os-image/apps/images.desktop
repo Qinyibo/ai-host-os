@@ -1,0 +1,18 @@
+[Desktop Entry]
+Type=Application
+Version=1.0
+Name=Image Viewer
+Name[zh_CN]=图片查看器
+GenericName=Image Viewer
+GenericName[zh_CN]=图片查看器
+Comment=View images (imv)
+Comment[zh_CN]=用 imv 查看图片
+# imv 自带的两个 .desktop 都是 NoDisplay=true（发行版把它做成文件管理器右键专用），
+# 所以开始菜单里要显式给一个入口。真实二进制在 /usr/libexec/imv/imv（imv-wayland 是包装脚本）。
+Exec=/usr/libexec/imv/imv
+Icon=multimedia-photo-viewer
+Terminal=false
+StartupNotify=true
+Categories=Graphics;2DGraphics;Viewer;
+MimeType=image/png;image/jpeg;image/gif;image/bmp;image/webp;image/tiff;
+Keywords=image;photo;picture;viewer;图片;

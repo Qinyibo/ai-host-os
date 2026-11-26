@@ -1,0 +1,20 @@
+[Unit]
+Description=AI Host OS 主机防火墙（nftables：默认 drop，放行 LAN 22/8080）
+Documentation=file:///etc/ai-host/nft/firewall.nft
+# 早于网络起来，避免「网先通、规则后到」的窗口。
+# 脚本本身永远 exit 0（失败只写 journal），所以既不会卡住 network-pre.target，
+# 也不会卡住 multi-user.target —— 满足「防火墙失败不阻塞开机」。
+DefaultDependencies=no
+After=systemd-modules-load.service
+Before=network-pre.target
+Wants=network-pre.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/local/lib/ai-host/ai-firewall.sh
+ExecStop=-/usr/sbin/nft flush ruleset
+TimeoutStartSec=20
+
+[Install]
+WantedBy=multi-user.target

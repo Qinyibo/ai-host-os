@@ -38,7 +38,7 @@ if [ -n "${ROLLBACK_DRILL:-}" ] && [ "${DISK_IMG##*/}" = "ai-host-os-ci.img" ]; 
 fi
 
 AI_FUSED_BIN="${AI_FUSED_BIN:-$WORK/artifacts/rust-target/release/ai-fused}"
-PROVISION_VER="${PROVISION_VER:-10}"
+PROVISION_VER="${PROVISION_VER:-11}"
 
 # ---- 内容哈希缓存：输入没变就直接复用镜像，不重跑 debootstrap/podman ----
 image_inputs_hash() {
@@ -77,7 +77,7 @@ EXPORT_TAR="$WORK/build/rootfs-export.tar"
 # 两级缓存：
 #   $BASE_TAR   debootstrap 出来的纯 minbase（联网一次）
 #   $PROV_TAR   装好内核 / systemd-boot / zram 配置后的成品 rootfs
-PROVISION_VER="${PROVISION_VER:-10}"
+PROVISION_VER="${PROVISION_VER:-11}"
 BASE_TAR="$CACHE/rootfs-${SUITE}-minbase.tar"
 PROV_TAR="$CACHE/rootfs-${SUITE}-provisioned-v${PROVISION_VER}.tar"
 
@@ -131,6 +131,34 @@ else
   mount -t proc proc "$CHROOT/proc"
   mount -t sysfs sys "$CHROOT/sys"
 
+  # 上游 deb / 静态二进制：GitHub release 直连在本机被断流（16:24 实测 0 字节 + curl 56），
+  # 走 gh-proxy 镜像；已有缓存就不重复下载（sha 记在 apps/SHA256SUMS）。
+  APPS_CACHE="${APPS_CACHE:-$CACHE/apps}"
+  mkdir -p "$APPS_CACHE"
+  GH_PROXY="${GH_PROXY:-https://gh-proxy.com/}"
+  fetch_asset() { # fetch_asset <url> <out>
+    local url="$1" out="$2" i
+    [ -s "$out" ] && return 0
+    for i in 1 2 3; do
+      if curl -fSL --retry 2 --retry-delay 2 --connect-timeout 20 --max-time 600 \
+           -o "$out.part" "$GH_PROXY$url" && [ -s "$out.part" ]; then
+        mv "$out.part" "$out"; return 0
+      fi
+      log "下载失败（第 $i 次）: $url"
+    done
+    return 1
+  }
+  fetch_asset \
+    "https://github.com/storytold/craft-launcher/releases/download/v0.20.3/artcraft-launcher-0.20.3-linux-x86_64.deb" \
+    "$APPS_CACHE/artcraft-launcher-0.20.3-linux-x86_64.deb" || log "警告：artcraft launcher 下载失败，镜像里不会有"
+  fetch_asset \
+    "https://github.com/ouch-org/ouch/releases/download/0.8.3/ouch-x86_64-unknown-linux-gnu.tar.gz" \
+    "$APPS_CACHE/ouch-x86_64-unknown-linux-gnu.tar.gz" || log "警告：ouch 下载失败"
+  [ -s "$APPS_CACHE/artcraft-launcher-0.20.3-linux-x86_64.deb" ] && \
+    cp -f "$APPS_CACHE/artcraft-launcher-0.20.3-linux-x86_64.deb" "$CHROOT/tmp/artcraft-launcher.deb"
+  [ -s "$APPS_CACHE/ouch-x86_64-unknown-linux-gnu.tar.gz" ] && \
+    cp -f "$APPS_CACHE/ouch-x86_64-unknown-linux-gnu.tar.gz" "$CHROOT/tmp/ouch.tar.gz"
+
   # 不装 linux-image-generic 元包：它会拉 linux-firmware（475MB），本机镜像源下载极慢。
   # CI 镜像只要内核 + 模块；真机镜像再开 FIRMWARE=1。
   WITH_FIRMWARE="${FIRMWARE:-0}"
@@ -169,6 +197,31 @@ else
       libpango-1.0-0 libcairo2 libglib2.0-0 libdbus-1-3 libexpat1 \
       libfontconfig1 fonts-liberation \
       >>/tmp/chroot-apt.log 2>&1 || { tail -20 /tmp/chroot-apt.log; exit 1; }
+    # 基础应用（2026-11-26 一轮装齐，别分多次重建）：
+    #   foot 终端 / pcmanfm 文件 / mpv 视频 / imv 图片 / xarchiver 压缩 / nftables 防火墙
+    #   mesa-vulkan-drivers 带 lavapipe（LLVM 软件 Vulkan）：ArtCraft 那批 wgpu 必需，
+    #   否则 guest 里就是 `vkCreateInstance: Found no drivers!`；vulkan-tools 供 vulkaninfo 验收。
+    apt-get install -y --no-install-recommends \
+      foot pcmanfm mpv imv xarchiver nftables \
+      mesa-vulkan-drivers libvulkan1 vulkan-tools \
+      >>/tmp/chroot-apt.log 2>&1 || { tail -20 /tmp/chroot-apt.log; exit 1; }
+    # ouch：Rust 全格式压缩 CLI（发行版没有这个包，用上游静态 musl/gnu 产物装到 /usr/local/bin）
+    if [ -s /tmp/ouch.tar.gz ]; then
+      rm -rf /tmp/ouch && mkdir -p /tmp/ouch
+      tar -xzf /tmp/ouch.tar.gz -C /tmp/ouch
+      install -m 0755 "$(find /tmp/ouch -type f -name ouch | head -1)" /usr/local/bin/ouch
+      rm -rf /tmp/ouch /tmp/ouch.tar.gz
+    else
+      echo "WARNING: 没有 ouch 包，CLI 压缩缺失" >>/tmp/chroot-apt.log
+    fi
+    # ArtCraft launcher（官方 deb，只装启动器；17 个应用由用户在 launcher 里按需下载）
+    if [ -s /tmp/artcraft-launcher.deb ]; then
+      apt-get install -y --no-install-recommends /tmp/artcraft-launcher.deb \
+        >>/tmp/chroot-apt.log 2>&1 || { echo "artcraft launcher install failed" >>/tmp/chroot-apt.log; tail -20 /tmp/chroot-apt.log; exit 1; }
+      rm -f /tmp/artcraft-launcher.deb
+    else
+      echo "WARNING: 没有 artcraft launcher deb，跳过" >>/tmp/chroot-apt.log
+    fi
     # 只从 modules-extra 里取 zram，不要那 114MB 的老机外设模块（省磁盘，也少一点内核内存）
     cd /tmp && apt-get download "$EXTRAPKG" >>/tmp/chroot-apt.log 2>&1 || echo "download extra failed, zram may be missing" >>/tmp/chroot-apt.log
     KVER=$(ls /lib/modules | sort -V | tail -1)
@@ -222,6 +275,9 @@ ln "$BASE_TAR" "$CTX/rootfs-base.tar"
 cp "$REPO/os-image/Containerfile" "$CTX/Containerfile"
 cp -r "$REPO/os-image/sysctl.d" "$CTX/sysctl.d"
 cp -r "$REPO/os-image/systemd" "$CTX/systemd"
+cp -r "$REPO/os-image/nft" "$CTX/nft"
+cp -r "$REPO/os-image/apps" "$CTX/apps"
+cp "$REPO/os-image/bin/ai-firewall.sh" "$CTX/ai-firewall.sh"
 cp -r "$QCI/guest" "$CTX/guest"
 cp -r "$REPO/services/dsh-plugins/plugin-fuse-os" "$CTX/plugin-fuse-os"
 cp -r "$REPO/services/dsh-plugins/dsh-daemon" "$CTX/dsh-daemon"
@@ -349,6 +405,10 @@ tar -xpf "$EXPORT_TAR" -C "$MR"
 # ---- DEMO 变体：给用户一个能亲手敲命令的镜像 ----
 if [ "$DEMO" = "1" ]; then
   log "DEMO 变体：启用 tty1 getty + root 免密自动登录 + 演示横幅"
+  # 0) 时区：镜像默认是 UTC，桌面时钟会差 8 小时（回归过一次），demo 直接落本地时区
+  rm -f "$MR/etc/localtime"
+  cp -f "$MR/usr/share/zoneinfo/Asia/Shanghai" "$MR/etc/localtime" 2>/dev/null || true
+  echo "Asia/Shanghai" >"$MR/etc/timezone"
   # 1) 撤掉 CI 镜像里对 tty1 的屏蔽
   rm -f "$MR/etc/systemd/system/getty@tty1.service"
   mkdir -p "$MR/etc/systemd/system/getty@tty1.service.d"

@@ -1,0 +1,29 @@
+table inet filter {
+	chain input {
+		type filter hook input priority filter; policy drop;
+		iifname "lo" accept comment "loopback: kiosk/ai-fused/workspaced"
+		ct state established,related accept
+		ct state invalid drop
+		ip saddr { 10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16 } tcp dport { 22, 8080 } accept
+		udp sport 67 udp dport 68 accept
+		ip protocol icmp accept
+		ip6 nexthdr ipv6-icmp accept
+	}
+
+	chain forward {
+		type filter hook forward priority filter; policy drop;
+	}
+
+	chain output {
+		type filter hook output priority filter; policy drop;
+		oifname "lo" accept
+		ct state established,related accept
+		udp dport 53 accept comment "DNS"
+		tcp dport { 80, 443 } accept comment "HTTP/HTTPS: ArtCraft 下载"
+		udp dport 123 accept comment "NTP"
+		tcp dport 67 accept
+		udp dport 67 accept
+		ip protocol icmp accept
+		ip6 nexthdr ipv6-icmp accept
+	}
+}

@@ -1,0 +1,8 @@
+Startup finished in 1.364s (kernel) + 862ms (userspace) = 2.227s 
+graphical.target reached after 825ms in userspace.
+329ms dev-vda2.device
+328ms systemd-udev-settle.service
+230ms ldconfig.service
+102ms systemd-zram-setup@zram0.service
+ 87ms systemd-tmpfiles-setup.service
+ 80ms ai-remote-nft.service

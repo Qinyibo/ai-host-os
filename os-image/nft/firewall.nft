@@ -1,0 +1,62 @@
+#!/usr/sbin/nft -f
+# AI Host OS — 主机防火墙（nftables）
+#
+# 口径（Chief 2026-11-26 定）：
+#   table inet filter，policy drop；
+#   入站放行：lo、ct established/related、仅私有网段（192.168/16、10/8、172.16/12）
+#             的 tcp 22（ssh）与 tcp 8080（远程控制台）；
+#   出站放行：established/related、DNS 53、HTTP/HTTPS 80/443（ArtCraft 下载要用）、NTP 123。
+#
+# 三处「为了不把自己锁死」的显式放行，都有功能理由，不是放宽：
+#   1) DHCP（udp 67/68）—— 镜像网络走 DHCP（os-image/systemd/network/20-wired.network），
+#      不放行就拿不到地址，等于断网。
+#   2) ICMP / ICMPv6（含 RA、邻居发现）—— 诊断与 IPv6 邻居发现，放行的是链路本地控制报文。
+#   3) lo 上的全部流量 —— kiosk / ai-fused / workspaced 全部走 127.0.0.1。
+#
+# 注意：QEMU user-net 的 hostfwd 到 guest 22 时，源地址显示为 10.0.2.2，落在 10/8 内，
+# 所以本机 demo/CI 的 ssh 不会因这条策略断掉（这也是选「私有网段」而非「管理网卡」的原因）。
+
+flush ruleset
+
+table inet filter {
+	chain input {
+		type filter hook input priority filter; policy drop;
+
+		iifname "lo" accept comment "loopback: kiosk/ai-fused/workspaced"
+
+		ct state established,related accept
+		ct state invalid drop
+
+		# 仅私有网段可以进来 ssh / 远程控制台
+		ip saddr { 192.168.0.0/16, 10.0.0.0/8, 172.16.0.0/12 } tcp dport { 22, 8080 } accept
+
+		# DHCP 客户端回包
+		udp sport 67 udp dport 68 accept
+
+		ip protocol icmp accept
+		ip6 nexthdr ipv6-icmp accept
+	}
+
+	chain forward {
+		type filter hook forward priority filter; policy drop;
+	}
+
+	chain output {
+		type filter hook output priority filter; policy drop;
+
+		oifname "lo" accept
+
+		ct state established,related accept
+
+		udp dport 53 accept comment "DNS"
+		tcp dport { 80, 443 } accept comment "HTTP/HTTPS: ArtCraft 下载"
+		udp dport 123 accept comment "NTP"
+
+		# DHCP 请求
+		tcp dport 67 accept
+		udp dport 67 accept
+
+		ip protocol icmp accept
+		ip6 nexthdr ipv6-icmp accept
+	}
+}

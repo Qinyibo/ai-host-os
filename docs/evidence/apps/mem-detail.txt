@@ -1,0 +1,7 @@
+pcmanfm RSS合计=0MB
+mpv RSS合计=0MB
+artcraft RSS合计=0MB
+---
+               total        used        free      shared  buff/cache   available
+Mem:            3910         647        2792          44         724        3262
+Swap:           3909           0        3909

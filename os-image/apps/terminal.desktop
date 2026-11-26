@@ -1,0 +1,16 @@
+[Desktop Entry]
+Type=Application
+Version=1.0
+Name=Terminal
+Name[zh_CN]=终端
+GenericName=Terminal
+GenericName[zh_CN]=终端
+Comment=Command line terminal
+Comment[zh_CN]=命令行终端
+Exec=foot
+TryExec=foot
+Icon=foot
+Terminal=false
+StartupNotify=true
+Categories=System;TerminalEmulator;
+Keywords=shell;prompt;command;terminal;console;cmd;
