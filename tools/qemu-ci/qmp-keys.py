@@ -20,6 +20,8 @@ SHIFTED = {
     "<": "comma", ">": "dot", "?": "slash", "&": "7", "+": "equal", "@": "2",
     "#": "3", "%": "5", "^": "6", "~": "grave_accent",
 }
+# 具名键：整串匹配时只发一次（Esc 用来切 shell 的待机看板）
+NAMED = {"esc": "esc", "escape": "esc", "tab": "tab", "enter": "ret", "space": "spc"}
 
 
 def codes_for(ch: str):
@@ -53,6 +55,11 @@ def main():
                 return msg
 
     send({"execute": "qmp_capabilities"})
+    if text in NAMED:
+        send({"execute": "send-key",
+              "arguments": {"keys": [{"type": "qcode", "data": NAMED[text]}]}})
+        print("sent", text)
+        return
     for ch in text:
         codes = codes_for(ch)
         if not codes:
