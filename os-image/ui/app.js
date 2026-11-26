@@ -72,13 +72,37 @@ async function tick() {
   const d = new Date();
   $('clock').textContent = String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0');
 }
+// 默认是桌面（系统栏 + 任务面板）；待机看板只在「空闲 60s」或用户按 Esc 时出现，
+// 任何键鼠交互立刻回桌面。
+const IDLE_MS = 60000;
+let idleTimer = null;
+function showAmbient(show) {
+  const amb = $('ambient');
+  if (amb) amb.hidden = !show;
+}
+function armIdle() {
+  clearTimeout(idleTimer);
+  idleTimer = setTimeout(() => {
+    const running = Number($('amb-running')?.textContent || 0);
+    if (running === 0) showAmbient(true); // 有任务在跑时不进看板
+  }, IDLE_MS);
+}
+function wakeDesktop() {
+  showAmbient(false);
+  armIdle();
+}
 document.addEventListener('keydown', (e) => {
-  if (e.key === 's' || e.key === 'S') { toggleScreen(); return; }
+  if (e.key === 's' || e.key === 'S') { toggleScreen(); wakeDesktop(); return; }
   if (e.key === 'Escape') {
     const amb = $('ambient');
-    amb.hidden = !amb.hidden;
+    if (amb) { const show = amb.hidden; showAmbient(show); if (!show) armIdle(); }
+    return;
   }
+  wakeDesktop();
 });
+document.addEventListener('mousemove', wakeDesktop);
+document.addEventListener('click', wakeDesktop);
+wakeDesktop();
 tick();
 setInterval(tick, 3000);
 

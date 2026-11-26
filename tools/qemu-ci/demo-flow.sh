@@ -17,6 +17,10 @@
 set -uo pipefail
 source "$(dirname "$0")/lib.sh"
 
+# 同一时刻只允许一个 demo-flow（并发会互相覆盖同一批截图）
+exec 9>/tmp/ai-demo-flow.lock
+flock -n 9 || { echo "已有 demo-flow 在跑（/tmp/ai-demo-flow.lock）" >&2; exit 1; }
+
 KEY="$WORK/hot/id_ed25519"
 SSH_PORT="${DEMO_SSH_PORT:-2224}"
 STATE="$WORK/run/demo-flow"
@@ -28,7 +32,7 @@ REUSE=0; BOOT=1
 for a in "$@"; do
   case "$a" in --reuse) REUSE=1 ;; --no-boot) BOOT=0 ;; esac
 done
-QMP_SOCK="$STATE/qmp.sock"
+QMP_SOCK="${DEMO_QMP:-$STATE/qmp.sock}"
 [ "$REUSE" = "1" ] && { SSH_PORT="${DISPLAY_SSH_PORT:-2223}"; QMP_SOCK="$WORK/run/display/qmp.sock"; }
 
 mkdir -p "$STATE" "$OUT"
@@ -52,7 +56,7 @@ boot_vm() {
     -netdev "user,id=n0,hostfwd=tcp:127.0.0.1:${SSH_PORT}-:22" -device virtio-net-pci,netdev=n0 \
     -chardev "file,id=ser0,path=$STATE/serial.log" -serial chardev:ser0 \
     -qmp "unix:$STATE/qmp.sock,server=on,wait=off" \
-    -display none -no-reboot >"$STATE/qemu.out" 2>&1 &
+    -display none -no-reboot 9>&- >"$STATE/qemu.out" 2>&1 &
   echo $! >"$STATE/qemu.pid"
   for _ in $(seq 1 60); do $SSH true 2>/dev/null && { log "VM 就绪"; return 0; }; sleep 1; done
   # demo 镜像可能没有这把 ssh 公钥：用 QMP 在 tty1（demo 自动登录的 root）里装上
@@ -65,12 +69,13 @@ boot_vm() {
 }
 
 inject() {
+  $SSH true 2>/dev/null || die "demo VM 没有 ssh 授权（镜像未启用 sshd 或公钥不匹配）——重建镜像后重跑"
   log "热注入当前构建（ai-fused / ui / browser-pool / units）"
   $SCP "$WORK/artifacts/rust-target/release/ai-fused" root@127.0.0.1:/usr/local/bin/ai-fused.new
   $SSH 'mkdir -p /usr/share/ai-host/ui /usr/local/lib/ai-host/kiosk-libs'
   $SCP -r "$REPO/os-image/ui/." root@127.0.0.1:/usr/share/ai-host/ui/
   $SCP -r "$REPO/services/browser-pool" root@127.0.0.1:/usr/local/lib/ai-host/
-  for u in ai-browserd ai-shell-kiosk; do
+  for u in ai-browserd ai-shell-kiosk ai-workspaced.socket; do
     $SCP "$REPO/os-image/systemd/units/$u.service" root@127.0.0.1:/etc/systemd/system/$u.service
   done
   $SCP "$REPO/os-image/bin/ai-shell-kiosk.sh" root@127.0.0.1:/usr/local/lib/ai-host/ai-shell-kiosk.sh
@@ -80,12 +85,15 @@ inject() {
       'tar -C /usr/local/lib/ai-host/kiosk-libs -xzf - 2>/dev/null || true'
   $SSH 'mv -f /usr/local/bin/ai-fused.new /usr/local/bin/ai-fused; chmod 755 /usr/local/bin/ai-fused /usr/local/lib/ai-host/ai-shell-kiosk.sh /usr/local/lib/ai-host/ai-shell-window.sh
         id ai-shell >/dev/null 2>&1 || useradd -r -M -d /var/lib/ai-shell -s /usr/sbin/nologin ai-shell
-        for g in video render input; do getent group "$g" >/dev/null 2>&1 && usermod -aG "$g" ai-shell || true; done
+        for g in video render input _seatd seatd; do getent group "$g" >/dev/null 2>&1 && usermod -aG "$g" ai-shell || true; done
         mkdir -p /var/lib/ai-shell /var/lib/ai-host/audit /run/ai-shell
         chown -R ai-shell:ai-shell /var/lib/ai-host/browser /var/lib/ai-host/audit /var/lib/ai-shell /run/ai-shell 2>/dev/null || true
         command -v seatd >/dev/null 2>&1 || DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends seatd >/tmp/seatd-apt.log 2>&1 || true
         systemctl enable --now seatd 2>/dev/null || true
-        systemctl daemon-reload; systemctl stop ai-shell-kiosk 2>/dev/null || true
+        systemctl daemon-reload
+        systemctl stop ai-workspaced.socket ai-workspaced.service 2>/dev/null || true
+        systemctl start ai-workspaced.socket 2>/dev/null || true
+        systemctl stop ai-shell-kiosk 2>/dev/null || true
         systemctl stop ai-fused; umount -l /work 2>/dev/null; umount -l /ai 2>/dev/null; systemctl start ai-fused
         systemctl restart ai-browserd
         for i in $(seq 1 60); do [ -s /run/ai-host/ui.port ] && break; sleep 1; done
@@ -114,10 +122,32 @@ app_window() { # $1=profile $2=url  在 sway 里开一个 app 窗口（无标签
   $SSH "su -s /bin/bash ai-shell -c 'export HOME=/var/lib/ai-shell XDG_RUNTIME_DIR=/run/ai-shell WAYLAND_DISPLAY=wayland-1 GOOGLE_API_KEY=no GOOGLE_DEFAULT_CLIENT_ID=no GOOGLE_DEFAULT_CLIENT_SECRET=no LD_LIBRARY_PATH=/usr/local/lib/ai-host/kiosk-libs; setsid $CHROME --ozone-platform=wayland --disable-gpu --app=\"$2\" --user-data-dir=\"/var/lib/ai-shell/prof-$1\" --no-first-run --disable-session-crashed-bubble --hide-scrollbars > /tmp/chrome-$1.log 2>&1 &'"
 }
 
+blank_check() { # 空白图：distinct<=2 或主色>95%（console/纯色）直接 FAIL
+  python3 - "$1" "$2" <<'PY'
+import sys
+from PIL import Image
+p, name = sys.argv[1], sys.argv[2]
+im = Image.open(p).convert("RGB").resize((160, 100))
+cols = im.getcolors(160 * 100) or []
+cols.sort(reverse=True)
+distinct = len(cols)
+dom = (cols[0][0] / (160 * 100)) if cols else 1.0
+top = cols[0][1] if cols else None
+print(f"  PIXELS {name} distinct={distinct} dominant={dom:.3f} top={top}")
+if distinct <= 2 or dom > 0.95:
+    print(f"[FAIL] 第 {name} 幕是空白图（distinct={distinct} dominant={dom:.2f}）")
+    sys.exit(1)
+PY
+}
+
 shot() {
+  local png="$OUT/$1.png"
+  rm -f "$png"
   python3 "$QCI/qmp-screendump.py" "$QMP_SOCK" "$STATE/shot.ppm" 20 >/dev/null 2>&1
-  python3 "$QCI/ppm2png.py" "$STATE/shot.ppm" "$OUT/$1.png" >/dev/null 2>&1
-  [ -s "$OUT/$1.png" ] && log "截图 $OUT/$1.png" || log "警告：截图失败 $1"
+  python3 "$QCI/ppm2png.py" "$STATE/shot.ppm" "$png" >/dev/null 2>&1
+  if [ ! -s "$png" ]; then log "[FAIL] 第 $1 幕截图失败（QMP/文件）"; exit 1; fi
+  log "截图 $png"
+  if ! blank_check "$png" "$1"; then log "第 $1 幕是空白图，停止（不覆盖已有证据）"; exit 1; fi
 }
 
 [ "$BOOT" = "1" ] && [ "$REUSE" = "0" ] && boot_vm
@@ -128,7 +158,7 @@ sleep 8
 
 # ---- 前置断言：sway 必须在跑，且有 wayland socket ----
 log "== 前置断言：sway + wayland socket"
-PRE=$($SSH 'echo "sway=$(pgrep -xc sway)"; echo "sockets=$(ls /run/ai-shell/wayland-* 2>/dev/null | wc -l)"; echo "nosandbox=$(ps -eo args | grep -c -- "--no-sandbox")"' 2>/dev/null)
+PRE=$($SSH 'echo "sway=$(pgrep -xc sway)"; echo "sockets=$(ls /run/ai-shell/wayland-* 2>/dev/null | wc -l)"; echo "nosandbox=$(ps -eo args | grep -E "chrome-linux/chrome |chromium-full" | grep -v grep | grep -c -- "--no-sandbox")"' 2>/dev/null)
 echo "$PRE" | sed 's/^/  /'
 echo "$PRE" | grep -q '^sway=[1-9]' || die "sway 没起来（屏幕上会是 console）"
 echo "$PRE" | grep -q '^sockets=1' || $SSH 'ls /run/ai-shell/wayland-*' >/dev/null 2>&1 || die "没有 wayland socket"
@@ -138,6 +168,19 @@ PORT=$($SSH 'cat /run/ai-host/ui.port' | tr -dc '0-9')
 log "== 1) 桌面（shell 窗口）port=$PORT"
 sleep 6
 shot 01-desktop
+python3 - "$OUT/01-desktop.png" <<'PY'
+import sys
+from PIL import Image
+im = Image.open(sys.argv[1]).convert("RGB")
+w, h = im.size
+bar = im.crop((0, h - 51, w, h))
+dark = sum(1 for p in bar.getdata() if (p[0]*299 + p[1]*587 + p[2]*114)//1000 < 120)
+print(f"  system_bar_dark_px={dark}")
+if dark <= 50:
+    print("  FAIL 第一幕：底部 51px 没有系统栏（疑似全屏看板）")
+    sys.exit(1)
+print("  PASS 第一幕：底部系统栏存在")
+PY
 # 截图必须是我们的界面：shell 纸色 #f5f3ea 占比 > 30%
 python3 - "$OUT/01-desktop.png" <<'PY'
 import sys
@@ -157,17 +200,16 @@ PY
 log "== 2) 状态栏「0 项运行中」"
 $SSH 'PORT=$(cat /run/ai-host/ui.port); TOK=$(cat /run/ai-host/ui.token); \
       curl -s -H "X-Ai-Token: $TOK" "http://127.0.0.1:$PORT/api/tasks"' 2>&1 | sed 's/^/  /'
+python3 "$QCI/qmp-key.py" "$QMP_SOCK" esc >/dev/null 2>&1 || true
+sleep 1
 shot 02-idle-board
 
-# ---- 3-6) 任务链路 ----
-log "== 3-6) 建任务 → approve → AI 打开页面 → 挑战 → 接管 → done"
-$SSH bash -s <<'EOF' 2>&1 | sed 's/^/  /'
+# ---- 3) 建任务 + approve + 打开页面（撞挑战 → manual）----
+log "== 3) 建 L2 任务 → approve → AI 打开页面"
+P3=$($SSH 'timeout 90 bash -s' <<'EOF'
 set -u
 NODE=/opt/node/bin/node
-j() { $NODE -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{try{const v=process.argv[1].split(".").reduce((a,k)=>a&&a[k],JSON.parse(s));console.log(v===undefined||v===null?"":typeof v==="object"?JSON.stringify(v):v)}catch(e){console.log("")}})' "$1"; }
-st() { cat "/ai/tasks/$1/status" 2>/dev/null | j state; }
-aud() { grep -c "\"event\":\"$1\"" /var/lib/ai-host/audit/events.jsonl 2>/dev/null || echo 0; }
-
+j() { $NODE -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{try{console.log(process.argv[1].split(".").reduce((a,k)=>a&&a[k],JSON.parse(s))??"")}catch(e){console.log("")}})' "$1"; }
 mkdir -p /tmp/demo-site
 cat > /tmp/demo-site/captcha.html <<'HTML'
 <!doctype html><html><head><meta charset="utf-8"><title>店铺后台 · 订单</title></head>
@@ -177,51 +219,61 @@ HTML
 pkill -f 'http.server 8899' 2>/dev/null || true
 (cd /tmp/demo-site && nohup python3 -m http.server 8899 --bind 127.0.0.1 >/dev/null 2>&1 &)
 sleep 1
-
-echo "STEP3 task_new"
 echo '{"label":"DEMO_ORDER","prompt":"提交一笔订单","kind":"browser","scopes":["http://127.0.0.1:8899"],"ttl_s":900}' > /ai/tasks/new
 new=$(cat /ai/tasks/new); tid=$(echo "$new" | j task_id); rt=$(echo "$new" | j req_id)
-echo "  task=$tid state=$(st "$tid")"
-echo "$tid" > /tmp/demo-task-id
-echo "$rt" > /tmp/demo-task-token
-
-echo "STEP4 approve"
 echo "{\"token\":\"$rt\",\"actor\":\"human\"}" > /ai/tasks/$tid/approve
-echo "  approve -> state=$(st "$tid")"
-
-echo "STEP5 open_page"
 echo "{\"owner_task_id\":\"$tid\",\"url\":\"http://127.0.0.1:8899/captcha.html\"}" > /ai/browser/new_space
-sleep 6
+sleep 5
 ns=$(cat /ai/browser/new_space); sid=$(echo "$ns" | j space_id)
-echo "  space=$sid mode=$(echo "$ns" | j mode) challenge=$(echo "$ns" | j challenge) state=$(st "$tid")"
-echo "  challenge_detected=$(aud challenge_detected)"
+echo "$tid" > /tmp/demo-task-id
+echo "TID=$tid SID=$sid STATE=$(cat /ai/tasks/$tid/status | j state)"
+EOF
+)
+echo "$P3" | tail -2 | sed 's/^/  /'
+TID=$(echo "$P3" | tr ' ' '
+' | sed -n 's/^TID=//p' | tail -1)
+sleep 2
+shot 03-task-window
 
-echo "STEP6 takeover_handback"
-ht=$(cat "/var/lib/ai-host/tasks/$tid/state.json" | $NODE -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{try{console.log(JSON.parse(s).handoff_token||"")}catch{console.log("")}})')
-if [ -n "$ht" ]; then
-  echo "{\"op\":\"takeover\",\"actor\":\"human\",\"token\":\"$ht\",\"tab_origin\":\"127.0.0.1\"}" > /ai/tasks/$tid/ctl
-  echo "  takeover -> state=$(st "$tid")"
-  echo "{\"op\":\"handback\",\"actor\":\"human\",\"token\":\"$ht\",\"tab_origin\":\"127.0.0.1\"}" > /ai/tasks/$tid/ctl
-  echo "  handback -> state=$(st "$tid")"
+# ---- 4) 业务画面进 shell（S 键 → canvas 帧流）----
+log "== 4) S 键把业务空间画面切进 shell"
+python3 "$QCI/qmp-keys.py" "$QMP_SOCK" "s" >/dev/null 2>&1
+sleep 3
+shot 04-space-frame
+python3 "$QCI/qmp-keys.py" "$QMP_SOCK" "s" >/dev/null 2>&1
+sleep 1
+
+# ---- 5) 人 takeover → handback → done ----
+log "== 5) takeover → handback → done"
+$SSH 'timeout 60 bash -s' <<'EOF' 2>&1 | sed 's/^/  /'
+set -u
+NODE=/opt/node/bin/node
+j() { $NODE -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{try{console.log(process.argv[1].split(".").reduce((a,k)=>a&&a[k],JSON.parse(s))??"")}catch(e){console.log("")}})' "$1"; }
+tid=$(cat /tmp/demo-task-id 2>/dev/null || ls /ai/tasks | head -1)
+st() { cat "/ai/tasks/$1/status" 2>/dev/null | j state; }
+if [ ! -s /tmp/demo-task-id ]; then
+  # 兼容：从最新任务目录取
+  tid=$(ls -t /var/lib/ai-host/tasks | head -1)
 fi
+ht=$(cat "/var/lib/ai-host/tasks/$tid/state.json" | $NODE -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{try{console.log(JSON.parse(s).handoff_token||"")}catch{console.log("")}})')
+echo "{\"op\":\"takeover\",\"actor\":\"human\",\"token\":\"$ht\",\"tab_origin\":\"127.0.0.1\"}" > /ai/tasks/$tid/ctl
+echo "  takeover -> $(st "$tid")"
+echo "{\"op\":\"handback\",\"actor\":\"human\",\"token\":\"$ht\",\"tab_origin\":\"127.0.0.1\"}" > /ai/tasks/$tid/ctl
+echo "  handback -> $(st "$tid")"
 mkdir -p "/work/$tid/results"; echo "order submitted after human verification" > "/work/$tid/results/result.txt"
 echo '{"op":"complete"}' > /ai/tasks/$tid/ctl
-echo "  final state=$(st "$tid")"
-echo "  result=$(cat /work/$tid/results/result.txt)"
+echo "  final -> $(st "$tid")"
 EOF
+sleep 2
+shot 05-done
 
 # 业务页面：sway 里第二个真窗口（AI 打开的那一页）
 TID=$($SSH 'cat /tmp/demo-task-id' | tr -dc 'a-zA-Z0-9_')
-app_window biz "http://127.0.0.1:8899/captcha.html"
-sleep 8
-shot 03-task-window
-shot 04-browser-window
-shot 05-manual-card
-shot 06-done
+
 
 # ---- 断言：所有 Chromium 窗口都是 app 模式（无浏览器 UI）----
 log "== 断言：没有浏览器外壳（标签栏/地址栏）"
-BAD=$($SSH 'ps -eo args | grep -E "chrome-linux/chrome " | grep -v grep | grep -v -- "--app=" | grep -v -- "--headless" | wc -l' 2>/dev/null | tr -dc '0-9')
+BAD=$($SSH 'ps -eo args | grep -E "chrome-linux/chrome " | grep -v grep | grep -v -- "--type=" | grep -v -- "--app=" | grep -v -- "--headless" | wc -l' 2>/dev/null | tr -dc '0-9')
 KIOSK=$($SSH 'ps -eo args | grep -c -- "--app="' 2>/dev/null | tr -dc '0-9')
 log "  非 app 窗口=$BAD（必须 0），app 窗口=$KIOSK"
 NOSANDBOX=$($SSH 'ps -eo args | grep -c -- "--no-sandbox"' 2>/dev/null | tr -dc '0-9')
@@ -229,8 +281,8 @@ NOSANDBOX=$($SSH 'ps -eo args | grep -c -- "--no-sandbox"' 2>/dev/null | tr -dc 
 # ---- 汇总 JSON ----
 $SSH 'NODE=/opt/node/bin/node; PORT=$(cat /run/ai-host/ui.port); TOK=$(cat /run/ai-host/ui.token); \
   curl -s -H "X-Ai-Token: $TOK" "http://127.0.0.1:$PORT/api/tasks"; echo "---"; \
-  grep -c "\"event\":\"task.state_changed\"" /var/lib/ai-host/audit/events.jsonl 2>/dev/null || echo 0; \
-  grep -c "\"event\":\"challenge_detected\"" /var/lib/ai-host/audit/events.jsonl 2>/dev/null || echo 0' \
+  grep -c "\"action\":\"task.state_changed\"" /var/lib/ai-host/audit/events.jsonl 2>/dev/null || echo 0; \
+  grep -c "\"action\":\"challenge_detected\"" /var/lib/ai-host/audit/events.jsonl 2>/dev/null || echo 0' \
   > "$STATE/summary.txt" 2>/dev/null
 
 BAD="$BAD" KIOSK="$KIOSK" NOSANDBOX="$NOSANDBOX" python3 - "$STATE" "$JSON" "$OUT" <<'PY'

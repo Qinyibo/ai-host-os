@@ -1,0 +1,17 @@
+{
+  "generated_at": 1795664486,
+  "screenshots": [
+    "01-desktop.png",
+    "02-idle-board.png",
+    "03-task-window.png",
+    "04-manual-card.png",
+    "05-space-frame.png",
+    "06-done.png"
+  ],
+  "non_app_windows": 9,
+  "app_windows": 3,
+  "no_sandbox_flags": 2,
+  "summary": {},
+  "audit_state_changed": 0,
+  "audit_challenge": 2
+}

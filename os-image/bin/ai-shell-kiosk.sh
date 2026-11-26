@@ -32,9 +32,10 @@ export GOOGLE_API_KEY=no
 export GOOGLE_DEFAULT_CLIENT_ID=no
 export GOOGLE_DEFAULT_CLIENT_SECRET=no
 
-mkdir -p "$XDG_RUNTIME_DIR" "$PROFILE" /home/ai-shell/.config/sway
+rm -rf "$PROFILE"   # 桌面 shell 不需要持久 profile；避免旧页面/旧 token 缓存
+mkdir -p "$XDG_RUNTIME_DIR" "$PROFILE" "$HOME/.config/sway"
 chmod 700 "$XDG_RUNTIME_DIR"
-chown -R ai-shell:ai-shell "$XDG_RUNTIME_DIR" "$PROFILE" /home/ai-shell/.config 2>/dev/null || true
+chown -R ai-shell:ai-shell "$XDG_RUNTIME_DIR" "$PROFILE" 2>/dev/null || true
 
 # QEMU 里没有 GL：wlroots 只能 pixman；真机有 GPU 时改回默认 GLES2
 export WLR_RENDERER="${WLR_RENDERER:-pixman}"
@@ -49,13 +50,13 @@ if [ -z "${WLR_DRM_DEVICES:-}" ]; then
 fi
 [ -n "${WLR_DRM_DEVICES:-}" ] || { echo "ai-shell-kiosk: 没有 DRM 设备" >&2; exit 1; }
 
-cat > /home/ai-shell/.config/sway/config <<'EOF'
+cat > "$HOME/.config/sway/config" <<'EOF'
 output * bg #f5f3ea solid_color
 default_border none
 gaps inner 0
 exec /usr/local/lib/ai-host/ai-shell-window.sh
 EOF
-chown -R ai-shell:ai-shell /home/ai-shell/.config
+chown -R ai-shell:ai-shell "$HOME/.config"
 
 echo "ai-shell-kiosk: sway url=$URL renderer=$WLR_RENDERER drm=$WLR_DRM_DEVICES" >&2
-exec sway -c /home/ai-shell/.config/sway/config
+exec sway -c "$HOME/.config/sway/config"

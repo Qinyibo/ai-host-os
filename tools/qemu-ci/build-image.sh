@@ -396,6 +396,23 @@ EOF
     "$MR/etc/systemd/system/multi-user.target.wants/ai-browserd.service"
 fi
 
+# ---- demo 也开 sshd（仅密钥）：demo-flow 需要热注入当前构建 ----
+if [ "$DEMO" = "1" ]; then
+  log "DEMO 变体：启用 sshd（仅公钥登录）供 demo-flow 注入"
+  PUB="$WORK/hot/id_ed25519.pub"
+  mkdir -p "$MR/root/.ssh"
+  if [ -f "$PUB" ]; then cp -f "$PUB" "$MR/root/.ssh/authorized_keys"; fi
+  chmod 700 "$MR/root/.ssh"; chmod 600 "$MR/root/.ssh/authorized_keys" 2>/dev/null || true
+  mkdir -p "$MR/etc/ssh/sshd_config.d"
+  cat >"$MR/etc/ssh/sshd_config.d/ai-demo.conf" <<'EOF'
+PermitRootLogin prohibit-password
+PasswordAuthentication no
+PubkeyAuthentication yes
+EOF
+  mkdir -p "$MR/etc/systemd/system/multi-user.target.wants"
+  ln -sf /usr/lib/systemd/system/ssh.service "$MR/etc/systemd/system/multi-user.target.wants/ssh.service"
+fi
+
 # ---- HOT 变体：给 hot.sh 热注入用，唯一区别是开了 sshd（仅密钥登录）----
 if [ "$HOT" = "1" ]; then
   log "HOT 变体：启用 sshd（仅公钥登录）供 hot.sh rsync + 重启服务"
