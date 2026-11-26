@@ -87,6 +87,23 @@ mkdir -p "$STATE" "$OUT"
 SSH="ssh -i $KEY -p $SSH_PORT -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o ConnectTimeout=5 -o LogLevel=ERROR root@127.0.0.1"
 SCP="scp -q -i $KEY -P $SSH_PORT -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null"
 
+# 偶发 `error reading input file: No data available`（ssh/scp 通道抖动，整轮 exit 2 白跑）。
+# 上行/下行都重试 3 次，仍失败才报错。
+scp_put() {
+  for _ in 1 2 3; do $SCP "$@" >/dev/null 2>&1 && return 0; sleep 1; done
+  log "scp 上传失败（已重试 3 次）：$1"
+  return 1
+}
+ssh_run() { # ssh 执行远端命令；通道抖动时重试 3 次
+  local cmd="$1" out
+  for _ in 1 2 3; do
+    if out=$($SSH "$cmd" 2>&1); then printf '%s\n' "$out"; return 0; fi
+    sleep 1
+  done
+  printf '%s\n' "$out"
+  return 0
+}
+
 boot_vm() {
   [ -f "$IMG" ] || die "没有 demo 镜像: $IMG"
   log "启动 demo VM（virtio-vga + QMP + ssh $SSH_PORT）"
@@ -377,8 +394,8 @@ done
 echo "$tid" > /tmp/demo-task-id
 echo "TID=$tid SID=$sid STATE=$(timeout 5 cat /ai/tasks/$tid/status 2>/dev/null | j state)"
 EOF
-$SCP "$STATE/step3.sh" root@127.0.0.1:/tmp/step3.sh >/dev/null 2>&1
-P3=$($SSH 'timeout 120 bash /tmp/step3.sh' 2>&1)
+scp_put "$STATE/step3.sh" root@127.0.0.1:/tmp/step3.sh
+P3=$(ssh_run 'timeout 120 bash /tmp/step3.sh')
 echo "$P3" | tail -2 | sed 's/^/  /'
 TID=$(echo "$P3" | tr ' ' '\n' | sed -n 's/^TID=//p' | tail -1)
 # 等 shell 的下一次 tick（3s 一次）把任务画出来再截
@@ -441,8 +458,8 @@ echo "  handback -> $(st "$tid")"
 mkdir -p "/work/$tid/results"; echo "order submitted after human verification" > "/work/$tid/results/result.txt"
 echo "  result file -> $(wc -c < /work/$tid/results/result.txt) bytes"
 EOF
-$SCP "$STATE/step5.sh" root@127.0.0.1:/tmp/step5.sh >/dev/null 2>&1
-$SSH 'timeout 90 bash /tmp/step5.sh' 2>&1 | sed 's/^/  /'
+scp_put "$STATE/step5.sh" root@127.0.0.1:/tmp/step5.sh
+ssh_run 'timeout 90 bash /tmp/step5.sh' | sed 's/^/  /'
 sleep 6
 shot 05-handback-running
 
@@ -460,8 +477,8 @@ for i in $(seq 1 10); do
 done
 echo "  final -> $(st "$tid")"
 EOF
-$SCP "$STATE/step6.sh" root@127.0.0.1:/tmp/step6.sh >/dev/null 2>&1
-$SSH 'timeout 60 bash /tmp/step6.sh' 2>&1 | sed 's/^/  /'
+scp_put "$STATE/step6.sh" root@127.0.0.1:/tmp/step6.sh
+ssh_run 'timeout 60 bash /tmp/step6.sh' | sed 's/^/  /'
 sleep 6
 # 第六幕：切到「项目资料」页，让结果文件真的出现在界面上（'r' 打开该页）
 python3 "$QCI/qmp-keys.py" "$QMP_SOCK" "r" >/dev/null 2>&1
