@@ -33,24 +33,36 @@ def stats(path):
     }
 
 
+def changed_px(a, b, threshold=8):
+    """changed_px：任一通道 |Δ| > threshold 的像素数（全图，不裁 bbox）。
+
+    这是对外报告的唯一口径（用户/Chief 两边必须对得上）；不要换成「任一像素有差」，
+    那会把抗锯齿噪声也算进去，数会大一个数量级。
+    """
+    from PIL import ImageChops
+
+    if a.size != b.size:
+        return None, None
+    diff = ImageChops.difference(a, b)
+    peak = diff.split()[0]
+    for band in diff.split()[1:]:
+        peak = ImageChops.lighter(peak, band)
+    mask = peak.point(lambda v: 255 if v > threshold else 0)
+    bbox = mask.getbbox()
+    if bbox is None:
+        return 0, None
+    return sum(1 for v in mask.getdata() if v), bbox
+
+
 def main():
     rows = [stats(p) for p in sys.argv[1:]]
     prev = None
     for r in rows:
         changed = ""
         if prev is not None:
-            a, b = prev["im"], r["im"]
-            if a.size == b.size:
-                from PIL import ImageChops
-
-                diff = ImageChops.difference(a, b)
-                bbox = diff.getbbox()
-                if bbox:
-                    # 变化像素数：把 bbox 内逐像素比较（bbox 通常远小于整屏）
-                    n = sum(1 for p in diff.crop(bbox).getdata() if p != (0, 0, 0))
-                    changed = f" changed_vs_prev={n} bbox={bbox}"
-                else:
-                    changed = " changed_vs_prev=0"
+            n, bbox = changed_px(prev["im"], r["im"])
+            if n is not None:
+                changed = f" changed_px={n} bbox={bbox}"
         print(
             f"{r['name']:26s} sha16={r['sha16']} distinct={r['distinct']:5d} "
             f"top={r['top']:6.1%} top_rgb={r['top_rgb']} size={r['size']}{changed}"

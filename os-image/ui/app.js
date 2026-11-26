@@ -89,6 +89,44 @@ function renderTasks(summary) {  const list = $('tasks');
       });
       li.appendChild(card);
     }
+    // 动作按钮：按真实状态给可用动作，全部走真接口（handback / ctl），点错会有错误回显
+    const actions = [];
+    if (t.state === 'running') actions.push(['暂停', 'ctl', 'pause']);
+    if (t.state === 'paused') actions.push(['继续执行', 'ctl', 'resume']);
+    if (t.state === 'waiting' || t.state === 'manual') actions.push(['交还 AI 继续', 'handback', '']);
+    if (t.state === 'manual' || t.state === 'paused') actions.push(['完成', 'ctl', 'complete']);
+    if (t.state === 'done' || t.state === 'cancelled') actions.push(['查看结果', 'docs', '']);
+    if (actions.length) {
+      const row = document.createElement('div');
+      row.className = 'action-row';
+      for (const [label, kind, op] of actions) {
+        const b = document.createElement('button');
+        b.type = 'button';
+        b.className = kind === 'docs' ? 'act' : 'act primary';
+        b.textContent = label;
+        b.addEventListener('click', async () => {
+          b.disabled = true;
+          try {
+            if (kind === 'docs') { await openDocs(true); b.disabled = false; return; }
+            const url = kind === 'handback' ? '/api/handback' : '/api/ctl';
+            const body = kind === 'handback' ? {task_id: t.id} : {task_id: t.id, op};
+            const r = await fetch(url, {
+              method: 'POST', headers: authHeaders({'Content-Type': 'application/json'}),
+              body: JSON.stringify(body),
+            });
+            const j = await r.json();
+            if (!j.ok) throw new Error(j.error || (kind === 'handback' ? 'handback failed' : 'ctl failed'));
+            b.textContent = label + ' ✓';
+            tick();
+          } catch (e) {
+            b.disabled = false;
+            b.textContent = '失败：' + e.message;
+          }
+        });
+        row.appendChild(b);
+      }
+      li.appendChild(row);
+    }
     list.appendChild(li);
   }
 }
