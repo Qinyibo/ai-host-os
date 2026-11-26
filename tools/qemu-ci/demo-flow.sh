@@ -46,24 +46,22 @@ cleanup() {
     rm -f "$STATE/qemu.pid"
     log "退出清理：本轮 qemu 已停止（pid=${qp:-unknown}）"
   fi
-  rm -rf "${LOCKDIR:-/tmp/ai-demo-flow.lock.d}"
   exit "$rc"
 }
 trap cleanup EXIT
 trap 'cleanup 130' INT
 trap 'cleanup 143' TERM
 
-# 同一时刻只允许一个 demo-flow（并发会互相覆盖同一批截图）。
-# 用目录锁而不是 flock：flock 的 fd 会被 qemu/ssh 子进程继承，进程死了锁还在。
-LOCKDIR=/tmp/ai-demo-flow.lock.d
-if ! mkdir "$LOCKDIR" 2>/dev/null; then
-  holder=$(cat "$LOCKDIR/pid" 2>/dev/null || echo unknown)
-  if [ "$holder" != "unknown" ] && kill -0 "$holder" 2>/dev/null; then
-    echo "已有 demo-flow 在跑（pid=$holder）" >&2; exit 1
-  fi
-  rm -rf "$LOCKDIR"; mkdir "$LOCKDIR" || exit 1
+# 同一时刻只允许一个 demo-flow（并发会互相覆盖同一批截图、两个 qemu 抢 2224）。
+# 用 flock 而不是 mkdir 目录锁：mkdir 锁在进程被 kill -9 时留残骸，下一轮会误判。
+# fd 9 由本进程持有，锁的生命周期 = 本进程生命周期；拿不到锁就体面退出（exit 0），不等待、不重试。
+mkdir -p "$WORK/run"
+exec 9>"$WORK/run/demo.lock"
+if ! flock -n 9; then
+  echo "FATAL: another session holds demo.lock ($WORK/run/demo.lock)" >&2
+  echo "      当前占锁进程：$(pgrep -f 'tools/qemu-ci/demo-flow.sh' | tr '\n' ' ')" >&2
+  exit 0
 fi
-echo $$ > "$LOCKDIR/pid"
 
 SSH_PORT="${DEMO_SSH_PORT:-2224}"
 CHROME=/opt/chromium-full/chrome-linux/chrome
@@ -97,7 +95,7 @@ boot_vm() {
   qemu-img create -q -f qcow2 -F raw -b "$IMG" "$STATE/disk.qcow2"
   truncate -s 8G "$STATE/data.img"
   setsid nohup qemu-system-x86_64 \
-    -machine q35,accel=kvm -cpu host -m ${DEMO_MEM:-4096} -smp 2 \
+    -machine q35,accel=kvm -cpu host -m 4096 -smp 2 \
     -drive if=pflash,format=raw,unit=0,readonly=on,file=/usr/share/OVMF/OVMF_CODE_4M.fd \
     -drive if=pflash,format=raw,unit=1,file="$STATE/OVMF_VARS.fd" \
     -drive file="$STATE/disk.qcow2",if=virtio,format=qcow2 \
@@ -383,7 +381,9 @@ sleep 1
 
 # ---- 5) 人 takeover → handback → done ----
 log "== 5) takeover → handback → done"
-$SSH 'timeout 60 bash -s' <<'EOF' 2>&1 | sed 's/^/  /'
+$SSH 'timeout 60 true' >/dev/null 2>&1
+# 同样不用 `bash -s` 喂 stdin（远端 bash 会成孤儿占住通道）：脚本 scp 过去再执行
+cat > "$STATE/step5.sh" <<'EOF'
 set -u
 NODE=/opt/node/bin/node
 j() { $NODE -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{try{console.log(process.argv[1].split(".").reduce((a,k)=>a&&a[k],JSON.parse(s))??"")}catch(e){console.log("")}})' "$1"; }
@@ -402,6 +402,8 @@ mkdir -p "/work/$tid/results"; echo "order submitted after human verification" >
 echo '{"op":"complete"}' > /ai/tasks/$tid/ctl
 echo "  final -> $(st "$tid")"
 EOF
+$SCP "$STATE/step5.sh" root@127.0.0.1:/tmp/step5.sh >/dev/null 2>&1
+$SSH 'timeout 90 bash /tmp/step5.sh' 2>&1 | sed 's/^/  /'
 sleep 5
 shot 06-done
 
