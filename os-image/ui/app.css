@@ -43,6 +43,12 @@ h1{font-size:18px;margin:0 0 12px}
   background:transparent;
   display:flex;flex-direction:column;
   align-items:center;justify-content:center;gap:6px;z-index:10}
+/* 看板是「另一层」，不是桌面上的叠字：任务面板/启动面板/快捷方式/系统栏整层让位。
+   底色保持透明，让 body 的壁纸渐变透出来（主色占比因此不会冲上 95% 硬线）。 */
+body.board-on .desk,
+body.board-on .launcher,
+body.board-on .shortcuts,
+body.board-on .bar{visibility:hidden}
 .ambient-num{font-size:64px;font-weight:700;font-variant-numeric:tabular-nums;color:var(--ink)}
 .ambient-label{font-size:14px;color:var(--muted);letter-spacing:.2em}
 .ambient-wait{font-size:20px;color:var(--warning);font-variant-numeric:tabular-nums;margin-top:8px}

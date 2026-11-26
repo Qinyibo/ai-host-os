@@ -145,6 +145,9 @@ let idleTimer = null;
 function showAmbient(show) {
   const amb = $('ambient');
   if (amb) amb.hidden = !show;
+  // 看板是「另一层」而不是桌面上的叠字：进看板时把任务面板/启动面板/快捷方式/系统栏一起藏掉，
+  // 但保留 body 的壁纸渐变（主色占比仍远低于 95% 硬线）。
+  document.body.classList.toggle('board-on', !!show);
 }
 function armIdle() {
   if (FORCE_DESKTOP) return; // 演示/回归：强制停在桌面视图

@@ -370,6 +370,20 @@ sleep 5
 shot 02-idle-board nowake
 python3 "$QCI/qmp-keys.py" "$QMP_SOCK" "b" >/dev/null 2>&1
 sleep 2
+# 硬线：看板必须是「另一层」，与桌面拉不开距离就是叠字。changed_px > 80000（约全屏 7.8%）。
+python3 - "$OUT/01-desktop.png" "$OUT/02-idle-board.png" <<'PY'
+import sys
+from PIL import Image, ImageChops
+a = Image.open(sys.argv[1]).convert('RGB')
+b = Image.open(sys.argv[2]).convert('RGB')
+diff = ImageChops.difference(a, b)
+n = sum(1 for p in diff.getdata() if p != (0, 0, 0))
+print(f"  02 vs 01 changed_px={n}")
+if n <= 80000:
+    print(f"[FAIL] 第二幕与桌面差 {n}px（≤80000）：看板只是叠在桌面上，没切换视图")
+    sys.exit(1)
+PY
+[ $? -ne 0 ] && { log "第二幕不是独立看板，停止"; exit 1; }
 
 # ---- 3) 建任务 + approve + 打开页面（撞挑战 → manual）----
 # inject 刚重启过 ai-browserd：必须等 CDP 就绪再建空间，否则 new_space 20s 超时
@@ -504,6 +518,45 @@ shot 06-done
 
 # 业务页面：sway 里第二个真窗口（AI 打开的那一页）
 TID=$($SSH 'cat /tmp/demo-task-id' | tr -dc 'a-zA-Z0-9_')
+
+# ---- 7) /api/ctl 真调用（不是截图里的按钮）：pause → resume → complete，无 token 必须 401 ----
+log "== 7) /api/ctl pause/resume/complete（curl 实测）"
+cat > "$STATE/step7.sh" <<'EOF'
+set -u
+NODE=/opt/node/bin/node
+j() { $NODE -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{try{console.log(process.argv[1].split(".").reduce((a,k)=>a&&a[k],JSON.parse(s))??"")}catch(e){console.log("")}})' "$1"; }
+PORT=$(cat /run/ai-host/ui.port); TOK=$(cat /run/ai-host/ui.token)
+echo '{"label":"CTL_TEST","prompt":"ctl 验证任务","kind":"browser","scopes":["http://127.0.0.1:8899"],"ttl_s":300}' > /ai/tasks/new
+new=$(timeout 5 cat /ai/tasks/new); ctid=$(echo "$new" | j task_id); crt=$(echo "$new" | j req_id)
+echo "  CTL_TID=$ctid"
+echo "{\"token\":\"$crt\",\"actor\":\"human\"}" > /ai/tasks/$ctid/approve
+cst() { timeout 5 cat "/ai/tasks/$1/status" 2>/dev/null | j state; }
+for i in $(seq 1 10); do [ "$(cst "$ctid")" = "running" ] && break; sleep 1; done
+echo "  approve -> $(cst "$ctid")"
+code=$(curl -s -o /tmp/ctl401.json -w '%{http_code}' -X POST "http://127.0.0.1:$PORT/api/ctl" \
+  -H 'Content-Type: application/json' -d "{\"task_id\":\"$ctid\",\"op\":\"pause\"}")
+echo "  no_token_pause http=$code body=$(cat /tmp/ctl401.json 2>/dev/null)"
+ctl() { curl -s -X POST -H "X-Ai-Token: $TOK" -H 'Content-Type: application/json' \
+  -d "{\"task_id\":\"$ctid\",\"op\":\"$1\"}" "http://127.0.0.1:$PORT/api/ctl"; }
+echo "  pause_resp=$(ctl pause)"
+for i in $(seq 1 10); do [ "$(cst "$ctid")" = "paused" ] && break; sleep 1; done
+echo "  pause_state=$(cst "$ctid")"
+echo "  resume_resp=$(ctl resume)"
+for i in $(seq 1 10); do [ "$(cst "$ctid")" = "running" ] && break; sleep 1; done
+echo "  resume_state=$(cst "$ctid")"
+echo "  complete_resp=$(ctl complete)"
+for i in $(seq 1 10); do [ "$(cst "$ctid")" = "done" ] && break; sleep 1; done
+echo "  complete_state=$(cst "$ctid")"
+EOF
+scp_put "$STATE/step7.sh" root@127.0.0.1:/tmp/step7.sh
+ssh_run 'timeout 90 bash /tmp/step7.sh' | tee "$STATE/ctl-e2e.txt" | sed 's/^/  /'
+# 断言：三条 ctl 全真、无 token 必须 401
+grep -q 'no_token_pause http=401' "$STATE/ctl-e2e.txt" || { log "FAIL: /api/ctl 无 token 没返回 401"; exit 1; }
+grep -q 'pause_state=paused' "$STATE/ctl-e2e.txt" || { log "FAIL: pause 没把任务变成 paused"; exit 1; }
+grep -q 'resume_state=running' "$STATE/ctl-e2e.txt" || { log "FAIL: resume 没把任务变回 running"; exit 1; }
+grep -q 'complete_state=done' "$STATE/ctl-e2e.txt" || { log "FAIL: complete 没把任务变成 done"; exit 1; }
+log "  /api/ctl 三条状态迁移 + 401 全部通过"
+
 
 
 # ---- 断言：所有 Chromium 窗口都是 app 模式（无浏览器 UI）----

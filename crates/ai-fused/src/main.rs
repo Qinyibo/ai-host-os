@@ -1584,15 +1584,20 @@ fn ui_handle(mut stream: std::net::TcpStream, token: &str) {
     // POST /api/ctl：任务窗的动作按钮（暂停 / 继续 / 完成 / 停止）。
     // 和写字面量 /ai/tasks/<id>/ctl 等价：同一套 task_ctl 协议，只是从页面触发。
     if path == "/api/ctl" && _method == "POST" {
+        if !authed {
+            // 没 token 必须是 401（之前这里是 200 + ok:false，curl 断言会误判通过）
+            let h = "HTTP/1.1 401 Unauthorized\r\nContent-Type: application/json\r\nContent-Length: 34\r\nConnection: close\r\n\r\n{\"error\":\"unauthorized: token required\"}";
+            let _ = stream.write_all(h.as_bytes());
+            let _ = stream.flush();
+            return;
+        }
         let body_start = req.find("\r\n\r\n").map(|i| i + 4).unwrap_or(req.len());
         let body = req.get(body_start..).unwrap_or("");
         let doc: serde_json::Value = serde_json::from_str(body).unwrap_or(serde_json::json!({}));
         let task_id = doc.get("task_id").and_then(|v| v.as_str()).unwrap_or("").to_string();
         let op = doc.get("op").and_then(|v| v.as_str()).unwrap_or("").to_string();
         let allowed = ["pause", "resume", "complete", "stop", "cancelled"];
-        let mut resp: Vec<u8> = if !authed {
-            b"{\"ok\":false,\"error\":\"unauthorized: token required\"}".to_vec()
-        } else if task_id.is_empty() || !allowed.contains(&op.as_str()) {
+        let mut resp: Vec<u8> = if task_id.is_empty() || !allowed.contains(&op.as_str()) {
             b"{\"ok\":false,\"error\":\"task_id/op required (pause|resume|complete|stop)\"}".to_vec()
         } else if task_state_raw(&task_id).is_none() {
             b"{\"ok\":false,\"error\":\"TASK_NOT_FOUND\"}".to_vec()
