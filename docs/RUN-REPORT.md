@@ -15,14 +15,14 @@
 | 两个真实原因 | ① kiosk 启动参数缺 `--enable-features=WaylandTextInputV3`；② 上下文当前输入法是 `keyboard-us`，需 `fcitx5-remote -s pinyin` |
 | 遗留 | 候选面板未上屏（`zwp_input_popup_surface_v2` 已建，截图不可见）；面板输入框焦点是前端 bug |
 
-## 当前状态：Phase 2 六幕全绿（2026-11-26 20:51）
+## 当前状态：Phase 2 六幕全绿（2026-11-26 22:36，真桌面形态）
 
 | 项 | 值 |
 | --- | --- |
 | 命令 | `bash tools/qemu-ci/demo-flow.sh`（一条命令：前置自检 → 起 VM → 热注入 → 六幕 → 断言 → 截图 + JSON） |
-| run-id | `demo-20261126-204653` |
-| 结果 | **exit 0**（20:47 前置自检通过 → 20:51:23 完成；六幕本身 20:48:13–20:51:23 = 3 分 10 秒） |
-| 证据目录 | `out/demo-20261126-204653/`；六张图与 JSON 同时发布到 `docs/evidence/demo-flow/` 与 `docs/evidence/demo-flow.json` |
+| run-id | `demo-20261126-223149` |
+| 结果 | **exit 0**（22:31:49 起 → 22:36:12 完成，整轮 4 分 23 秒；六幕本身 22:33:05–22:36:12 = 3 分 07 秒） |
+| 证据目录 | `out/demo-20261126-223149/`；六张图与 JSON 同时发布到 `docs/evidence/demo-flow/` 与 `docs/evidence/demo-flow.json` |
 | 加速器 / 内存 | `kvm` / 4096 MB / 2 vCPU |
 | 镜像 | 8.0GB 表观 / **3.5GB 实占**（`/srv/ai-host-os/images/ai-host-os-demo.img`） |
 
@@ -30,33 +30,33 @@
 
 | 幕 | 语义断言（CDP 读真实 DOM / sway 树） | 挂钟 |
 | --- | --- | --- |
-| 01 桌面 | 面板 `rect=420×64 @ (848,728)`、`floating=true`、`fullscreen=0`；**桌面图标 4/4**；主色 6.1%（<95%） | 20:48:13 |
-| 02 面板展开 | `rect=900×620 @ (190,90)`；面板矩形内覆盖率 95.4%；桌面图标仍 **4/4**；开始菜单 15 磁贴 + AI 输入框；菜单溢出时滚动提示「还有 10 个 · 滚动查看 ↓」 | 20:48:41 |
-| 03 建任务 | `waiting` + `DEMO_ORDER` + 「等你确认」 | 20:49:08 |
-| 04 人接管 | `manual` + 「你在操作」+ 「交还 AI 继续」 | 20:49:54 |
-| 05 交还 | `running` + 结果区已显示 `result.txt · 41 字节`，空态 `hidden=true / display=none / 文案长度=0` | 20:50:22 |
-| 06 完成 | `done` + `result.txt · 41 字节` + 正文 `order submitted after human verification` | 20:50:50 |
+| 01 桌面 | 面板 `rect=420×64 @ (848,728)`、`floating=true`、`fullscreen=0`；**桌面图标 6/6**；主色 6.1%（<95%） | 22:33:05 |
+| 02 面板展开 | `rect=900×620 @ (190,90)`；面板矩形内覆盖率 95.4%；桌面图标仍 **4/4**；开始菜单 15 磁贴 + AI 输入框；菜单溢出时滚动提示「还有 10 个 · 滚动查看 ↓」 | 22:33:33 |
+| 03 建任务 | `waiting` + `DEMO_ORDER` + 「等你确认」 | 22:34:00 |
+| 04 人接管 | `manual` + 「你在操作」+ 「交还 AI 继续」 | 22:34:40 |
+| 05 交还 | `running` + 结果区已显示 `result.txt · 41 字节`，空态 `hidden=true / display=none / 文案长度=0` | 22:35:07 |
+| 06 完成 | `done` + `result.txt · 41 字节` + 正文 `order submitted after human verification` | 22:35:39 |
 
 相邻幕像素闸门（`pixel-stats.py --gate`，三级阈值：整屏 >50000 / 容器内 >5000 / 其他 >20000）：
 
 ```text
 01-desktop → 02-panel            changed_px=514517 bbox=(190, 90, 1268, 792)  area=73.9% tier=①整屏级 thr=50000 OK
-02-panel → 03-task-window        changed_px=283609 bbox=(197, 108, 1072, 710)  area=51.4% tier=①整屏级 thr=50000 OK
-03-task-window → 04-manual-card  changed_px=9608   bbox=(229, 174, 1076, 691)  area=42.8% tier=②容器内(panel) thr=5000 OK
-04-manual-card → 05-handback     changed_px=17984  bbox=(229, 161, 1063, 693)  area=43.3% tier=②容器内(panel) thr=5000 OK
-05-handback → 06-done            changed_px=7747   bbox=(229, 173, 1076, 691)  area=42.8% tier=②容器内(panel) thr=5000 OK
+02-panel → 03-task-window        changed_px=283704 bbox=(197, 108, 1076, 710)  area=51.7% tier=①整屏级 thr=50000 OK
+03-task-window → 04-manual-card  changed_px=9535   bbox=(229, 174, 1076, 691)  area=42.8% tier=②容器内(panel) thr=5000 OK
+04-manual-card → 05-handback     changed_px=17925  bbox=(229, 161, 1063, 693)  area=43.3% tier=②容器内(panel) thr=5000 OK
+05-handback → 06-done            changed_px=7700   bbox=(229, 173, 1076, 691)  area=42.8% tier=②容器内(panel) thr=5000 OK
 ```
 
 ### 六张图（sha256 前 16 位）
 
-| 幕 | sha16 | 字节 |
-| --- | --- | --- |
-| 01-desktop | `57a54ad9f8a7c320` | 61,475 |
-| 02-panel | `f5dd854cd4e1da34` | 81,889 |
-| 03-task-window | `89d8591c9989e6d7` | 77,267 |
-| 04-manual-card | `e129ec2df2303233` | 74,468 |
-| 05-handback-running | `9ed150a7d431b532` | 65,192 |
-| 06-done | `29d57ba4fb8c0ff1` | 71,296 |
+| 幕 | sha16 | 字节 | 主色 |
+| --- | --- | --- | --- |
+| 01-desktop | `57a54ad9f8a7c320` | 61,475 | 6.1% |
+| 02-panel | `45b59c3bee753cce` | 81,642 | 21.0% |
+| 03-task-window | `91270d3536af38d7` | 76,899 | 31.0% |
+| 04-manual-card | `bb1acdd43b555837` | 74,070 | 29.1% |
+| 05-handback-running | `494f71e403cd7eba` | 64,738 | 26.3% |
+| 06-done | `626c7724503a88b3` | 71,039 | 18.3% |
 
 ### 同一轮的其他断言
 

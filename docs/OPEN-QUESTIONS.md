@@ -31,11 +31,26 @@
 - 结论：cage 阶段 IME 无法接入；fcitx5 作为独立包随附（LGPL-2.1，不静态链接、不改），不塞进默认镜像的依赖链。
 - **这条已被 Q3b 取代：换成 sway 后协议齐全，且本轮已实测打通。**
 
-## Q3b. 中文 IME：**已闭环**（2026-11-26 22:15 封板）
+## Q3b. 中文 IME：**已解决**（2026-11-26 22:15 封板）
+
+> **状态：已解决。** 系统级中文输入在 Chromium 里实测打出「你好」（`docs/evidence/ime-zh.png`），
+> 不是页面内兜底。修复已进代码（`os-image/bin/ai-shell-window.sh`）。
 
 一句话结论：**sway → text-input-v3 → fcitx5 → 上屏 这条系统级链路是通的**，
 实测在 Chromium 输入框里打出「你好」。此前所有「卡住」是三个互相独立的原因，其中两个是配置漏项、
 一个是取证方法错误——**没有一个是构建裁剪或合成器缺陷**。
+
+### 最终修法（产品化三步，缺一不可）
+
+| 步 | 做什么 | 位置 | 决定什么 |
+| --- | --- | --- | --- |
+| 1 | `--ozone-platform=wayland --enable-wayland-ime --enable-features=WaylandTextInputV3` | `os-image/bin/ai-shell-window.sh`（kiosk 真实启动参数） | 客户端**会不会建** text-input-v3 对象 |
+| 2 | `profile` 写死到 fcitx5 真实 HOME（`/var/lib/ai-shell/.config/fcitx5/profile`，`DefaultIM=pinyin`，Items 同时列 `keyboard-us`+`pinyin`） | 运行时环境/镜像 | pinyin addon **会不会被加载** |
+| 3 | 会话内 `fcitx5-remote -o` + **`fcitx5-remote -s pinyin`** | 启动脚本（kiosk 之前） | 按键**进不进拼音引擎** |
+
+**哪一环是关键：第 3 步。** 前两步都做完仍只能得到裸拼音 `ihao`——因为新输入上下文的当前输入法是
+`keyboard-us`，`profile` 的 `DefaultIM=pinyin` 管不到这一点（它只保证 addon 被加载）。
+
 
 ### ① 客户端：缺 `--enable-features=WaylandTextInputV3`（已修）
 

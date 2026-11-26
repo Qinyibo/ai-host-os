@@ -1,5 +1,5 @@
 {
-  "generated_at": 1795697483,
+  "generated_at": 1795703772,
   "screenshots": [
     "01-desktop.png",
     "02-panel.png",
@@ -22,10 +22,10 @@
     },
     "tasks": [
       {
-        "elapsed_sec": 132,
-        "id": "tmwxju8wnf80845",
+        "elapsed_sec": 130,
+        "id": "tmwxnl18t3be7f9",
         "label": "DEMO_ORDER",
-        "results_dir": "/work/tmwxju8wnf80845/results",
+        "results_dir": "/work/tmwxnl18t3be7f9/results",
         "scopes": [
           "http://127.0.0.1:8899"
         ],
@@ -36,10 +36,10 @@
         "tab_origin": "127.0.0.1"
       },
       {
-        "elapsed_sec": 1,
-        "id": "tmwxjx1ssa38144",
+        "elapsed_sec": 0,
+        "id": "tmwxnntgqd675a4",
         "label": "CTL_TEST",
-        "results_dir": "/work/tmwxjx1ssa38144/results",
+        "results_dir": "/work/tmwxnntgqd675a4/results",
         "scopes": [
           "http://127.0.0.1:8899"
         ],
@@ -50,7 +50,7 @@
       }
     ],
     "tz": "Asia/Shanghai",
-    "updated_at": 1795697484
+    "updated_at": 1795703771
   },
   "audit_state_changed": 0,
   "audit_challenge": 1,
