@@ -40,7 +40,7 @@ cleanup() {
     rm -f "$STATE/qemu.pid"
     log "退出清理：本轮 qemu 已停止（pid=${qp:-unknown}）"
   fi
-  rm -rf "$LOCKDIR"
+  rm -rf "${LOCKDIR:-/tmp/ai-demo-flow.lock.d}"
   exit "$rc"
 }
 trap cleanup EXIT INT TERM
