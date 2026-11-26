@@ -1,5 +1,5 @@
 [workspace]
-members = ["ai-fused", "ai-powerd", "ai-compositor", "ai-cursord"]
+members = ["ai-fused", "ai-powerd", "ai-compositor", "ai-cursord", "ai-desktop"]
 resolver = "2"
 
 [workspace.package]

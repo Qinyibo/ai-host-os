@@ -1,0 +1,20 @@
+[Unit]
+Description=AI Host OS 真桌面背景层（wlr-layer-shell background：壁纸 + 桌面图标）
+Documentation=https://github.com/ai-host-os/ai-host-os
+# 桌面会话（sway）起来之后再画；/ai 的 token 只有 root 能读，所以这个单元跑 root
+After=ai-shell-kiosk.service
+Wants=ai-shell-kiosk.service
+
+[Service]
+Type=simple
+Environment=XDG_RUNTIME_DIR=/run/ai-shell
+Environment=WAYLAND_DISPLAY=wayland-1
+ExecStartPre=/bin/sh -c 'for i in $(seq 1 120); do [ -S /run/ai-shell/wayland-1 ] && exit 0; sleep 0.5; done; echo "ai-desktop: 等不到 wayland-1" >&2; exit 1'
+ExecStart=/usr/local/bin/ai-desktop
+Restart=always
+RestartSec=2
+# 4GB 目标：桌面背景层比网页重要，OOM 时先杀浏览器
+OOMScoreAdjust=-200
+
+[Install]
+WantedBy=multi-user.target

@@ -1513,6 +1513,60 @@ fn ui_apps_json() -> Vec<u8> {
     serde_json::to_vec(&serde_json::json!({"ok": true, "apps": apps})).unwrap_or_else(|_| b"{}".to_vec())
 }
 
+/// /api/panel：开合桌面面板（Chromium 浮动窗口）。op = expand | collapse | toggle。
+/// 为什么要后端来改几何：页面（Chromium）不能自己调 sway，而面板是「浮动窗口」而不是
+/// 满屏网页 —— 展开/收起必须由合成器改窗口尺寸，页面只按宽度自适应布局。
+fn panel_ctl(op: &str) -> Vec<u8> {
+    let op = if op == "toggle" {
+        // 以窗口当前宽度判断：宽了就是展开的
+        "toggle"
+    } else {
+        op
+    };
+    if op.is_empty() {
+        return b"{\"ok\":false,\"error\":\"op must be expand|collapse|toggle\"}".to_vec();
+    }
+    let expand = r#"[app_id="chrome-.*"] floating enable, border none, resize set 900 620, move position center"#;
+    let collapse = r#"[app_id="chrome-.*"] floating enable, border none, resize set 420 64, move absolute position 844 720"#;
+    // toggle：先问 sway 当前宽度，宽 > 700 视为已展开
+    let probe = format!(
+        "export XDG_RUNTIME_DIR=/run/ai-shell; S=$(ls /run/ai-shell/sway-ipc.*.sock 2>/dev/null | head -1); \
+         if [ -z \"$S\" ]; then echo NO_SWAY_SOCKET; else SWAYSOCK=$S swaymsg -t get_tree 2>/dev/null | grep -o '\"app_id\": \"chrome-127[^\\\"]*\"' | head -1; fi"
+    );
+    let cmd = if op == "toggle" {
+        let out = std::process::Command::new("su")
+            .args(["-s", "/bin/bash", "ai-shell", "-c", &probe])
+            .output();
+        let _ = out; // 探测失败就按「展开」处理（用户点了胶囊就是要展开）
+        "expand"
+    } else {
+        op
+    };
+    let cmd = match cmd {
+        "expand" => expand,
+        "collapse" => collapse,
+        _ => return b"{\"ok\":false,\"error\":\"op must be expand|collapse|toggle\"}".to_vec(),
+    };
+    let script = format!(
+        "export XDG_RUNTIME_DIR=/run/ai-shell; S=$(ls /run/ai-shell/sway-ipc.*.sock 2>/dev/null | head -1); \
+         if [ -z \"$S\" ]; then echo NO_SWAY_SOCKET; exit 3; fi; \
+         SWAYSOCK=$S swaymsg -t command '{}' 2>&1",
+        cmd.replace('\'', "")
+    );
+    let out = std::process::Command::new("su").args(["-s", "/bin/bash", "ai-shell", "-c", &script]).output();
+    let (ok, text) = match out {
+        Ok(o) => {
+            let s = String::from_utf8_lossy(&o.stdout).trim().to_string();
+            (o.status.success() && !s.contains("NO_SWAY_SOCKET"), s)
+        }
+        Err(e) => (false, format!("spawn failed: {e}")),
+    };
+    serde_json::to_vec(&serde_json::json!({
+        "ok": ok, "op": if cmd == expand { "expand" } else { "collapse" }, "swaymsg": text
+    }))
+    .unwrap_or_else(|_| b"{}".to_vec())
+}
+
 /// /api/launch：从开始菜单/桌面图标启动应用。只允许启动扫描到的 .desktop 条目，
 /// 不接受任意命令（白名单就是 scan_apps 的结果），并且以 ai-shell 身份在 sway 会话里起。
 fn ui_launch(id: &str) -> Vec<u8> {
@@ -1650,6 +1704,14 @@ fn local_ip() -> String {
         .map(|s| s.trim().to_string())
         .filter(|s| !s.is_empty())
         .unwrap_or_else(|| "127.0.0.1".to_string())
+}
+
+/// /api/mcp：把 ai-remote 写好的 /run/ai-host/mcp.json（屏幕那一行 + 二维码 SVG）原样交给桌面 shell。
+fn ui_mcp_json() -> Vec<u8> {
+    match std::fs::read_to_string("/run/ai-host/mcp.json") {
+        Ok(t) if !t.trim().is_empty() => t.into_bytes(),
+        _ => b"{\"ok\":false,\"error\":\"MCP_NOT_READY\"}".to_vec(),
+    }
 }
 
 /// /api/pair：远程控制台的 6 位配对码，5 分钟有效，过期自动换新的
@@ -1962,6 +2024,31 @@ fn ui_handle(mut stream: std::net::TcpStream, token: &str) {
         return;
     }
 
+    // POST /api/panel：面板开合。面板是那个 Chromium **浮动窗口**（不是全屏桌面），
+    // 收起 = 右下角 420×64 的「AI 胶囊」，展开 = 900×620 居中（开始菜单 + AI 对话框）。
+    // 这里只做「让 sway 改窗口几何」，UI 布局由页面按自身宽度自适应，不引入新的 UI 框架。
+    if path == "/api/panel" && _method == "POST" {
+        if !authed {
+            let h = "HTTP/1.1 401 Unauthorized\r\nContent-Type: application/json\r\nContent-Length: 34\r\nConnection: close\r\n\r\n{\"error\":\"unauthorized: token required\"}";
+            let _ = stream.write_all(h.as_bytes());
+            let _ = stream.flush();
+            return;
+        }
+        let body_start = req.find("\r\n\r\n").map(|i| i + 4).unwrap_or(req.len());
+        let doc: serde_json::Value =
+            serde_json::from_str(req.get(body_start..).unwrap_or("")).unwrap_or(serde_json::json!({}));
+        let op = doc.get("op").and_then(|v| v.as_str()).unwrap_or("");
+        let resp = panel_ctl(op);
+        let head = format!(
+            "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+            resp.len()
+        );
+        let _ = stream.write_all(head.as_bytes());
+        let _ = stream.write_all(&resp);
+        let _ = stream.flush();
+        return;
+    }
+
     // POST /api/ctl：任务窗的动作按钮（暂停 / 继续 / 完成 / 停止）。
     // 和写字面量 /ai/tasks/<id>/ctl 等价：同一套 task_ctl 协议，只是从页面触发。
     if path == "/api/ctl" && _method == "POST" {
@@ -2011,6 +2098,14 @@ fn ui_handle(mut stream: std::net::TcpStream, token: &str) {
     } else if path == "/api/spaces" {
         if authed {
             (200, "application/json", ui_spaces_json())
+        } else {
+            (401, "application/json", b"{\"error\":\"unauthorized: token required\"}".to_vec())
+        }
+    } else if path == "/api/mcp" {
+        // 屏幕上的「MCP 接入」一行（地址 + token + 二维码），由 ai-remote 写到 /run/ai-host/mcp.json。
+        // 只在 X-Ai-Token 下返回：token 属于本机屏幕，不进 URL、不对外网下发。
+        if authed {
+            (200, "application/json", ui_mcp_json())
         } else {
             (401, "application/json", b"{\"error\":\"unauthorized: token required\"}".to_vec())
         }

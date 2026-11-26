@@ -17,6 +17,44 @@ async function api(path) {
   return r.json();
 }
 
+// ---------------------------------------------------------------- 真桌面的两层
+// 背景层（壁纸 + 桌面图标）是独立进程 ai-desktop（wlr-layer-shell background），
+// 这个页面只是**浮动面板**：收起 = 右下角 420×64 的「AI 胶囊」，展开 = 900×620 居中。
+// 几何由后端 /api/panel 通过 sway IPC 改，页面只按自身宽度自适应（所以不用前端猜窗口尺寸）。
+const LAYER = new URLSearchParams(location.search).has('layer');
+const CAPSULE_BREAK = 600; // 面板宽度 < 600 视为收起态
+if (LAYER) document.body.classList.add('layer');
+
+function capsuleMode() { return window.innerWidth < CAPSULE_BREAK; }
+async function panelOp(op) {
+  try {
+    await fetch('/api/panel', {
+      method: 'POST',
+      headers: authHeaders({'Content-Type': 'application/json'}),
+      body: JSON.stringify({op}),
+    });
+  } catch (e) { /* 面板开合失败不阻塞页面 */ }
+}
+function applyCapsule() {
+  const cap = capsuleMode();
+  document.body.classList.toggle('capsule-mode', cap);
+  const el = $('capsule');
+  if (el) el.hidden = !cap;
+  // 从胶囊展开成面板：直接给用户开始菜单（不然展开了个空桌面）
+  if (!cap && document.body.dataset.wasCapsule === '1') {
+    document.body.dataset.wasCapsule = '0';
+    setTimeout(() => { try { toggleStart(true); } catch (e) {} }, 120);
+  }
+  if (cap) document.body.dataset.wasCapsule = '1';
+}
+function bindCapsule() {
+  const el = $('capsule');
+  if (!el) return;
+  el.addEventListener('click', () => panelOp('expand'));
+  applyCapsule();
+}
+window.addEventListener('resize', applyCapsule);
+
 const STEP_DEFS = ['批准', 'AI 执行', '等你确认', '完成'];
 // 步骤条的当前位置完全由真实状态推出：waiting 带 handoff（tab_origin）才是「等你确认」，
 // 不带 handoff 的 waiting 是「等你批准」。
@@ -167,9 +205,43 @@ async function tick() {
     renderTasks(s);
   } catch (e) { $('status').textContent = '读取失败: ' + e.message; }
   $('clock').textContent = fmtClock();
+  // 胶囊态也要能一眼看出在跑什么
+  const capMeta = $('capsule-meta');
+  if (capMeta) {
+    const st = $('status').textContent;
+    capMeta.textContent = st.length > 22 ? st.slice(0, 22) + '…' : st;
+  }
 }
 refreshPair();
 setInterval(refreshPair, 30000);
+
+// 屏幕上的「AI 接入」：MCP 地址 + token + 二维码，任何支持 MCP 的客户端填进去就能连。
+// 数据来自 ai-remote 写的 /run/ai-host/mcp.json（ai-fused 只在 X-Ai-Token 下转发），
+// token 只出现在本机这块屏幕上：不进 URL、不写日志、不下发到页面以外。
+async function refreshMcp() {
+  try {
+    const m = await api('/api/mcp');
+    if (!m || !m.line) return;
+    const line = $('amb-mcp');
+    if (line) {
+      line.textContent = m.line;
+      line.title = '点一下复制这行，填进支持 MCP 的客户端';
+      if (!line.dataset.bound) {
+        line.dataset.bound = '1';
+        line.addEventListener('click', () => {
+          try { navigator.clipboard.writeText(m.line); line.style.background = 'rgba(53,87,73,.12)'; setTimeout(() => { line.style.background = ''; }, 600); } catch (e) { /* 没有剪贴板权限就手动选 */ }
+        });
+      }
+    }
+    const qr = $('amb-qr');
+    if (qr && m.qr_svg && m.qr_svg.trim().startsWith('<svg') && qr.dataset.done !== String(m.generated_at)) {
+      qr.innerHTML = m.qr_svg;
+      qr.dataset.done = String(m.generated_at);
+    }
+  } catch (e) { /* 还没生成 MCP 接入信息时静默 */ }
+}
+refreshMcp();
+setInterval(refreshMcp, 60000);
 // 默认是桌面（系统栏 + 任务面板）；待机看板只在「空闲 60s」或用户按 Esc 时出现，
 // 任何键鼠交互立刻回桌面。
 const FORCE_DESKTOP = new URLSearchParams(location.search).has("desktop");
@@ -207,10 +279,16 @@ document.addEventListener('keydown', (e) => {
   if (!typing && (e.key === 's' || e.key === 'S')) { toggleScreen(); wakeDesktop(); return; }
   if (!typing && (e.key === 'r' || e.key === 'R')) { openDocs(); wakeDesktop(); return; }
   // 开始菜单：Super / F1 开合；打开时方向键选中、回车启动、Esc 收起
-  if (e.key === 'Meta' || e.key === 'OS' || e.key === 'F1') { e.preventDefault(); toggleStart(); return; }
+  if (e.key === 'Meta' || e.key === 'OS' || e.key === 'F1') {
+    e.preventDefault();
+    if (LAYER) { panelOp('toggle'); return; }
+    toggleStart();
+    return;
+  }
   if (!startOpen()) {
     if (!typing && (e.key === 'b' || e.key === 'B')) { toggleBoard(); return; }
-    if (e.key === 'Escape') { toggleBoard(); return; }
+    // layer 模式下 Esc = 面板收起成胶囊（sway 快捷键抢不到时这里是兜底）
+    if (e.key === 'Escape') { if (LAYER && !capsuleMode()) { panelOp('collapse'); return; } toggleBoard(); return; }
   } else {
     if (e.key === 'Escape') { e.preventDefault(); toggleStart(false); return; }
     if (e.key === 'ArrowDown') { e.preventDefault(); moveSel(1); return; }
@@ -221,6 +299,7 @@ document.addEventListener('keydown', (e) => {
 });
 document.addEventListener('mousemove', wakeDesktop);
 document.addEventListener('click', wakeDesktop);
+bindCapsule();
 wakeDesktop();
 tick();
 setInterval(tick, 3000);
@@ -275,6 +354,8 @@ async function loadApps() {
 const CATS = ['办公', '创作', '系统'];
 // 没装应用的分组也显示出来，摆「点击安装」占位：让用户一眼看到这个系统将来有什么
 const CAT_HINT = { 办公: '文档 / 表格 / 演示', 创作: '图像 / 音视频 / 开发', 系统: '终端 / 设置 / 工具' };
+// ArtCraft Launcher 的 .desktop id（办公组三个占位都绑到它，按需下载 WordCraft/GridCraft/DeckCraft）
+const ART_LAUNCHER_ID = 'ai.storyteller.artcraft-launcher.desktop';
 function renderStartApps() {
   const box = $('sm-apps');
   if (!box) return;
@@ -286,15 +367,31 @@ function renderStartApps() {
     h.textContent = cat;
     box.appendChild(h);
     if (!items.length) {
-      const ph = document.createElement('button');
-      ph.type = 'button';
-      ph.className = 'sm-app placeholder';
-      ph.innerHTML = '<span class="sm-ico">＋</span><span class="sm-name">点击安装</span>' +
-                     '<span class="sm-hint">' + esc(CAT_HINT[cat] || '') + '</span>';
-      ph.addEventListener('click', () => {
-        $('ai-state').textContent = '还没有「' + cat + '」类应用，把 .desktop 放进 /usr/share/applications 就会出现在这里';
-      });
-      box.appendChild(ph);
+      // 「办公」不预装套件（LibreOffice 约 400MB，4GB 机吃不消）：
+      // 三个占位直接绑到 ArtCraft Launcher，点了就打开 launcher，由它按需下载 WordCraft/GridCraft/DeckCraft。
+      const OFFICE = [
+        { name: '文档', hint: 'WordCraft' },
+        { name: '表格', hint: 'GridCraft' },
+        { name: '演示', hint: 'DeckCraft' },
+      ];
+      const grid = document.createElement('div');
+      grid.className = 'sm-grid';
+      for (const o of OFFICE) {
+        const b = document.createElement('button');
+        b.type = 'button';
+        b.className = 'sm-app placeholder';
+        b.innerHTML = '<span class="sm-ico">' + esc(o.name.slice(0, 1)) + '</span>' +
+                      '<span class="sm-name">' + esc(o.name) + '</span>' +
+                      '<span class="sm-hint">点击安装 · 由 ArtCraft Launcher 提供</span>';
+        const act = () => {
+          $('ai-state').textContent = o.name + '：已打开 ArtCraft Launcher，在里面选 ' + o.hint + ' 安装';
+          launchApp(ART_LAUNCHER_ID, 'ArtCraft Launcher');
+        };
+        b.addEventListener('click', act);
+        grid.appendChild(b);
+        smItems.push({ el: b, action: act });
+      }
+      box.appendChild(grid);
       continue;
     }
     const grid = document.createElement('div');
@@ -337,6 +434,8 @@ function findApp(keys) {
 function renderDeskIcons() {
   const box = $('deskicons');
   if (!box) return;
+  // layer 模式下桌面图标由 ai-desktop（background 层）画，页面不再画第二份
+  if (LAYER) { box.innerHTML = ''; return; }
   box.innerHTML = '';
   for (const slot of DESK_SLOTS) {
     const app = findApp(slot.keys);

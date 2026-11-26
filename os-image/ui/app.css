@@ -44,9 +44,11 @@ h1{font-size:18px;margin:0 0 12px}
   display:flex;flex-direction:column;
   align-items:center;justify-content:center;gap:6px;z-index:10}
 /* 看板是「另一层」，不是桌面上的叠字：任务面板/启动面板/快捷方式/系统栏整层让位。
-   底色保持透明，让 body 的壁纸渐变透出来（主色占比因此不会冲上 95% 硬线）。 */
+   底色保持透明，让 body 的壁纸渐变透出来（主色占比因此不会冲上 95% 硬线）。
+   注意 .startmenu 才是启动面板的真实类名（.launcher 是早期残留，两个都留着以防旧页面）。 */
 body.board-on .desk,
 body.board-on .launcher,
+body.board-on .startmenu,
 body.board-on .shortcuts,
 body.board-on .bar{visibility:hidden}
 .ambient-num{font-size:64px;font-weight:700;font-variant-numeric:tabular-nums;color:var(--ink)}
@@ -156,4 +158,34 @@ body.start-on .desk{opacity:.55}
 
 /* 远程控制台：待机看板大号地址 + 配对码；系统栏小字地址 */
 .ambient-pair{margin-top:18px;font-size:22px;font-weight:700;color:var(--accent);font-variant-numeric:tabular-nums}
+/* 屏幕上的「AI 接入」一行：可直接复制（点一下），旁边是二维码。
+   token 只在本机屏幕上出现，不进 URL、不写日志。 */
+.ambient-mcp{margin-top:14px;max-width:min(920px,86vw);font:12px/1.45 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;
+  color:var(--ink);background:rgba(251,250,243,.72);border:1px solid var(--line);border-radius:10px;
+  padding:8px 12px;word-break:break-all;cursor:copy;user-select:all}
+.ambient-mcp:empty{display:none}
+.ambient-qr{margin-top:10px;width:104px;height:104px;background:#fff;border:1px solid var(--line);
+  border-radius:8px;padding:4px;box-sizing:content-box}
+.ambient-qr:empty{display:none}
+.ambient-qr svg{width:100%;height:100%;display:block}
 .pair{color:var(--muted);font-size:12px;font-variant-numeric:tabular-nums}
+
+/* ================= 真桌面的两层：ai-desktop 背景层 + 浮动面板 =================
+   背景层（壁纸+图标）由 /usr/local/bin/ai-desktop 用 wlr-layer-shell 画在 background 层，
+   所以这个页面在 layer 模式下必须是透明的：否则面板窗口会把壁纸盖成一块纸色矩形。 */
+body.layer{background:transparent;padding-bottom:0}
+body.layer .desk{padding:18px}
+body.layer .deskicons{display:none}          /* 图标归 ai-desktop，页面不再画一份 */
+body.layer .shortcuts{display:none}
+body.layer .bar{padding:0 14px}
+
+/* 收起态：右下角 420×64 的「AI 胶囊」。页面按自身宽度自适应，不靠前端猜窗口尺寸。 */
+.capsule{position:fixed;inset:8px;display:flex;align-items:center;gap:10px;padding:0 18px;
+  background:rgba(255,255,255,.92);border:1px solid var(--line);border-radius:26px;
+  box-shadow:0 2px 10px rgba(40,52,44,.08);cursor:pointer;user-select:none}
+.capsule-dot{width:9px;height:9px;border-radius:50%;background:var(--accent);flex:none}
+.capsule-text{font-weight:600;color:var(--accent);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.capsule-meta{margin-left:auto;color:var(--muted);font-size:12px;font-variant-numeric:tabular-nums}
+body.capsule-mode .desk,body.capsule-mode .shortcuts,body.capsule-mode .bar,
+body.capsule-mode .startmenu,body.capsule-mode .deskicons,body.capsule-mode .ambient{display:none!important}
+body.capsule-mode{padding-bottom:0;overflow:hidden}
