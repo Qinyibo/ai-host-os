@@ -132,10 +132,27 @@ function renderTasks(summary) {  const list = $('tasks');
   }
 }
 
-async function tick() {
-  try { renderTasks(await api('/api/tasks')); } catch (e) { $('status').textContent = '读取失败: ' + e.message; }
+// 时钟：优先用服务端给的时区（/api/tasks 里的 tz），避免 VM 时区没设时显示 UTC
+let serverTz = '';
+function fmtClock() {
+  if (serverTz) {
+    try {
+      return new Intl.DateTimeFormat('zh-CN', {
+        timeZone: serverTz, hour: '2-digit', minute: '2-digit', hour12: false,
+      }).format(new Date());
+    } catch (e) { /* 时区名不合法就退回本地 */ }
+  }
   const d = new Date();
-  $('clock').textContent = String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0');
+  return String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0');
+}
+
+async function tick() {
+  try {
+    const s = await api('/api/tasks');
+    if (s && s.tz) serverTz = s.tz;
+    renderTasks(s);
+  } catch (e) { $('status').textContent = '读取失败: ' + e.message; }
+  $('clock').textContent = fmtClock();
 }
 // 默认是桌面（系统栏 + 任务面板）；待机看板只在「空闲 60s」或用户按 Esc 时出现，
 // 任何键鼠交互立刻回桌面。
@@ -240,17 +257,30 @@ async function loadApps() {
 }
 
 const CATS = ['办公', '创作', '系统'];
+// 没装应用的分组也显示出来，摆「点击安装」占位：让用户一眼看到这个系统将来有什么
+const CAT_HINT = { 办公: '文档 / 表格 / 演示', 创作: '图像 / 音视频 / 开发', 系统: '终端 / 设置 / 工具' };
 function renderStartApps() {
   const box = $('sm-apps');
   if (!box) return;
   box.innerHTML = '';
   for (const cat of CATS) {
     const items = appList.filter((a) => a.category === cat);
-    if (!items.length) continue;
     const h = document.createElement('div');
     h.className = 'sm-cat';
     h.textContent = cat;
     box.appendChild(h);
+    if (!items.length) {
+      const ph = document.createElement('button');
+      ph.type = 'button';
+      ph.className = 'sm-app placeholder';
+      ph.innerHTML = '<span class="sm-ico">＋</span><span class="sm-name">点击安装</span>' +
+                     '<span class="sm-hint">' + esc(CAT_HINT[cat] || '') + '</span>';
+      ph.addEventListener('click', () => {
+        $('ai-state').textContent = '还没有「' + cat + '」类应用，把 .desktop 放进 /usr/share/applications 就会出现在这里';
+      });
+      box.appendChild(ph);
+      continue;
+    }
     const grid = document.createElement('div');
     grid.className = 'sm-grid';
     for (const a of items) {
@@ -259,6 +289,7 @@ function renderStartApps() {
       b.className = 'sm-app';
       b.innerHTML = '<span class="sm-ico">' + esc((a.icon || a.name || '?').slice(0, 1)) + '</span>' +
                     '<span class="sm-name">' + esc(a.name) + '</span>';
+      loadIcon(a.id, b.querySelector('.sm-ico'));
       b.addEventListener('click', () => launchApp(a.id, a.name));
       grid.appendChild(b);
       smItems.push({ el: b, action: () => launchApp(a.id, a.name) });
@@ -293,19 +324,44 @@ function renderDeskIcons() {
   box.innerHTML = '';
   for (const slot of DESK_SLOTS) {
     const app = findApp(slot.keys);
+    // 未安装的不上桌面（不在桌面上放半成品）；要装什么看开始菜单的占位分组
+    if (!app) continue;
     const b = document.createElement('button');
     b.type = 'button';
-    b.className = 'dicon' + (app ? '' : ' missing');
-    b.innerHTML = '<span class="dicon-ico">' + esc((app && app.icon ? app.icon : slot.name).slice(0, 1)) + '</span>' +
-                  '<span class="dicon-name">' + esc(app ? app.name : slot.name + '（未安装）') + '</span>';
-    if (app) {
-      b.addEventListener('click', () => launchApp(app.id, app.name));
-      b.addEventListener('dblclick', () => launchApp(app.id, app.name));
-    } else {
-      b.disabled = true;
-    }
+    b.className = 'dicon';
+    const ico = document.createElement('span');
+    ico.className = 'dicon-ico';
+    ico.textContent = (app.icon || app.name || '?').slice(0, 1);
+    const nameEl = document.createElement('span');
+    nameEl.className = 'dicon-name';
+    nameEl.textContent = app.name;
+    b.appendChild(ico);
+    b.appendChild(nameEl);
+    loadIcon(app.id, ico);
+    b.addEventListener('click', () => launchApp(app.id, app.name));
+    b.addEventListener('dblclick', () => launchApp(app.id, app.name));
     box.appendChild(b);
   }
+}
+
+// 真实图标：/api/icon 需要 token 头，<img src> 带不了 → fetch 成 blob 再挂上去
+const iconCache = new Map();
+async function loadIcon(id, el) {
+  if (!id) return;
+  try {
+    let url = iconCache.get(id);
+    if (!url) {
+      const r = await fetch('/api/icon?id=' + encodeURIComponent(id), {headers: authHeaders(), cache: 'force-cache'});
+      if (!r.ok) return;
+      url = URL.createObjectURL(await r.blob());
+      iconCache.set(id, url);
+    }
+    const img = document.createElement('img');
+    img.src = url;
+    img.alt = '';
+    el.textContent = '';
+    el.appendChild(img);
+  } catch (e) { /* 取不到就保留首字母占位 */ }
 }
 
 async function launchApp(id, name) {

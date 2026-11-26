@@ -55,6 +55,10 @@ if [ "${1:-}" != "--no-boot" ]; then
     mkdir -p /var/lib/ai-shell /run/ai-shell; chown ai-shell:ai-shell /var/lib/ai-shell /run/ai-shell
     command -v grim >/dev/null 2>&1 || DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends grim >/tmp/grim.log 2>&1 || true
     command -v seatd >/dev/null 2>&1 || DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends seatd >/tmp/seatd.log 2>&1 || true
+    # 时区：VM 默认是 UTC，桌面时钟会差 8 小时（回归过一次，固定在这里设）
+    ln -sf /usr/share/zoneinfo/Asia/Shanghai /etc/localtime 2>/dev/null || true
+    echo Asia/Shanghai > /etc/timezone 2>/dev/null || true
+    timedatectl set-timezone Asia/Shanghai 2>/dev/null || true
     systemctl enable --now seatd 2>/dev/null || true
     systemctl stop ai-shell-kiosk 2>/dev/null || true
     systemctl stop ai-fused; umount -l /work 2>/dev/null; umount -l /ai 2>/dev/null; systemctl start ai-fused

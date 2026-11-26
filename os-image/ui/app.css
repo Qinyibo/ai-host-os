@@ -15,7 +15,7 @@ body{
     var(--paper);
   padding-bottom:var(--bar);
 }
-.desk{padding:28px;max-width:980px}
+.desk{padding:28px 28px 28px 132px;max-width:980px}
 .panel{background:var(--panel);border:1px solid var(--line);border-radius:var(--radius);padding:18px 20px}
 h1{font-size:18px;margin:0 0 12px}
 .tasks{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:8px}
@@ -119,6 +119,9 @@ button.shortcut:hover{border-color:var(--accent);color:var(--accent)}
 .sm-results{margin:10px 0}
 .sm-cat{font-size:12px;color:var(--muted);margin:10px 0 6px;letter-spacing:.08em}
 .sm-grid{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}
+.sm-app.placeholder{display:flex;align-items:center;gap:8px;width:100%;border-style:dashed;color:var(--muted);cursor:pointer}
+.sm-app.placeholder .sm-ico{background:transparent;border-style:dashed}
+.sm-ico img{width:26px;height:26px;object-fit:contain;display:block}
 .sm-app{display:flex;flex-direction:column;align-items:center;gap:6px;padding:12px 6px;
   border:1px solid var(--line);border-radius:12px;background:var(--field);color:var(--ink);cursor:pointer}
 .sm-app:hover,.sm-row:hover,.sm-row.sel{border-color:var(--accent);background:var(--highlight)}
@@ -135,15 +138,18 @@ button.shortcut:hover{border-color:var(--accent);color:var(--accent)}
 .sm-ai-title{font-size:12px;color:var(--muted);margin-bottom:6px}
 .sm-ai-state{font-size:12px;color:var(--muted);margin-top:6px;word-break:break-all}
 
-/* 桌面图标 */
-.deskicons{position:fixed;right:18px;top:52px;display:grid;grid-template-columns:repeat(2,88px);gap:10px;z-index:5}
+/* 桌面图标：从左上角起按网格排（先往下、再往右），标签单行 + 省略号 */
+.deskicons{position:fixed;left:18px;top:52px;display:grid;grid-auto-flow:column;
+  grid-template-rows:repeat(6,auto);grid-auto-columns:96px;gap:10px 6px;z-index:5;max-width:44vw}
 .dicon{display:flex;flex-direction:column;align-items:center;gap:6px;padding:10px 4px;border-radius:12px;
-  border:1px solid transparent;background:transparent;color:var(--ink);cursor:pointer;font:inherit}
+  border:1px solid transparent;background:transparent;color:var(--ink);cursor:pointer;font:inherit;width:96px}
 .dicon:hover{border-color:var(--line);background:var(--panel)}
 .dicon.missing{opacity:.45;cursor:default}
 .dicon-ico{width:40px;height:40px;border-radius:11px;background:var(--panel);border:1px solid var(--line);
-  display:grid;place-items:center;font-weight:700;color:var(--accent)}
-.dicon-name{font-size:12px;text-align:center;line-height:1.2}
+  display:grid;place-items:center;font-weight:700;color:var(--accent);overflow:hidden}
+.dicon-ico img{width:32px;height:32px;object-fit:contain;display:block}
+.dicon-name{font-size:12px;text-align:center;line-height:1.2;white-space:nowrap;overflow:hidden;
+  text-overflow:ellipsis;max-width:88px}
 #start-btn{background:transparent;border:0;font:inherit;font-weight:700;color:var(--accent);cursor:pointer;padding:0}
 /* 开始菜单打开时把桌面内容压暗一点，视觉上是「一层」 */
 body.start-on .desk{opacity:.55}

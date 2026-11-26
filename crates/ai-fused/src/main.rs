@@ -1421,6 +1421,7 @@ fn ui_tasks_json() -> Vec<u8> {
         },
         "tasks": tasks,
         "updated_at": now,
+        "tz": local_tz_name(),
     });
     serde_json::to_vec(&doc).unwrap_or_else(|_| b"{}".to_vec())
 }
@@ -1638,6 +1639,81 @@ fn ui_spaces_json() -> Vec<u8> {
 
 /// /api/results：桌面「项目资料」页——真读 /var/lib/ai-host/work/<task_id>/results/ 下的文件。
 /// 直接读后端目录而不是 /work，避免 fuse 自读自。
+/// 本机时区名（给桌面 shell 的时钟用；VM 时区没设时前端就退回本地时间）
+fn local_tz_name() -> String {
+    if let Ok(s) = std::fs::read_to_string("/etc/timezone") {
+        let t = s.trim().to_string();
+        if !t.is_empty() {
+            return t;
+        }
+    }
+    if let Ok(l) = std::fs::read_link("/etc/localtime") {
+        let s = l.to_string_lossy().to_string();
+        if let Some(i) = s.find("zoneinfo/") {
+            return s[i + "zoneinfo/".len()..].to_string();
+        }
+    }
+    "UTC".to_string()
+}
+
+/// /api/icon?id=xxx.desktop：把 .desktop 里的 Icon= 解析成真实图片文件
+/// 找不到返回 404（前端保留首字母占位，不阻塞渲染）
+fn ui_icon_bytes(id: &str) -> Option<(String, Vec<u8>)> {
+    if id.is_empty() || id.contains('/') || id.contains("..") {
+        return None;
+    }
+    let mut icon = String::new();
+    for dir in ["/usr/share/applications", "/usr/local/share/applications"] {
+        let p = format!("{dir}/{id}");
+        if let Ok(text) = std::fs::read_to_string(&p) {
+            for line in text.lines() {
+                if let Some(v) = line.trim().strip_prefix("Icon=") {
+                    icon = v.trim().to_string();
+                    break;
+                }
+            }
+            if !icon.is_empty() {
+                break;
+            }
+        }
+    }
+    if icon.is_empty() {
+        return None;
+    }
+    let mut names: Vec<String> = vec![icon.clone()];
+    if let Some(base) = icon.rsplit('/').next() {
+        names.push(base.to_string());
+    }
+    let sizes = ["256x256", "128x128", "64x64", "48x48", "scalable", "32x32"];
+    for n in &names {
+        for ext in ["png", "svg", "xpm"] {
+            for s in &sizes {
+                for theme in ["hicolor", "Adwaita", "breeze", "Papirus"] {
+                    let p = format!("/usr/share/icons/{theme}/{s}/apps/{n}.{ext}");
+                    if let Ok(b) = std::fs::read(&p) {
+                        let ct = match ext {
+                            "svg" => "image/svg+xml",
+                            "xpm" => "image/x-xpixmap",
+                            _ => "image/png",
+                        };
+                        return Some((ct.to_string(), b));
+                    }
+                }
+            }
+            let p = format!("/usr/share/pixmaps/{n}.{ext}");
+            if let Ok(b) = std::fs::read(&p) {
+                let ct = match ext {
+                    "svg" => "image/svg+xml",
+                    "xpm" => "image/x-xpixmap",
+                    _ => "image/png",
+                };
+                return Some((ct.to_string(), b));
+            }
+        }
+    }
+    None
+}
+
 fn ui_results_json(query: &str) -> Vec<u8> {
     const MAX_INLINE: u64 = 8192;
     let want = query
@@ -1884,6 +1960,20 @@ fn ui_handle(mut stream: std::net::TcpStream, token: &str) {
             (200, "application/json", ui_spaces_json())
         } else {
             (401, "application/json", b"{\"error\":\"unauthorized: token required\"}".to_vec())
+        }
+    } else if path == "/api/icon" {
+        if !authed {
+            (401, "application/json", b"{\"error\":\"unauthorized: token required\"}".to_vec())
+        } else {
+            let id = query
+                .split('&')
+                .find_map(|kv| kv.strip_prefix("id="))
+                .unwrap_or("")
+                .to_string();
+            match ui_icon_bytes(&id) {
+                Some((ct, body)) => (200, Box::leak(ct.into_boxed_str()), body),
+                None => (404, "application/json", b"{\"error\":\"no icon\"}".to_vec()),
+            }
         }
     } else if path == "/api/results" {
         if authed {

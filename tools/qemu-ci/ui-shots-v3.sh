@@ -53,6 +53,8 @@ cat > "$STATE/setup-v3.sh" <<'EOS'
 set -u
 AS() { su -s /bin/bash ai-shell -c "$1"; }
 mkdir -p /usr/share/applications
+# 终端应用：镜像不一定带 foot，缺就用 apt 装上（开始菜单「终端」和第四幕都依赖它）
+command -v foot >/dev/null 2>&1 || timeout 90 env DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends foot 2>&1 | tail -2
 cat > /usr/share/applications/terminal.desktop <<'EOF'
 [Desktop Entry]
 Type=Application
@@ -79,7 +81,7 @@ $SSH 'bash /tmp/setup-v3.sh' 2>&1 | sed 's/^/  /'
 
 # 等窗口真的映射（app_id >= 1），最多 20s
 for _ in $(seq 1 20); do
-  n=$(ssh_run 'su -s /bin/bash ai-shell -c "export XDG_RUNTIME_DIR=/run/ai-shell WAYLAND_DISPLAY=wayland-1; swaymsg -t get_tree 2>/dev/null | grep -c app_id"' | tr -dc '0-9')
+  n=$(ssh_run 'su -s /bin/bash ai-shell -c "export XDG_RUNTIME_DIR=/run/ai-shell WAYLAND_DISPLAY=wayland-1 SWAYSOCK=$(ls /run/ai-shell/sway-ipc.*.sock 2>/dev/null | head -1); swaymsg -t get_tree 2>/dev/null | grep -c app_id"' | tr -dc '0-9')
   [ "${n:-0}" -ge 1 ] && break; sleep 1
 done
 log "  已映射窗口 app_id 数=${n:-0}"
@@ -114,14 +116,14 @@ log "    start-menu → search changed_px=$d"
 log "4/4 回车启动终端 → sway 树里必须出现 app_id 含 foot 的 con"
 python3 "$QCI/qmp-key.py" "$QMP" ret >/dev/null 2>&1
 sleep 6
-TREE=$(ssh_run 'su -s /bin/bash ai-shell -c "export XDG_RUNTIME_DIR=/run/ai-shell WAYLAND_DISPLAY=wayland-1; swaymsg -t get_tree 2>/dev/null"')
+TREE=$(ssh_run 'su -s /bin/bash ai-shell -c "export XDG_RUNTIME_DIR=/run/ai-shell WAYLAND_DISPLAY=wayland-1 SWAYSOCK=$(ls /run/ai-shell/sway-ipc.*.sock 2>/dev/null | head -1); swaymsg -t get_tree 2>/dev/null"')
 printf '%s\n' "$TREE" > "$STATE/tree.txt"
 FOOT=$(printf '%s\n' "$TREE" | grep -c 'app_id.*foot')
 if [ "${FOOT:-0}" = "0" ]; then
   log "    回车没起 foot，直接 swaymsg exec foot 兜底"
-  ssh_run 'su -s /bin/bash ai-shell -c "export XDG_RUNTIME_DIR=/run/ai-shell WAYLAND_DISPLAY=wayland-1; swaymsg exec foot" >/dev/null 2>&1'
+  ssh_run 'su -s /bin/bash ai-shell -c "export XDG_RUNTIME_DIR=/run/ai-shell WAYLAND_DISPLAY=wayland-1 SWAYSOCK=$(ls /run/ai-shell/sway-ipc.*.sock 2>/dev/null | head -1); swaymsg exec foot" >/dev/null 2>&1'
   sleep 5
-  TREE=$(ssh_run 'su -s /bin/bash ai-shell -c "export XDG_RUNTIME_DIR=/run/ai-shell WAYLAND_DISPLAY=wayland-1; swaymsg -t get_tree 2>/dev/null"')
+  TREE=$(ssh_run 'su -s /bin/bash ai-shell -c "export XDG_RUNTIME_DIR=/run/ai-shell WAYLAND_DISPLAY=wayland-1 SWAYSOCK=$(ls /run/ai-shell/sway-ipc.*.sock 2>/dev/null | head -1); swaymsg -t get_tree 2>/dev/null"')
   printf '%s\n' "$TREE" > "$STATE/tree.txt"
   FOOT=$(printf '%s\n' "$TREE" | grep -c 'app_id.*foot')
 fi
