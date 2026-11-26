@@ -17,6 +17,34 @@
 set -uo pipefail
 source "$(dirname "$0")/lib.sh"
 
+STATE="$WORK/run/demo-flow"
+KEY="$WORK/hot/id_ed25519"
+OUT="$REPO/docs/evidence/demo-flow"
+JSON="$REPO/docs/evidence/demo-flow.json"
+IMG="${DEMO_IMG:-$IMAGES/ai-host-os-demo.img}"
+
+# 本轮是否由我们起 qemu：只有自己起的才在退出时杀，--reuse 的 display VM 绝不动。
+QEMU_OWN=0
+cleanup() {
+  local rc=$?
+  trap - EXIT INT TERM
+  if [ "${QEMU_OWN:-0}" = "1" ]; then
+    local qp pat
+    qp=$(cat "$STATE/qemu.pid" 2>/dev/null || echo "")
+    [ -n "$qp" ] && kill "$qp" 2>/dev/null
+    # setsid 后 $! 可能指向已退出的父壳：按本轮唯一的磁盘镜像路径精确定位，绝不误杀别的 VM
+    pat="qemu-system-x86_64.*$STATE/disk.qcow2"
+    pkill -f "$pat" 2>/dev/null
+    for _ in $(seq 1 25); do pgrep -f "$pat" >/dev/null 2>&1 || break; sleep 0.2; done
+    pgrep -f "$pat" >/dev/null 2>&1 && pkill -9 -f "$pat" 2>/dev/null
+    rm -f "$STATE/qemu.pid"
+    log "退出清理：本轮 qemu 已停止（pid=${qp:-unknown}）"
+  fi
+  rm -rf "$LOCKDIR"
+  exit "$rc"
+}
+trap cleanup EXIT INT TERM
+
 # 同一时刻只允许一个 demo-flow（并发会互相覆盖同一批截图）。
 # 用目录锁而不是 flock：flock 的 fd 会被 qemu/ssh 子进程继承，进程死了锁还在。
 LOCKDIR=/tmp/ai-demo-flow.lock.d
@@ -28,14 +56,8 @@ if ! mkdir "$LOCKDIR" 2>/dev/null; then
   rm -rf "$LOCKDIR"; mkdir "$LOCKDIR" || exit 1
 fi
 echo $$ > "$LOCKDIR/pid"
-trap 'rm -rf "$LOCKDIR"' EXIT
 
-KEY="$WORK/hot/id_ed25519"
 SSH_PORT="${DEMO_SSH_PORT:-2224}"
-STATE="$WORK/run/demo-flow"
-OUT="$REPO/docs/evidence/demo-flow"
-JSON="$REPO/docs/evidence/demo-flow.json"
-IMG="${DEMO_IMG:-$IMAGES/ai-host-os-demo.img}"
 CHROME=/opt/chromium-full/chrome-linux/chrome
 REUSE=0; BOOT=1
 for a in "$@"; do
@@ -43,6 +65,16 @@ for a in "$@"; do
 done
 QMP_SOCK="${DEMO_QMP:-$STATE/qmp.sock}"
 [ "$REUSE" = "1" ] && { SSH_PORT="${DISPLAY_SSH_PORT:-2223}"; QMP_SOCK="$WORK/run/display/qmp.sock"; }
+
+# 自己起 VM 之前先确认端口是空的：上一轮留下的孤儿 qemu 会占着 2224 和磁盘锁，
+# 再起一个就是两个 VM 互撞（六张图的产出会互相覆盖）。占用就停手，交给人清理。
+if [ "$REUSE" = "0" ]; then
+  if ss -ltnH "sport = :$SSH_PORT" 2>/dev/null | grep -q .; then
+    log "端口 $SSH_PORT 被占用："
+    ss -ltnp 2>/dev/null | grep ":$SSH_PORT" >&2 || true
+    die "ssh 端口 $SSH_PORT 已被占用（多半是上一轮残留的 qemu）。本轮不启动；先 pgrep -af qemu-system 确认并清理"
+  fi
+fi
 
 mkdir -p "$STATE" "$OUT"
 rm -f "$OUT"/*.png
@@ -68,6 +100,13 @@ boot_vm() {
     -qmp "unix:$STATE/qmp.sock,server=on,wait=off" \
     -display none -no-reboot 9>&- >"$STATE/qemu.out" 2>&1 &
   echo $! >"$STATE/qemu.pid"
+  QEMU_OWN=1
+  # setsid 会 fork，$! 可能立刻变成僵尸父壳：等真进程起来后按磁盘路径回填真实 pid
+  for _ in $(seq 1 50); do
+    qp=$(pgrep -f "qemu-system-x86_64.*$STATE/disk.qcow2" | head -1)
+    [ -n "${qp:-}" ] && { echo "$qp" >"$STATE/qemu.pid"; break; }
+    sleep 0.2
+  done
   for _ in $(seq 1 60); do $SSH true 2>/dev/null && { log "VM 就绪"; return 0; }; sleep 1; done
   # demo 镜像可能没有这把 ssh 公钥：用 QMP 在 tty1（demo 自动登录的 root）里装上
   log "ssh 未就绪，尝试通过串口注入公钥"
@@ -188,6 +227,8 @@ if [ "${DEMO_DISABLE_KIOSK:-1}" = "1" ]; then
   $SSH 'systemctl disable --now ai-shell-kiosk 2>/dev/null; pkill -x sway 2>/dev/null; pkill -f chromium-full 2>/dev/null; sleep 2; free -m | head -2' 2>&1 | sed 's/^/  /'
 fi
 inject
+# demo 必须从干净状态开始：清掉上一轮任务/空间残留（都在 /var/lib/ai-host 里）
+$SSH 'rm -rf /var/lib/ai-host/tasks/* /var/lib/ai-host/browser/spaces/* 2>/dev/null; systemctl restart ai-fused; sleep 2; echo tasks_cleared=$(ls /var/lib/ai-host/tasks | wc -l)'
 log "启动桌面会话（ai-shell-kiosk = sway + app 窗口）"
 $SSH 'systemctl restart ai-shell-kiosk; for i in $(seq 1 60); do pgrep -x sway >/dev/null && ls /run/ai-shell/wayland-* >/dev/null 2>&1 && break; sleep 1; done; echo sway=$(pgrep -xc sway); ls /run/ai-shell/ 2>/dev/null'
 sleep 5
