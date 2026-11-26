@@ -17,7 +17,7 @@ setsid nohup qemu-system-x86_64 -machine q35,accel=kvm -cpu host -m 4096 -smp 2 
  -drive if=pflash,format=raw,unit=0,readonly=on,file=/usr/share/OVMF/OVMF_CODE_4M.fd \
  -drive if=pflash,format=raw,unit=1,file="$STATE/OVMF_VARS.fd" \
  -drive file="$STATE/disk.qcow2",if=virtio,format=qcow2 -drive file="$STATE/data.img",if=virtio,format=raw \
- -device virtio-gpu-pci -device virtio-rng-pci \
+ -vga none -device virtio-gpu-pci -device virtio-rng-pci \
  -netdev user,id=n0,hostfwd=tcp:127.0.0.1:$PORT-:22 -device virtio-net-pci,netdev=n0 \
  -chardev file,id=ser0,path=$STATE/serial.log -serial chardev:ser0 \
  -qmp "unix:$STATE/qmp.sock,server=on,wait=off" -display none -no-reboot >"$STATE/qemu.out" 2>&1 &
@@ -25,7 +25,29 @@ echo "qemu=$!"
 
 SSH="ssh -i $KEY -p $PORT -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o ConnectTimeout=4 -o BatchMode=yes root@127.0.0.1"
 SCP="scp -q -i $KEY -P $PORT -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null"
-shot() { python3 $REPO/tools/qemu-ci/qmp-screendump.py "$STATE/qmp.sock" "$STATE/s.ppm" 20 >/dev/null 2>&1; python3 $REPO/tools/qemu-ci/ppm2png.py "$STATE/s.ppm" "$OUT/$1.png" >/dev/null 2>&1; echo "shot $1"; }
+shot() {
+  local png="$OUT/$1.png"
+  local n=0
+  for i in $(seq 1 15); do
+    n=$($SSH 'su -s /bin/bash ai-shell -c "export XDG_RUNTIME_DIR=/run/ai-shell WAYLAND_DISPLAY=wayland-1; swaymsg -t get_tree 2>/dev/null | grep -c app_id"' 2>/dev/null | tr -dc '0-9')
+    [ "${n:-0}" -ge 1 ] && break; sleep 1
+  done
+  sleep 2
+  $SSH 'bash /usr/local/bin/ai-shot.sh >/dev/null 2>&1' || true
+  $SCP root@127.0.0.1:/tmp/shot.png "$png" >/dev/null 2>&1
+  [ -s "$png" ] || { python3 $REPO/tools/qemu-ci/qmp-screendump.py "$STATE/qmp.sock" "$STATE/s.ppm" 20 >/dev/null 2>&1; python3 $REPO/tools/qemu-ci/ppm2png.py "$STATE/s.ppm" "$png" >/dev/null 2>&1; }
+  python3 - "$png" "$1" <<'PYEOF'
+import sys
+from PIL import Image
+im=Image.open(sys.argv[1]).convert("RGB")
+cols=(im.getcolors(1<<24) or []); cols.sort(reverse=True)
+top=cols[0][0]/(im.width*im.height)
+print(f"  {sys.argv[2]} distinct={len(cols)} top={top:.1%}")
+if len(cols)<=2 or top>0.95:
+    print(f"FAIL 第 {sys.argv[2]} 幕空白"); sys.exit(1)
+PYEOF
+}
+
 
 # 1) 等串口登录提示 → QMP 注入公钥
 for i in $(seq 1 90); do grep -aq 'login:' "$STATE/serial.log" 2>/dev/null && break; sleep 2; done
@@ -38,6 +60,7 @@ $SSH true 2>/dev/null || { echo "FATAL ssh"; exit 1; }
 
 # 2) 注入当前构建 + 起 kiosk
 $SCP "$REPO/os-image/bin/ai-shell-kiosk.sh" "$REPO/os-image/bin/ai-shell-window.sh" root@127.0.0.1:/usr/local/lib/ai-host/ 2>/dev/null
+$SCP "$REPO/os-image/bin/ai-shot.sh" root@127.0.0.1:/usr/local/bin/ai-shot.sh 2>/dev/null
 $SCP "$REPO/os-image/ui/index.html" "$REPO/os-image/ui/app.js" "$REPO/os-image/ui/app.css" root@127.0.0.1:/usr/share/ai-host/ui/
 $SCP "$REPO/os-image/systemd/units/ai-shell-kiosk.service" root@127.0.0.1:/etc/systemd/system/
 $SSH 'chmod 755 /usr/local/lib/ai-host/ai-shell-*.sh; systemctl daemon-reload; systemctl restart ai-shell-kiosk; sleep 10; systemctl is-active ai-shell-kiosk; pgrep -xc sway; ls /run/ai-shell/wayland-* 2>/dev/null | head -1'

@@ -1515,7 +1515,7 @@ fn ui_handle(mut stream: std::net::TcpStream, token: &str) {
             let br_tok = std::fs::read_to_string("/run/ai-host/browserd.token")
                 .map(|v| v.trim().to_string()).unwrap_or_default();
             let html = String::from_utf8_lossy(&body)
-                .replace("__AI_TOKEN__", token)
+                .replace("__AI_TOKEN_VALUE__", token)
                 .replace("__BR_PORT__", &br_port)
                 .replace("__BR_TOKEN__", &br_tok);
             body = html.into_bytes();

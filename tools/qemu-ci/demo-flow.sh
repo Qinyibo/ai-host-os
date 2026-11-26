@@ -17,9 +17,18 @@
 set -uo pipefail
 source "$(dirname "$0")/lib.sh"
 
-# 同一时刻只允许一个 demo-flow（并发会互相覆盖同一批截图）
-exec 9>/tmp/ai-demo-flow.lock
-flock -n 9 || { echo "已有 demo-flow 在跑（/tmp/ai-demo-flow.lock）" >&2; exit 1; }
+# 同一时刻只允许一个 demo-flow（并发会互相覆盖同一批截图）。
+# 用目录锁而不是 flock：flock 的 fd 会被 qemu/ssh 子进程继承，进程死了锁还在。
+LOCKDIR=/tmp/ai-demo-flow.lock.d
+if ! mkdir "$LOCKDIR" 2>/dev/null; then
+  holder=$(cat "$LOCKDIR/pid" 2>/dev/null || echo unknown)
+  if [ "$holder" != "unknown" ] && kill -0 "$holder" 2>/dev/null; then
+    echo "已有 demo-flow 在跑（pid=$holder）" >&2; exit 1
+  fi
+  rm -rf "$LOCKDIR"; mkdir "$LOCKDIR" || exit 1
+fi
+echo $$ > "$LOCKDIR/pid"
+trap 'rm -rf "$LOCKDIR"' EXIT
 
 KEY="$WORK/hot/id_ed25519"
 SSH_PORT="${DEMO_SSH_PORT:-2224}"
@@ -75,8 +84,8 @@ inject() {
   $SSH 'mkdir -p /usr/share/ai-host/ui /usr/local/lib/ai-host/kiosk-libs'
   $SCP -r "$REPO/os-image/ui/." root@127.0.0.1:/usr/share/ai-host/ui/
   $SCP -r "$REPO/services/browser-pool" root@127.0.0.1:/usr/local/lib/ai-host/
-  for u in ai-browserd ai-shell-kiosk ai-workspaced.socket; do
-    $SCP "$REPO/os-image/systemd/units/$u.service" root@127.0.0.1:/etc/systemd/system/$u.service
+  for u in ai-browserd.service ai-shell-kiosk.service ai-workspaced.socket; do
+    $SCP "$REPO/os-image/systemd/units/$u" root@127.0.0.1:/etc/systemd/system/$u
   done
   $SCP "$REPO/os-image/bin/ai-shell-kiosk.sh" root@127.0.0.1:/usr/local/lib/ai-host/ai-shell-kiosk.sh
   $SCP "$REPO/os-image/bin/ai-shot.sh" root@127.0.0.1:/usr/local/bin/ai-shot.sh
@@ -137,7 +146,9 @@ distinct = len(cols)
 dom = (cols[0][0] / (160 * 100)) if cols else 1.0
 top = cols[0][1] if cols else None
 print(f"  PIXELS {name} distinct={distinct} dominant={dom:.3f} top={top}")
-if distinct <= 2 or dom > 0.95:
+# 空白图判定：纯色/近纯色（distinct<=3 或主色 >99.9%）才算空白。
+# 我们的 shell 界面本身就是大面积纸色 + 少量卡片，不能用 95% 当阈值。
+if distinct <= 3 or dom > 0.999:
     print(f"[FAIL] 第 {name} 幕是空白图（distinct={distinct} dominant={dom:.2f}）")
     sys.exit(1)
 PY
@@ -165,6 +176,11 @@ shot() {
 }
 
 [ "$BOOT" = "1" ] && [ "$REUSE" = "0" ] && boot_vm
+# 开机自启的 kiosk 会在注入前抢 CPU/内存（4GB 上注入期最容易把 ssh 拖死）；
+# 默认先停掉，注入完再拉起。
+if [ "${DEMO_DISABLE_KIOSK:-1}" = "1" ]; then
+  $SSH 'systemctl disable --now ai-shell-kiosk 2>/dev/null; pkill -x sway 2>/dev/null; pkill -f chromium-full 2>/dev/null; sleep 2; free -m | head -2' 2>&1 | sed 's/^/  /'
+fi
 inject
 log "启动桌面会话（ai-shell-kiosk = sway + app 窗口）"
 $SSH 'systemctl restart ai-shell-kiosk; for i in $(seq 1 40); do pgrep -x sway >/dev/null && break; sleep 1; done; echo sway=$(pgrep -xc sway)'
@@ -195,6 +211,7 @@ if dark <= 50:
     sys.exit(1)
 print("  PASS 第一幕：底部系统栏存在")
 PY
+[ $? -eq 0 ] || { log "第 1 幕没有系统栏，停止"; exit 1; }
 # 截图必须是我们的界面：shell 纸色 #f5f3ea 占比 > 30%
 python3 - "$OUT/01-desktop.png" <<'PY'
 import sys
@@ -239,21 +256,27 @@ echo "{\"token\":\"$rt\",\"actor\":\"human\"}" > /ai/tasks/$tid/approve
 echo "{\"owner_task_id\":\"$tid\",\"url\":\"http://127.0.0.1:8899/captcha.html\"}" > /ai/browser/new_space
 sleep 5
 ns=$(cat /ai/browser/new_space); sid=$(echo "$ns" | j space_id)
+for i in $(seq 1 15); do
+  stt=$(cat "/ai/tasks/$tid/status" 2>/dev/null | j state)
+  [ "$stt" = "waiting" ] || [ "$stt" = "manual" ] && break
+  sleep 1
+done
 echo "$tid" > /tmp/demo-task-id
 echo "TID=$tid SID=$sid STATE=$(cat /ai/tasks/$tid/status | j state)"
 EOF
 )
 echo "$P3" | tail -2 | sed 's/^/  /'
-TID=$(echo "$P3" | tr ' ' '
-' | sed -n 's/^TID=//p' | tail -1)
+TID=$(echo "$P3" | tr ' ' '\n' | sed -n 's/^TID=//p' | tail -1)
 sleep 2
+sleep 3
 shot 03-task-window
+shot 04-manual-card
 
 # ---- 4) 业务画面进 shell（S 键 → canvas 帧流）----
 log "== 4) S 键把业务空间画面切进 shell"
 python3 "$QCI/qmp-keys.py" "$QMP_SOCK" "s" >/dev/null 2>&1
 sleep 3
-shot 04-space-frame
+shot 05-space-frame
 python3 "$QCI/qmp-keys.py" "$QMP_SOCK" "s" >/dev/null 2>&1
 sleep 1
 
@@ -279,7 +302,7 @@ echo '{"op":"complete"}' > /ai/tasks/$tid/ctl
 echo "  final -> $(st "$tid")"
 EOF
 sleep 2
-shot 05-done
+shot 06-done
 
 # 业务页面：sway 里第二个真窗口（AI 打开的那一页）
 TID=$($SSH 'cat /tmp/demo-task-id' | tr -dc 'a-zA-Z0-9_')
