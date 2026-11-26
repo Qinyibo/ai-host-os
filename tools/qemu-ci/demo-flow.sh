@@ -264,6 +264,10 @@ sleep 4
 shot 02-status-bar
 
 # ---- 3) 建任务 + approve + 打开页面（撞挑战 → manual）----
+# inject 刚重启过 ai-browserd：必须等 CDP 就绪再建空间，否则 new_space 20s 超时
+log "== 等 ai-browserd/CDP 就绪"
+$SSH 'for i in $(seq 1 40); do curl -sf -m 2 http://127.0.0.1:9334/json/version >/dev/null 2>&1 && { echo cdp_ready; break; }; sleep 1; done'
+
 log "== 3) 建 L2 任务 → approve → AI 打开页面"
 P3=$($SSH 'timeout 90 bash -s' <<'EOF'
 set -u
