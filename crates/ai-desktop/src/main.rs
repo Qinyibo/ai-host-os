@@ -58,7 +58,7 @@ const SLOTS: &[(&str, &[&str])] = &[
 fn pick_apps(apps: &[App]) -> Vec<(String, Option<usize>)> {
     SLOTS
         .iter()
-        .map(|(label, keys)| {
+        .filter_map(|(label, keys)| {
             let mut hit = None;
             'outer: for k in keys.iter() {
                 let kl = k.to_lowercase();
@@ -69,7 +69,9 @@ fn pick_apps(apps: &[App]) -> Vec<(String, Option<usize>)> {
                     }
                 }
             }
-            (label.to_string(), hit)
+            // 没装的不上桌面：桌面上不放「未安装」的半成品（要装什么看开始菜单的占位分组）。
+            // 2026-11-26 Chief 定：桌面就剩装好的那几个，干净比凑数重要。
+            hit.map(|i| (label.to_string(), Some(i)))
         })
         .collect()
 }
@@ -195,15 +197,18 @@ struct Grid {
 
 impl Grid {
     fn new() -> Self {
-        Grid { x0: 34.0, y0: 48.0, cell_w: 118.0, cell_h: 126.0, cols: 2 }
+        // 单列竖排：桌面图标只占左侧 x=34–152，而 AI 面板展开时占 x=190–1090，
+        // 两列布局会让右列图标被面板压住（实测「桌面图标仍可见 5/6」是半遮着数的）。
+        // 单列后图标永远完整可见，判据也不再依赖「被盖住多少还算可见」。
+        Grid { x0: 34.0, y0: 48.0, cell_w: 118.0, cell_h: 126.0, cols: 1 }
     }
     fn cell(&self, i: usize) -> (f32, f32) {
         let cx = (i % self.cols) as f32;
         let cy = (i / self.cols) as f32;
         (self.x0 + cx * self.cell_w, self.y0 + cy * self.cell_h)
     }
-    fn hit(&self, x: f64, y: f64) -> Option<usize> {
-        for i in 0..SLOTS.len() {
+    fn hit(&self, x: f64, y: f64, n: usize) -> Option<usize> {
+        for i in 0..n {
             let (cx, cy) = self.cell(i);
             if x >= cx as f64
                 && x <= (cx + self.cell_w - 8.0) as f64
@@ -341,7 +346,7 @@ impl Desktop {
         paint.shader = shader;
         pm.fill_rect(Rect::from_xywh(0.0, 0.0, w as f32, h as f32)?, &paint, Transform::identity(), None);
 
-        for (i, (label, hit)) in self.slots.iter().enumerate() {
+        for (i, (label, _hit)) in self.slots.iter().enumerate() {
             let (cx, cy) = self.grid.cell(i);
             if self.selected == Some(i) {
                 round_rect(&mut pm, cx - 4.0, cy - 4.0, self.grid.cell_w - 10.0, self.grid.cell_h - 18.0, 16.0, SELECT_BG);
@@ -363,9 +368,7 @@ impl Desktop {
             let tw = text.width(label, 13);
             let tx = (cx + 52.0 - tw / 2.0).max(cx + 2.0);
             text.draw(&mut pm, label, tx, cy + 88.0, self.grid.cell_w - 12.0, 13, INK);
-            if hit.is_none() {
-                text.draw(&mut pm, "未安装", cx + 34.0, cy + 104.0, 80.0, 11, MUTED);
-            }
+            // 不再画「未安装」小字：没装的应用根本不在 self.slots 里（真的没装就没有这个图标）
         }
         Some(pm)
     }
@@ -518,7 +521,7 @@ impl Dispatch<wl_pointer::WlPointer, ()> for State {
             }            wl_pointer::Event::Button { button, state: WEnum::Value(btn), .. } => {
                 eprintln!("ai-desktop: pointer button {button} {:?} at {:?}", btn, state.pointer_at);
                 if btn == wl_pointer::ButtonState::Pressed && button == 0x110 {
-                    if let Some(idx) = state.desktop.grid.hit(state.pointer_at.0, state.pointer_at.1) {
+                    if let Some(idx) = state.desktop.grid.hit(state.pointer_at.0, state.pointer_at.1, state.desktop.slots.len()) {
                         let now = Instant::now();
                         let dbl = matches!(state.last_click, Some((t, i)) if i == idx && now.duration_since(t) < Duration::from_millis(700));
                         state.desktop.selected = Some(idx);

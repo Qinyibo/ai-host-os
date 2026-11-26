@@ -1816,6 +1816,17 @@ fn ui_icon_bytes(id: &str) -> Option<(String, Vec<u8>)> {
             }
         }
     }
+    // 兜底：系统自带的 PNG（os-image/ui/icons/<Icon 名>.png）。
+    // 为什么要这一步：镜像里 `system-file-manager`（文件管理器）和 `user-desktop`（桌面偏好设置）
+    // 只有 SVG，而桌面背景层 ai-desktop 用 tiny-skia 解码、只认 PNG，否则这两个图标会退化
+    // 成「文 / 设」字母占位，和 ArtCraft / 终端的真图标一半一半。图标由
+    // `tools/ui/make-icons.py` 画（纸色 + 墨色，和主题同色），随 ui 一起发布。
+    for n in &names {
+        let p = ui_root().join("icons").join(format!("{n}.png"));
+        if let Ok(b) = std::fs::read(&p) {
+            return Some(("image/png".to_string(), b));
+        }
+    }
     None
 }
 

@@ -11,6 +11,8 @@ out/
 *.ppm
 *.png
 !docs/**/*.png
+# UI 自带的系统图标（tools/ui/make-icons.py 生成，镜像构建时从仓库拷贝，必须入库）
+!os-image/ui/icons/*.png
 
 # 依赖与中间产物
 node_modules/
