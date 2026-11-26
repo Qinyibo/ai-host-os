@@ -1897,6 +1897,8 @@ fn ui_static(name: &str) -> Option<(String, Vec<u8>)> {
         "index.html" => ("index.html", "text/html; charset=utf-8"),
         "app.css" => ("app.css", "text/css; charset=utf-8"),
         "app.js" => ("app.js", "application/javascript; charset=utf-8"),
+        // 页面内拼音兜底的码表（14KB，第一次在输入框打字时才加载，见 app.js 的 loadPinyin）
+        "pinyin-table.js" => ("pinyin-table.js", "application/javascript; charset=utf-8"),
         _ => return None,
     };
     let body = std::fs::read(ui_root().join(file)).ok()?;

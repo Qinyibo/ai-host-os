@@ -460,6 +460,107 @@ function updateMenuMore() {
 }
 $('sm-apps') && $('sm-apps').addEventListener('scroll', updateMenuMore);
 
+// ---- 页面内拼音兜底（Q3b）：系统输入法在这两个框里用不了，就自己给一层 ----
+// 边界：只作用于 #sm-input（搜索）和 #ai-input（跟 AI 说），不碰第三方应用。
+// 数据按需加载：第一次在这两个框里打字母时才去取 pinyin-table.js（14KB）。
+// 实测背景：Chromium 131（Playwright 构建）即使带 --enable-wayland-ime、输入框真聚焦，
+// WAYLAND_DEBUG 里也没有一次 zwp_text_input_manager_v3.get_text_input —— 系统 IME 这条路走不通。
+let pyTable = null;
+let pyLoading = null;
+let imeState = null;
+function loadPinyin() {
+  if (pyTable) return Promise.resolve(pyTable);
+  if (pyLoading) return pyLoading;
+  pyLoading = new Promise((resolve) => {
+    const s = document.createElement('script');
+    s.src = '/pinyin-table.js';
+    s.onload = () => { pyTable = window.AI_PINYIN_TABLE || {}; resolve(pyTable); };
+    s.onerror = () => { pyTable = {}; resolve(pyTable); };
+    document.head.appendChild(s);
+  });
+  return pyLoading;
+}
+function imeHide() {
+  const b = $('ime-bar');
+  if (b) { b.hidden = true; b.innerHTML = ''; }
+  imeState = null;
+}
+function imeTrailing(el) {
+  const v = el.value || '';
+  const end = (el.selectionEnd === null || el.selectionEnd === undefined) ? v.length : el.selectionEnd;
+  const m = v.slice(0, end).match(/[a-z]+$/);
+  return m ? { syl: m[0], end } : { syl: '', end };
+}
+async function imeUpdate(el) {
+  const { syl } = imeTrailing(el);
+  if (!syl) return imeHide();
+  const t = await loadPinyin();
+  // 最长后缀匹配：用户可能是「ni」也可能一口气打「nihao」
+  for (let n = syl.length; n >= 1; n--) {
+    const key = syl.slice(-n);
+    const chars = t[key];
+    if (chars) return imeShow(el, key, chars.slice(0, 9));
+  }
+  imeHide();
+}
+function imeShow(el, key, chars) {
+  const bar = $('ime-bar');
+  if (!bar || !chars) return imeHide();
+  const r = el.getBoundingClientRect();
+  bar.style.left = Math.round(r.left) + 'px';
+  bar.style.top = Math.round(r.bottom + 6) + 'px';
+  bar.hidden = false;
+  bar.innerHTML = '';
+  imeState = { el: el, key: key, chars: chars };
+  for (let i = 0; i < chars.length; i++) {
+    const ch = chars[i];
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.className = 'ime-cand';
+    b.innerHTML = '<b>' + (i + 1) + '</b>' + esc(ch);
+    b.addEventListener('mousedown', (ev) => { ev.preventDefault(); imeCommit(el, key, ch); });
+    bar.appendChild(b);
+  }
+}
+function imeCommit(el, key, ch) {
+  const v = el.value || '';
+  const end = (el.selectionEnd === null || el.selectionEnd === undefined) ? v.length : el.selectionEnd;
+  const before = v.slice(0, end);
+  const idx = before.lastIndexOf(key);
+  if (idx < 0) return imeHide();
+  const nv = before.slice(0, idx) + ch + v.slice(end);
+  el.value = nv;
+  const pos = idx + ch.length;
+  try { el.setSelectionRange(pos, pos); } catch (e) {}
+  imeHide();
+  el.dispatchEvent(new Event('input', { bubbles: true }));
+}
+function imeKey(e) {
+  const bar = $('ime-bar');
+  if (!bar || bar.hidden || !imeState) return;
+  if (/^[1-9]$/.test(e.key)) {
+    const ch = imeState.chars[Number(e.key) - 1];
+    if (ch) { e.preventDefault(); imeCommit(imeState.el, imeState.key, ch); }
+    return;
+  }
+  if (e.key === ' ' || e.key === 'Enter') {
+    e.preventDefault();
+    imeCommit(imeState.el, imeState.key, imeState.chars[0]);
+    return;
+  }
+  if (e.key === 'Escape') { e.preventDefault(); imeHide(); }
+}
+function bindImeFallback() {
+  ['sm-input', 'ai-input'].forEach((id) => {
+    const el = $(id);
+    if (!el) return;
+    el.addEventListener('input', () => { imeUpdate(el).catch(() => {}); });
+    el.addEventListener('keydown', imeKey);
+    el.addEventListener('blur', () => setTimeout(imeHide, 150));
+  });
+}
+bindImeFallback();
+
 // 桌面 6 个图标：按名字/Exec 从同一个应用列表里挑，缺的显示「未安装」
 const DESK_SLOTS = [
   { name: '文件', keys: ['文件', 'Files', 'Nautilus', 'Thunar', 'org.gnome.Nautilus'] },
