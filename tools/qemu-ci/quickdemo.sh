@@ -52,6 +52,9 @@ PY
   fi
 }
 
+echo "== sway 协议集（IME 判定）=="
+$SSH 'command -v wayland-info >/dev/null 2>&1 || DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends wayland-utils >/tmp/wu.log 2>&1; su -s /bin/bash ai-shell -c "export XDG_RUNTIME_DIR=/run/ai-shell WAYLAND_DISPLAY=wayland-1; wayland-info 2>/dev/null | grep -E \"zwp_text_input_manager_v3|zwp_input_method_manager_v2|zwp_virtual_keyboard\""'
+
 shot 01-desktop
 $SSH bash -s <<'EOF'
 set -u
@@ -69,6 +72,7 @@ echo "{\"token\":\"$rt\",\"actor\":\"human\"}" > /ai/tasks/$tid/approve
 echo "APPROVED"
 EOF
 shot 02-idle-board
+sleep 3   # 等 shell 的 2s tick 重绘任务列表，否则 03 与 02 是同一帧
 shot 03-task-window
 
 $SSH 'su -s /bin/bash ai-shell -c "export HOME=/var/lib/ai-shell XDG_RUNTIME_DIR=/run/ai-shell WAYLAND_DISPLAY=wayland-1 GOOGLE_API_KEY=no LD_LIBRARY_PATH=/usr/local/lib/ai-host/kiosk-libs; setsid /opt/chromium-full/chrome-linux/chrome --ozone-platform=wayland --disable-gpu --app=http://127.0.0.1:8899/captcha.html --user-data-dir=/var/lib/ai-shell/biz1 --no-first-run > /tmp/biz1.log 2>&1 &"' >/dev/null 2>&1
