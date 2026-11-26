@@ -37,3 +37,16 @@
   现在把 fcitx5 留在「可选安装」清单，不塞进默认镜像（省体积）。
 - **影响**：Phase 3 之前中文只能显示、不能输入；DESKTOP-UI 的中文输入验收项依赖合成器。
 - **证据**：`docs/spikes/display.md`（C 段）、本文件、`docs/evidence/disp-C-oppo-sans.png`
+
+## Q3b. IME：sway spike（2026-11-26 10:10）
+
+- **上屏 ✅**：`WLR_RENDERER=pixman` + seatd（`LIBSEAT_BACKEND=seatd`）+ sway 1.9 在
+  QEMU 里能拿 DRM master，1280×800 正常显示（截图 `docs/evidence/sway-01-shell.png`）。
+  **cage 换成 sway 不需要合成器自研**。
+- **多窗口 ✅**：两个 Chromium 窗口被 sway 平铺（`sway-02-two-windows.png`），是真窗口。
+- **中文输入 ❌（仍卡协议激活）**：fcitx5 + fcitx5-chinese-addons 装好、waylandim/classicui
+  都加载、候选面板出现，但按键直接进页面（"nihao" 原文上屏），说明
+  Chromium 的 `text-input-v3` 没有向合成器激活（`--enable-wayland-ime` 已给）。
+  下一步：查 Chromium 131 在 sway 下的 text-input-v3 支持（可能需要
+  `--enable-features=WaylandTextInputV3` 或更新版本），或换 Electron/WebKitGTK 对照。
+- 结论：**IME 不再依赖自研合成器**，但还差最后一层激活；spike 记 1.5 小时，未硬啃。

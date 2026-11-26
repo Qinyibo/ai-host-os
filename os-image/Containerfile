@@ -54,6 +54,7 @@ COPY chromium/ /opt/chromium/
 # 完整 Chromium（Playwright build）：DRM/Wayland 上跑桌面 shell kiosk 用；
 # headless_shell 不能上屏，两者都保留（池子是 headless，桌面是有头）
 COPY chromium-full/ /opt/chromium-full/
+COPY kiosk-libs/ /usr/local/lib/ai-host/kiosk-libs/
 COPY browser-spike/ /usr/local/lib/ai-host/browser-spike/
 COPY net-probe.sh /usr/local/lib/ai-host/net-probe.sh
 COPY dsh-scale-zero.sh /usr/local/lib/ai-host/dsh-scale-zero.sh

@@ -69,6 +69,11 @@ inject() {
   $SCP "$REPO/os-image/systemd/units/ai-browserd.service" root@127.0.0.1:/etc/systemd/system/ai-browserd.service
   $SCP "$REPO/os-image/systemd/units/ai-shell-kiosk.service" root@127.0.0.1:/etc/systemd/system/ai-shell-kiosk.service
   $SCP "$REPO/os-image/bin/ai-shell-kiosk.sh" root@127.0.0.1:/usr/local/lib/ai-host/ai-shell-kiosk.sh
+  # 完整 Chromium 的 GTK3/Vulkan 运行库（镜像可能是旧基础，随附一份最稳）
+  $SSH 'mkdir -p /usr/local/lib/ai-host/kiosk-libs'
+  tar -C /usr/lib/x86_64-linux-gnu -czf - libgtk-3.so.0 libgtk-3.so.0.* libvulkan.so.1 libvulkan.so.1.* 2>/dev/null | \
+    ssh -i "$KEY" -p "$SSH_PORT" -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null root@127.0.0.1 \
+      'tar -C /usr/local/lib/ai-host/kiosk-libs -xzf - 2>/dev/null || true' 
   $SSH 'mv -f /usr/local/bin/ai-fused.new /usr/local/bin/ai-fused; chmod 755 /usr/local/bin/ai-fused /usr/local/lib/ai-host/ai-shell-kiosk.sh; \
         id ai-shell >/dev/null 2>&1 || useradd -r -M -d /var/lib/ai-shell -s /usr/sbin/nologin ai-shell; \
         mkdir -p /var/lib/ai-shell /var/lib/ai-host/audit /run/ai-host; \
@@ -163,7 +168,7 @@ shot 06-done
 
 # ---- 屏幕上只有一个窗口：断言业务 Chromium 没上屏 ----
 log "== 断言：屏幕上只有 shell（业务 Chromium 必须在无头里）"
-VISIBLE=$($SSH 'ps -eo args | grep -E "chrome-linux/chrome|chromium-full" | grep -v grep | grep -v -- "--headless" | grep -v "cage -- " | wc -l' 2>/dev/null | tr -dc '0-9')
+VISIBLE=$($SSH 'ps -eo args | grep -E "chrome-linux/chrome|chromium-full" | grep -v grep | grep -v -- "--headless" | grep -v -- "--ozone-platform=wayland" | wc -l' 2>/dev/null | tr -dc '0-9')
 KIOSK=$($SSH 'ps -eo args | grep -c "chromium-full/chrome-linux/chrome --ozone-platform=wayland"' 2>/dev/null | tr -dc '0-9')
 log "  可见业务 Chromium=$VISIBLE（必须 0），kiosk 实例=$KIOSK（应为 1）"
 

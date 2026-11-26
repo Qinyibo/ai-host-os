@@ -23,6 +23,8 @@ PORT=$(tr -dc '0-9' < "$PORT_FILE")
 URL="http://127.0.0.1:${PORT}/"
 
 export HOME=/var/lib/ai-shell
+# 完整 Chromium 需要 GTK3/Vulkan（headless_shell 不需要，所以基础 rootfs 没装）
+export LD_LIBRARY_PATH="/usr/local/lib/ai-host/kiosk-libs${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
 export XDG_RUNTIME_DIR=/run/ai-shell
 # Playwright 版 Chromium 没带 Google API key，会顶一条 "Google API keys are missing"
 # 信息条；给它占位值即可彻底消掉（桌面不能出现任何浏览器提示条）

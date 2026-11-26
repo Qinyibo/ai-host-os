@@ -259,6 +259,12 @@ fi
 mkdir -p "$CTX/ai-host"
 if [ "$DEMO" = "1" ] && [ "$HOT" != "1" ]; then echo 1 > "$CTX/ai-host/kiosk.enabled"; else : > "$CTX/ai-host/kiosk.enabled"; fi
 cp "$REPO/os-image/bin/ai-shell-kiosk.sh" "$CTX/ai-shell-kiosk.sh"
+# 完整 Chromium 的额外运行库（headless_shell 用不到，基础 rootfs 没装）
+mkdir -p "$CTX/kiosk-libs"
+for lib in /usr/lib/x86_64-linux-gnu/libgtk-3.so.0* /usr/lib/x86_64-linux-gnu/libvulkan.so.1*; do
+  [ -e "$lib" ] && cp -a "$lib" "$CTX/kiosk-libs/" || true
+done
+log "随附 kiosk 库：$(ls "$CTX/kiosk-libs" 2>/dev/null | tr '\n' ' ')"
 
 # Node 24 + @deepseek-ai/dsh：由 tools/qemu-ci/prepare-dsh.sh 预置在 artifacts 里
 for d in node dsh; do
