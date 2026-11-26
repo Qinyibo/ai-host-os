@@ -31,16 +31,53 @@
 - 结论：cage 阶段 IME 无法接入；fcitx5 作为独立包随附（LGPL-2.1，不静态链接、不改），不塞进默认镜像的依赖链。
 - **这条已被 Q3b 取代：换成 sway 之后协议齐全了，卡点从「没有协议」变成「激活不生效」。**
 
-## Q3b. IME：sway 下协议齐全，但 Chromium 的 text-input-v3 没激活（**唯一未闭环项**）
+## Q3b. IME：profile 根因已修，卡点收敛到 Chromium 的 text-input-v3（**唯一未闭环项**）
 
-- **上屏 ✅**：`WLR_RENDERER=pixman` + seatd + sway 1.9 在 QEMU 里能拿 DRM master，1280×800 正常显示。
-- **多窗口 ✅**：两个 Chromium 窗口被 sway 平铺/浮动（真窗口）。
-- **中文输入 ❌（仍卡激活）**：fcitx5 + fcitx5-chinese-addons 装好、waylandim/classicui 都加载、候选面板出现，
-  但按键直接进页面（"nihao" 原文上屏），说明 Chromium 的 `text-input-v3` 没有向合成器激活
-  （`--enable-wayland-ime` 已给）。
-- **下一步（按可能性排序）**：
-  1. 查 Chromium 131 在 sway 下是否需要 `--enable-features=WaylandTextInputV3`（或该开关已被移除）；
-  2. 用 `wev`/`weston-terminal` 对照，区分「Chromium 侧不激活」还是「fcitx5 侧不认领」；
-  3. 若 Chromium 侧无解，用 Electron/WebKitGTK 承载中文输入场景做对照实验。
-- **影响**：Phase 3 之前中文只能显示、不能输入；`DESKTOP-UI.md` 的中文输入验收项依赖它。
-- **证据**：`docs/spikes/display.md`（C 段）、`docs/spikes/IME-Q3b.md`、`docs/evidence/disp-C-oppo-sans.png`。
+### 已解决（2026-11-26 20:08，第三刀第一层）
+
+**根因确认并修掉**：fcitx5 启动时读 `$HOME/.config/fcitx5/profile`，里面只有 `keyboard-us`，
+于是只加载 keyboard addon，`pinyin` 是 `OnDemand` 永远不被请求，退出时再把这份列表写回去。
+修法是**写死 profile**（不让它自己生成），路径必须是 fcitx5 真实 HOME —— 实测是 `/var/lib/ai-shell`
+（之前写在 `/home/ai-shell` 的那份根本没被读）：
+
+```ini
+[Groups/0]
+Name=Default
+Default Layout=us
+DefaultIM=pinyin
+[Groups/0/Items/0]
+Name=keyboard-us
+[Groups/0/Items/1]
+Name=pinyin
+[GroupOrder]
+0=Default
+```
+
+写完后 `fcitx5.log` 里出现 `Loaded addon pinyin`、`Loaded addon waylandim`、
+`Created classicui for wayland display` —— **pinyin 真的加载了**（之前连这个都没有）。
+可复现脚本：`tools/qemu-ci/ime-probe.sh`（+ `ime-setup.sh` / `ime-window.sh` / `ime-test.html`）。
+
+### 仍然卡住（同一轮的实测）
+
+- `fcitx5-remote -n` 返回**空**、`fcitx5-remote` 状态 `0`（= 没有输入上下文），说明没有客户端向 fcitx5 要输入。
+- 两个测试窗口（普通 Wayland app / 带 `--enable-wayland-ime`）里用真按键打 `nihao`，
+  输入框回读都是**原样英文** `nihao `——键盘事件直接进了页面，没经过输入法。
+- **不是合成器的锅**（静态实证）：sway 1.9 的二进制里引用了 `wlr_input_method_manager_v2_create`
+  与 `wlr_text_input_manager_v3_create`，`libwlroots.so.12` 里 `zwp_input_method_manager_v2`、
+  `zwp_text_input_manager_v3` 两个协议名都在 → sway 确实创建了这两个 global。
+
+### 下一刀（已到时限，不再试 flag）
+
+1. 先确认 Chromium 131（Playwright 构建）是否真的启用 text-input-v3：
+   `chrome://version` 的 flags、`--enable-features=WaylandTextInputV3`（131 里开关名可能已变），
+   或用 `WAYLAND_DEBUG=1` 抓 Chromium 是否创建 `zwp_text_input_v3` 对象（这是决定性证据）。
+2. 若 Chromium 侧确实不支持：换承载方式做对照（Electron / WebKitGTK / 原生 Wayland 客户端如 foot 支持 IME），
+   产品侧结论是「浏览器内输入中文」这条要么换 webview，要么走剪贴板桥。
+3. 影响面：**终端（foot）里的中文输入不受这个卡点影响**（foot 是原生 Wayland 客户端，
+   text-input-v3 走合成器），所以「轻度办公的中文输入」可以先落在终端/文档工具上。
+
+### 历史（2026-11-26 上午，cage 阶段）
+
+- cage 不暴露 `zwp_text_input_manager_v3` / `zwp_input_method_manager_v2`，X11 路线又因为
+  `xwayland_shell_v1` 被 cage 独占而失败 → 当时结论「IME 推到自研合成器」。
+- **换成 sway 后这两个协议都有了**，所以这条历史结论已作废，卡点上移到了 Chromium 侧。
