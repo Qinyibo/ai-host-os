@@ -7,7 +7,8 @@ const site = process.argv[2];
 const TABLES = Number(process.argv[3] ?? 6);
 const SETTLE = Number(process.argv[4] ?? 60);
 
-const wsUrl = (await (await fetch("http://127.0.0.1:9334/json/version")).json()).webSocketDebuggerUrl;
+const CDP_PORT = Number(process.env.CDP_PORT ?? 9334);
+const wsUrl = (await (await fetch(`http://127.0.0.1:${CDP_PORT}/json/version`)).json()).webSocketDebuggerUrl;
 const ws = new WebSocket(wsUrl);
 await new Promise((res, rej) => { ws.onopen = res; ws.onerror = rej; });
 
@@ -27,9 +28,9 @@ function send(method, params = {}, sessionId) {
 }
 
 function pssMb() {
-  const r = spawnSync("bash", ["-c",
-    "for d in /proc/[0-9]*; do c=$(tr '\\0' ' ' < $d/cmdline 2>/dev/null); case \"$c\" in *headless_shell*) awk '/^Pss:/{print $2}' $d/smaps_rollup 2>/dev/null;; esac; done | awk '{s+=$1} END{printf \"%.1f\", s/1024}'"
-  ], { encoding: "utf8" });
+  const match = process.env.PSS_MATCH ?? "headless_shell"; // headed 用 /opt/chromium-full 或 chrome-linux/chrome
+  const script = `for d in /proc/[0-9]*; do c=$(tr '\\0' ' ' < $d/cmdline 2>/dev/null); case "$c" in *${match}*) awk '/^Pss:/{print $2}' $d/smaps_rollup 2>/dev/null;; esac; done | awk '{s+=$1} END{printf "%.1f", s/1024}'`;
+  const r = spawnSync("bash", ["-c", script], { encoding: "utf8" });
   return Number(r.stdout.trim() || 0);
 }
 

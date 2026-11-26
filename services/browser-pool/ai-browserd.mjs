@@ -437,6 +437,7 @@ function flush() {
       pinned: !!s.pinned,
       account_id: s.account_id ?? null,
       egress_id: s.egress_id ?? null,
+      fingerprint: s.fingerprint ?? null,
       visible: s.state === "active-visible",
       owner_task_id: s.owner_task_id ?? "t01",
       lease_id: s.lease_id,
