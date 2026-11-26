@@ -78,7 +78,21 @@ client.focused_inactive #e7e1d0 #f5f3ea #6f6a5f #ddd5c1 #e7e1d0
 client.unfocused        #e7e1d0 #f5f3ea #6f6a5f #ddd5c1 #e7e1d0
 client.urgent           #c76a4a #f5f3ea #ffffff #c76a4a #c76a4a
 
+# ② 应用窗口默认浮动：桌面是「壁纸 + 图标」的本体，平铺一开应用就把桌面吃光
+#    （实测平铺三窗时壁纸占比掉到 ~1.5%，Chief 的硬线是 >15%）。
+#    默认 960×640 + 居中；三个常用应用再给级联错位，同时开时互相错开、谁都不把桌面整块盖死。
+for_window [class=".*"] floating enable
+for_window [class=".*"] resize set 960 640
+for_window [class=".*"] move position center
+# 级联位置一律靠右：桌面图标占左侧两列（x 34–262），三个窗口从 x≥320 起，图标和壁纸始终露出来
+for_window [app_id="pcmanfm"] resize set 800 520, move absolute position 320 80
+for_window [app_id="mpv"] resize set 800 520, move absolute position 380 180
+for_window [app_id="ai.storyteller.artcraft-launcher"] resize set 800 520, move absolute position 440 260
+# 平铺作为可选项保留：Super+t 解除所有窗口的浮动，sway 会重新平铺
+bindsym $mod+t [class=".*"] floating disable
+
 # 面板：Chromium app 窗口一律浮动、无边框，默认收起成右下角 420×64 的胶囊
+# （必须排在最后：同一条命令以最后匹配的规则为准，否则会被上面的通用规则改回 960×640）
 for_window [app_id="chrome-.*"] floating enable, border none, resize set 420 64, move absolute position 844 720
 
 # 指针：关掉加速，1:1 跟随（CI 里用相对鼠标点桌面图标必须能和绝对像素对上；

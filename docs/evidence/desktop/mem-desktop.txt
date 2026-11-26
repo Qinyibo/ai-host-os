@@ -1,6 +1,6 @@
-ai-desktop RSS: 18352 kB
+ai-desktop RSS: 18348 kB
                total        used        free      shared  buff/cache   available
-Mem:            3910         600        2800          47         767        3309
+Mem:            3910         612        2797          52         763        3297
 Swap:           3909           0        3909
 
-窗口数: 1
+窗口数: 3
