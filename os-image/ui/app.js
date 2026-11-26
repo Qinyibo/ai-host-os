@@ -73,6 +73,7 @@ async function tick() {
   $('clock').textContent = String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0');
 }
 document.addEventListener('keydown', (e) => {
+  if (e.key === 's' || e.key === 'S') { toggleScreen(); return; }
   if (e.key === 'Escape') {
     const amb = $('ambient');
     amb.hidden = !amb.hidden;
@@ -80,3 +81,63 @@ document.addEventListener('keydown', (e) => {
 });
 tick();
 setInterval(tick, 3000);
+
+// ---- 业务空间画面：canvas 帧流（业务 Chromium 永不出现在屏幕上）----
+const br = window.__BR__ || { port: '', token: '' };
+let screenSpace = null;
+let screenStop = null;
+
+function stopFrames() {
+  if (screenStop) { screenStop(); screenStop = null; }
+}
+
+async function toggleScreen() {
+  const canvas = $('screen');
+  if (!canvas) return;
+  if (!canvas.hidden) { canvas.hidden = true; stopFrames(); return; }
+  let data = { spaces: [] };
+  try { data = await api('/api/spaces'); } catch (e) { /* 空间不可用时只显示任务视图 */ }
+  const list = data.spaces || [];
+  const sp = list.find((s) => s.state !== 'evicted') || list[0];
+  if (!sp) { $('status').textContent = '没有可显示的空间'; return; }
+  screenSpace = sp;
+  canvas.hidden = false;
+  startFrames(canvas);
+}
+
+function startFrames(canvas) {
+  stopFrames();
+  const ctx = canvas.getContext('2d');
+  let stopped = false;
+  const url = 'http://127.0.0.1:' + br.port + '/frame?space=' + encodeURIComponent(screenSpace.space_id);
+  const tick = async () => {
+    if (stopped) return;
+    try {
+      const r = await fetch(url, { headers: { 'X-Br-Token': br.token }, cache: 'no-store' });
+      if (r.ok) {
+        const bmp = await createImageBitmap(await r.blob());
+        if (canvas.width !== bmp.width) canvas.width = bmp.width;
+        if (canvas.height !== bmp.height) canvas.height = bmp.height;
+        ctx.drawImage(bmp, 0, 0);
+        bmp.close && bmp.close();
+      }
+    } catch (e) { /* 空间被驱逐/未就绪时静默重试 */ }
+    setTimeout(tick, 250); // ~4fps
+  };
+  tick();
+  screenStop = () => { stopped = true; };
+
+  canvas.onclick = async (ev) => {
+    if (!screenSpace) return;
+    const rect = canvas.getBoundingClientRect();
+    const x = Math.round((ev.clientX - rect.left) * canvas.width / rect.width);
+    const y = Math.round((ev.clientY - rect.top) * canvas.height / rect.height);
+    try {
+      await fetch('http://127.0.0.1:' + br.port + '/input?space=' + encodeURIComponent(screenSpace.space_id), {
+        method: 'POST',
+        headers: { 'X-Br-Token': br.token, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ type: 'click', x, y }),
+      });
+    } catch (e) { /* ignore */ }
+  };
+}

@@ -512,6 +512,12 @@ echo "chrome_runs_as=$(echo "$BROWSER_LINES" | awk '{print $1}' | sort -u | tr '
 echo "chrome_headless_ua=$(grep -c 'HeadlessChrome' /tmp/ai-ps.txt 2>/dev/null || echo 0)"
 echo "browserd_active=$(systemctl is-active ai-browserd 2>/dev/null || true)"
 
+hr; echo "## OOM 保护（4GB 目标：先杀网页，绝不杀 AI）"
+fpid=$(systemctl show -p MainPID --value ai-fused 2>/dev/null | tr -dc '0-9')
+echo "oom_ai_fused=$(cat /proc/${fpid:-0}/oom_score_adj 2>/dev/null || echo na)"
+cpid=$(pgrep -f headless_shell | head -1)
+echo "oom_chrome=$(cat /proc/${cpid:-0}/oom_score_adj 2>/dev/null || echo na)"
+
 hr; echo "## boot time (kernel)"
 
 awk '/^btime/{printf "btime=%s (%s)\n", $2, strftime("%F %T", $2)}' /proc/stat || true

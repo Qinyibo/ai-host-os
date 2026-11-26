@@ -9,6 +9,8 @@ ExecCondition=/bin/sh -c 'grep -qx 1 /etc/ai-host/kiosk.enabled'
 ConditionPathExists=/dev/dri/card0
 
 [Service]
+# 桌面 shell 浏览器：同样先于 AI 被牺牲
+OOMScoreAdjust=300
 Type=simple
 User=ai-shell
 Group=ai-shell

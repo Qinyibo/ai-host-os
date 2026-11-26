@@ -7,6 +7,8 @@ After=local-fs.target
 Before=multi-user.target
 
 [Service]
+# 4GB 目标：内存紧张时先杀网页，绝不杀 AI（OOM 保护）
+OOMScoreAdjust=-500
 Type=simple
 Slice=ai-core.slice
 # 先清掉上一次残留的死挂载（ai-fused 若被 kill，/ai 与 /work 会变成

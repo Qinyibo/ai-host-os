@@ -5,6 +5,8 @@ Wants=network-online.target
 # 没有凭证时脚本自己 SKIP 退出，不算失败
 
 [Service]
+# AI 运行时：比网页更该活下来
+OOMScoreAdjust=-300
 Type=simple
 Slice=ai-core.slice
 Environment=PATH=/opt/node/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin

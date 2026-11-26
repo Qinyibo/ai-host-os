@@ -4,6 +4,8 @@ After=network.target ai-fused.service
 Wants=network.target
 
 [Service]
+# 浏览器：OOM 时优先被牺牲（正分先被杀）
+OOMScoreAdjust=500
 Type=simple
 Slice=ai-browser.slice
 # 安全红线：Chromium 沙箱必须开。以 root 跑就只能 --no-sandbox，那是把整个桌面
@@ -14,7 +16,8 @@ Environment=PATH=/opt/node/bin:/usr/local/bin:/usr/bin:/bin
 Environment=BROWSER_STATE=/var/lib/ai-host/browser
 Environment=CDP_PORT=9334
 Environment=HOME=/var/lib/ai-shell
-ExecStartPre=+/bin/mkdir -p /var/lib/ai-host/browser/queue/replies /var/lib/ai-host/browser/spaces /var/lib/ai-host/audit /var/lib/ai-shell
+ExecStartPre=+/bin/mkdir -p /var/lib/ai-host/browser/queue/replies /var/lib/ai-host/browser/spaces /var/lib/ai-host/audit /var/lib/ai-shell /run/ai-host
+ExecStartPre=+/bin/chown ai-shell:ai-shell /run/ai-host
 ExecStartPre=+/bin/chown -R ai-shell:ai-shell /var/lib/ai-host/browser /var/lib/ai-host/audit /var/lib/ai-shell
 ExecStart=/opt/node/bin/node /usr/local/lib/ai-host/browser-pool/ai-browserd.mjs
 Restart=always

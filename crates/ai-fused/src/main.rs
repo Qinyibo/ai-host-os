@@ -1401,6 +1401,15 @@ fn ui_tasks_json() -> Vec<u8> {
     serde_json::to_vec(&doc).unwrap_or_else(|_| b"{}".to_vec())
 }
 
+fn ui_spaces_json() -> Vec<u8> {
+    // 直接读 ai-browserd 落盘的 pool.json（真数据，不做二次加工）
+    let p = "/var/lib/ai-host/browser/pool.json";
+    match std::fs::read(p) {
+        Ok(b) => b,
+        Err(_) => b"{\"spaces\":[]}".to_vec(),
+    }
+}
+
 fn ui_static(name: &str) -> Option<(String, Vec<u8>)> {
     // 白名单：只允许这三个文件，杜绝路径穿越
     let (file, ctype) = match name {
@@ -1491,11 +1500,24 @@ fn ui_handle(mut stream: std::net::TcpStream, token: &str) {
         } else {
             (401, "application/json", b"{\"error\":\"unauthorized: token required\"}".to_vec())
         }
+    } else if path == "/api/spaces" {
+        if authed {
+            (200, "application/json", ui_spaces_json())
+        } else {
+            (401, "application/json", b"{\"error\":\"unauthorized: token required\"}".to_vec())
+        }
     } else if let Some((ct, mut body)) = ui_static(if path == "/" { "index.html" } else { path.trim_start_matches('/') }) {
         // 首屏把 token 注入页面（127.0.0.1 只读、随机端口、no-store），
         // 页面立刻搬进 sessionStorage 并抹掉全局；URL 里永远没有 token。
         if path == "/" || path == "/index.html" {
-            let html = String::from_utf8_lossy(&body).replace("__AI_TOKEN__", token);
+            let br_port = std::fs::read_to_string("/run/ai-host/browserd.port")
+                .map(|v| v.trim().to_string()).unwrap_or_default();
+            let br_tok = std::fs::read_to_string("/run/ai-host/browserd.token")
+                .map(|v| v.trim().to_string()).unwrap_or_default();
+            let html = String::from_utf8_lossy(&body)
+                .replace("__AI_TOKEN__", token)
+                .replace("__BR_PORT__", &br_port)
+                .replace("__BR_TOKEN__", &br_tok);
             body = html.into_bytes();
         }
         (200, Box::leak(ct.into_boxed_str()), body)

@@ -162,6 +162,39 @@ async function applyFingerprint(fingerprint, sessionId) {
   }, sessionId).catch(() => {});
 }
 
+// 内存水位阀（4GB 目标）：used > 70% 就提前驱逐最久未用的非钉住空间，
+// 给 AI 让路——不要等 OOM 发生（OOM 那一刻死的是谁不由我们控制）。
+const MEM_WATERMARK = Number(process.env.AI_MEM_WATERMARK ?? 0.70);
+
+function guestUsedPct() {
+  try {
+    const mi = fs.readFileSync("/proc/meminfo", "utf8");
+    const t = /^MemTotal:\s+(\d+)/m.exec(mi);
+    const a = /^MemAvailable:\s+(\d+)/m.exec(mi);
+    if (!t || !a) return 0;
+    return ((Number(t[1]) - Number(a[1])) / Number(t[1])) * 100;
+  } catch { return 0; }
+}
+
+async function watermarkEvict() {
+  const used = guestUsedPct();
+  if (used < MEM_WATERMARK * 100) return null;
+  const cand = [...spaces.entries()]
+    .filter(([, s]) => s.state !== "evicted" && !s.pinned)
+    .sort((a, b) => (a[1].last_active_at || a[1].created_at) - (b[1].last_active_at || b[1].created_at))[0];
+  if (!cand) return null;
+  const [sid, s] = cand;
+  await paceSpace(s);
+  await saveStorageState(sid, s);
+  if (s.browserContextId) {
+    await send("Target.disposeBrowserContext", { browserContextId: s.browserContextId }).catch(() => {});
+  }
+  s.browserContextId = null; s.targetId = null; s.sessionId = null; s.state = "evicted";
+  flush();
+  audit("space.evicted", { space_id: sid, reason: "watermark", used_pct: Math.round(used) });
+  return { space_id: sid, used_pct: used };
+}
+
 /// LRU：池满时驱逐最久未访问的非 evicted 空间
 async function lruEvictIfNeeded() {
   if (spaces.size < MAX_SPACES) return null;
@@ -513,6 +546,69 @@ function decideMode(req, host) {
   return { mode: "headed", reason: "default_headed" };
 }
 
+// ---------- 画面流 + 输入转发（v1：业务页面不出现在屏幕上）----------
+// 桌面 shell 是屏幕上唯一的窗口；业务空间通过 CDP 截图帧塞进 shell 的 <canvas>，
+// 用户在 canvas 上点击时按缩放比转发成该空间的 CDP 鼠标事件。全部只走 127.0.0.1。
+let frameServer = null;
+function startFrameServer() {
+  const token = crypto.randomBytes(16).toString("hex");
+  const server = http.createServer(async (req, res) => {
+    const url = new URL(req.url, "http://127.0.0.1");
+    if (req.headers["x-br-token"] !== token) {
+      res.writeHead(401, { "content-type": "application/json" });
+      res.end('{"error":"unauthorized"}');
+      return;
+    }
+    const sid = url.searchParams.get("space") || "";
+    const s = spaces.get(sid);
+    if (!s || !s.sessionId) {
+      res.writeHead(404, { "content-type": "application/json" });
+      res.end('{"error":"NO_SPACE"}');
+      return;
+    }
+    try {
+      if (req.method === "GET" && url.pathname === "/frame") {
+        const { data } = await send("Page.captureScreenshot", { format: "jpeg", quality: 60 }, s.sessionId);
+        const buf = Buffer.from(data, "base64");
+        s.last_action_at = s.last_action_at || 0;
+        res.writeHead(200, { "content-type": "image/jpeg", "cache-control": "no-store", "content-length": buf.length });
+        res.end(buf);
+        return;
+      }
+      if (req.method === "POST" && url.pathname === "/input") {
+        let body = "";
+        for await (const chunk of req) body += chunk;
+        const doc = JSON.parse(body || "{}");
+        if (doc.type === "click") {
+          const x = Number(doc.x) || 0, y = Number(doc.y) || 0;
+          await paceSpace(s);
+          await send("Input.dispatchMouseEvent", { type: "mousePressed", x, y, button: "left", clickCount: 1 }, s.sessionId);
+          await send("Input.dispatchMouseEvent", { type: "mouseReleased", x, y, button: "left", clickCount: 1 }, s.sessionId);
+          audit("space.input_forwarded", { space_id: sid, kind: "click", x, y });
+        }
+        res.writeHead(200, { "content-type": "application/json" });
+        res.end('{"ok":true}');
+        return;
+      }
+      res.writeHead(404); res.end("{}");
+    } catch (e) {
+      audit("frame.failed", { space_id: sid, error: e.message });
+      res.writeHead(500, { "content-type": "application/json" });
+      res.end(JSON.stringify({ error: e.message }));
+    }
+  });
+  server.listen(0, "127.0.0.1", () => {
+    const port = server.address().port;
+    fs.mkdirSync("/run/ai-host", { recursive: true });
+    fs.writeFileSync("/run/ai-host/browserd.port", `${port}\n`);
+    fs.writeFileSync("/run/ai-host/browserd.token", `${token}\n`);
+    try { fs.chmodSync("/run/ai-host/browserd.token", 0o644); } catch {}
+    log("frame server", port);
+    audit("frame.server_started", { port });
+  });
+  frameServer = server;
+}
+
 async function handleNewSpace(req) {
   // 幂等：同一个 idempotency_key（调用方 request_id）重复投递，返回第一次的结果，不重复建空间
   const memoKey = req.idempotency_key ?? req.request_id;
@@ -748,6 +844,8 @@ function requeueStale() {
   }
 }
 
+let lastWatermarkCheck = 0;
+
 async function loop() {
   fs.mkdirSync(path.join(QUEUE, "replies"), { recursive: true });
   for (;;) {
@@ -778,11 +876,16 @@ async function loop() {
         try { fs.unlinkSync(proc); } catch { /* ignore */ }
       })();
     }
+    if (Date.now() - lastWatermarkCheck > 10000) {
+      lastWatermarkCheck = Date.now();
+      try { await watermarkEvict(); } catch (e) { audit("watermark.failed", { error: e.message }); }
+    }
     await new Promise((r) => setTimeout(r, POLL_MS));
   }
 }
 
 requeueStale();
 await connectCdp();
+startFrameServer();
 flush();
 await loop();

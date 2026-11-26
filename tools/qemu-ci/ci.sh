@@ -214,6 +214,8 @@ fi
 # /ai/browser 最小闭环：pool → new_space → evict → 再开
 if python3 -c "import json,sys; sys.exit(0 if json.load(open(sys.argv[1])).get('browser_chain') else 1)" "$OUTDIR/metrics.json" 2>/dev/null; then
   assert_json "m.get('chrome_no_sandbox_flag') == 0" "Chromium 未使用 --no-sandbox（安全红线）"
+  assert_json "int(m.get('oom_ai_fused') or 0) < 0" "ai-fused oom_score_adj 为负（AI 不被 OOM 先杀）"
+  assert_json "(m.get('oom_chrome') in ('na', None)) or int(m.get('oom_chrome')) > 0" "Chromium oom_score_adj 为正（网页先被牺牲）"
   assert_json "m.get('chrome_runs_as') in ('ai-shell,', '')" "Chromium 以非 root 的 ai-shell 运行"
   assert_json "m.get('browser_chain']['ok'] is True" "/ai/browser 闭环（读 pool → 开空间 → 驱逐 → 再开）"
   assert_json "m['browser_chain']['meta_after_evict']['state'] == 'evicted'" "驱逐后 meta.state=evicted"
