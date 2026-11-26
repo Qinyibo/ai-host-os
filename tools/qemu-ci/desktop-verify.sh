@@ -185,7 +185,8 @@ ssh_run 'XDG_RUNTIME_DIR=/run/ai-shell SWAYSOCK=$(ls /run/ai-shell/sway-ipc.*.so
          XDG_RUNTIME_DIR=/run/ai-shell SWAYSOCK=$(ls /run/ai-shell/sway-ipc.*.sock|head -1) swaymsg "input type:pointer pointer_accel 0"' >/dev/null 2>&1
 ssh_run 'XDG_RUNTIME_DIR=/run/ai-shell SWAYSOCK=$(ls /run/ai-shell/sway-ipc.*.sock|head -1) swaymsg -t get_tree 2>/dev/null | grep -c "\"app_id\": \"pcmanfm\""' >"$STATE/pcmanfm-before.txt"
 BEFORE=$(tr -dc '0-9' <"$STATE/pcmanfm-before.txt")
-python3 "$QCI/qmp-click-rel.py" "$QMP" 207 229 2 >/dev/null 2>&1
+# 点 4 次：第一次按下经常被合成器吞掉（pointer 刚进 surface），多给两次保证能凑成双击
+python3 "$QCI/qmp-click-rel.py" "$QMP" 207 229 4 >/dev/null 2>&1
 sleep 4
 shot 04-icon-launch
 ssh_run 'XDG_RUNTIME_DIR=/run/ai-shell SWAYSOCK=$(ls /run/ai-shell/sway-ipc.*.sock|head -1) swaymsg -t get_tree 2>/dev/null' >"$OUT/tree-desktop.txt" 2>&1

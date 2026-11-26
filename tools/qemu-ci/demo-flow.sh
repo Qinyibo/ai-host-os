@@ -290,11 +290,42 @@ PYD
   PREV_PNG="$png"
 }
 
-[ "$BOOT" = "1" ] && [ "$REUSE" = "0" ] && boot_vm
+# ---- 前置自检：空环境里跑「一条命令」时，缺什么就明确说是缺什么，别让人猜 ----
+# 顺序：KVM → 依赖命令 → Pillow → OVMF → ssh 私钥 → demo 镜像 → 宿主内存 → WORK 磁盘
+preflight() {
+  local miss=0
+  if [ ! -e /dev/kvm ]; then
+    log "缺少 /dev/kvm：需要 KVM 加速（WSL 里要求宿主支持嵌套虚拟化，且 .wslconfig 里 nestedVirtualization=true）"
+    miss=1
+  elif [ ! -r /dev/kvm ] || [ ! -w /dev/kvm ]; then
+    log "/dev/kvm 不可读写：把当前用户加进 kvm 组（sudo usermod -aG kvm \$USER）后重开终端"
+    miss=1
+  fi
+  for b in qemu-system-x86_64 qemu-img ssh scp python3; do
+    command -v "$b" >/dev/null 2>&1 || { log "缺少命令 $b（先跑 tools/qemu-ci/install-deps.sh）"; miss=1; }
+  done
+  python3 -c 'import PIL' >/dev/null 2>&1 || { log "缺少 Pillow（判据要读 PNG）：sudo apt-get install -y python3-pil"; miss=1; }
+  [ -s /usr/share/OVMF/OVMF_CODE_4M.fd ] || { log "缺少 OVMF：sudo apt-get install -y ovmf"; miss=1; }
+  [ -s "$KEY" ] || { log "缺少 ssh 私钥 $KEY（跑过 tools/qemu-ci/build-image.sh 会生成）"; miss=1; }
+  [ -s "$IMG" ] || { log "缺少 demo 镜像 $IMG（先跑 tools/qemu-ci/build-image.sh demo）"; miss=1; }
+  local avail_mb
+  avail_mb=$(awk '/MemAvailable/{print int($2/1024)}' /proc/meminfo 2>/dev/null || echo 0)
+  [ "${avail_mb:-0}" -ge 3500 ] || { log "宿主可用内存只有 ${avail_mb}MB，VM 用 -m 4096（建议空闲 ≥6GB）"; miss=1; }
+  local work_free
+  work_free=$(df -Pm "$WORK" 2>/dev/null | awk 'NR==2{print $4}')
+  [ -n "${work_free:-}" ] && [ "${work_free:-0}" -lt 4096 ] && { log "$WORK 只剩 ${work_free}MB，qcow2 叠加层建议 ≥4GB 空闲"; miss=1; }
+  [ "$miss" = "0" ] || die "前置检查没过（逐条见上），修好后重跑：bash tools/qemu-ci/demo-flow.sh"
+  log "前置检查通过：KVM ✓ 依赖 ✓ 私钥 ✓ 镜像 ✓ 宿主可用内存 ${avail_mb}MB ✓"
+}
+
+[ "$BOOT" = "1" ] && [ "$REUSE" = "0" ] && { preflight; boot_vm; }
 # 开机自启的 kiosk 会在注入前抢 CPU/内存（4GB 上注入期最容易把 ssh 拖死）；
 # 默认先停掉，注入完再拉起。
 if [ "${DEMO_DISABLE_KIOSK:-1}" = "1" ]; then
-  $SSH 'systemctl disable --now ai-shell-kiosk 2>/dev/null; pkill -x sway 2>/dev/null; pkill -f chromium-full 2>/dev/null; sleep 2; free -m | head -2' 2>&1 | sed 's/^/  /'
+  # [c]hromium-full 这种写法是为了不让 pkill -f 匹配到自己这条 ssh 命令行
+  # （19:14 那轮就卡死在 `pkill -f chromium-full`：它把承载命令的 bash 自己杀了，ssh 一直等 EOF）。
+  # systemctl 也加 timeout：stop 卡住时不能让整轮无限期挂着。
+  $SSH 'timeout 45 systemctl disable --now ai-shell-kiosk >/dev/null 2>&1; pkill -x sway 2>/dev/null; pkill -f "[c]hromium-full" 2>/dev/null; sleep 2; free -m | head -2' 2>&1 | sed 's/^/  /'
 fi
 inject
 # demo 必须从干净状态开始：清掉上一轮任务/空间残留（都在 /var/lib/ai-host 里）
@@ -340,8 +371,38 @@ print("  桌面图标格可见 %%d/6" %% cells)
 # ---- 1) 桌面（壁纸 + 6 图标 + AI 胶囊）----
 PORT=$($SSH 'cat /run/ai-host/ui.port' | tr -dc '0-9')
 log "== 1) 桌面（面板收起成 420×64 胶囊）port=$PORT"
-$SSH 'P=$(cat /run/ai-host/ui.port); T=$(cat /run/ai-host/ui.token); \
-  curl -s -X POST -H "X-Ai-Token: $T" -H "Content-Type: application/json" -d "{\"op\":\"collapse\"}" "http://127.0.0.1:$P/api/panel"' >/dev/null 2>&1
+# 主判据是语义而不是像素：/api/panel 现在把 sway 树里的真实 rect 一起回给我们，
+# 收起必须真的是 420×64（±2px）且 floating、非全屏。
+# 为什么不再用「胶囊区域非纸色像素 >800」当门槛：胶囊本身就是纸色卡，只有字和图标是深色，
+# 实测 574 —— 判据把产品判死了，不是产品坏了。像素只留一个宽松兜底（>200，挡住「整块没画」）。
+PANEL1=$($SSH 'P=$(cat /run/ai-host/ui.port); T=$(cat /run/ai-host/ui.token); \
+  curl -s -X POST -H "X-Ai-Token: $T" -H "Content-Type: application/json" -d "{\"op\":\"collapse\"}" "http://127.0.0.1:$P/api/panel"' 2>/dev/null)
+echo "  /api/panel collapse → $PANEL1"
+printf '%s\n' "$PANEL1" >"$OUT/01-panel-collapse.json"
+python3 - "$OUT/01-panel-collapse.json" <<'PY'
+import json, sys
+raw = open(sys.argv[1]).read().strip()
+try:
+    d = json.loads(raw)
+except Exception as e:
+    print(f"[FAIL] /api/panel 没回 JSON: {e} / {raw[:200]}"); sys.exit(1)
+fails = []
+print(f"  collapse: ok={d.get('ok')} swaymsg={d.get('swaymsg')!r}")
+r = d.get("rect") or {}
+w, h = r.get("w"), r.get("h")
+print(f"  sway 树里的窗口矩形 {w}×{h} @ ({r.get('x')},{r.get('y')}) floating={r.get('floating')} fullscreen={r.get('fullscreen')}")
+if not d.get("ok"):
+    fails.append("swaymsg 失败")
+if w is None or abs(w - 420) > 2 or h is None or abs(h - 64) > 2:
+    fails.append(f"矩形 {w}×{h}≠420×64")
+if r.get("floating") is not True:
+    fails.append("窗口不是浮动")
+if r.get("fullscreen"):
+    fails.append("窗口仍是全屏")
+print("  PASS 面板收起：矩形 420×64 + 浮动" if not fails else "  FAIL 面板收起：" + "、".join(fails))
+sys.exit(0 if not fails else 1)
+PY
+[ $? -eq 0 ] || { log "第 1 幕面板收起判据不过（矩形），停止"; exit 1; }
 sleep 3
 python3 "$QCI/qmp-keys.py" "$QMP_SOCK" "x" >/dev/null 2>&1
 sleep 4
@@ -364,12 +425,12 @@ for i in range(6):
 print(f"  桌面图标格可见 {cells}/6（要求 ≥6）")
 if cells < 6:
     fails.append(f"图标 {cells}/6")
-# ② AI 胶囊：右下角 420×64（844,720）里必须有内容（不是一片纸色）
-cap = im.crop((844, 720, 1264, 784))
+# ② AI 胶囊：右下角 420×64（848,728）里确实画了东西（宽松兜底，主判据是上面的矩形）
+cap = im.crop((848, 728, 1268, 792))
 ink = sum(1 for p in cap.getdata() if (p[0]*299 + p[1]*587 + p[2]*114)//1000 < 200)
-print(f"  胶囊区域非纸色像素 {ink}（要求 >800）")
-if ink <= 800:
-    fails.append("胶囊不可见")
+print(f"  胶囊区域非纸色像素 {ink}（兜底 >200：整块没画才挂）")
+if ink <= 200:
+    fails.append("胶囊整块没画")
 # ③ 主色占比 < 95%（用户硬线）
 from collections import Counter
 c = Counter(im.getdata())
@@ -377,16 +438,34 @@ top = c.most_common(1)[0][1] / (w * h)
 print(f"  主色占比 {top:.1%}（要求 <95%）")
 if top >= 0.95:
     fails.append(f"主色 {top:.1%}")
-print("  PASS 第一幕：6 图标 + 胶囊 + 主色 <95%" if not fails else "  FAIL 第一幕：" + "、".join(fails))
+print("  PASS 第一幕：6 图标 + 胶囊（矩形+像素） + 主色 <95%" if not fails else "  FAIL 第一幕：" + "、".join(fails))
 sys.exit(0 if not fails else 1)
 PY
 [ $? -eq 0 ] || { log "第 1 幕桌面判据不过，停止"; exit 1; }
 
 # ---- 2) 面板展开（开始菜单 + AI 框）----
 log "== 2) 面板展开（900×620，自动开开始菜单）"
-$SSH 'P=$(cat /run/ai-host/ui.port); T=$(cat /run/ai-host/ui.token); \
-  curl -s -X POST -H "X-Ai-Token: $T" -H "Content-Type: application/json" -d "{\"op\":\"expand\"}" "http://127.0.0.1:$P/api/panel"' >/dev/null 2>&1
-sleep 5
+PANEL2=$($SSH 'P=$(cat /run/ai-host/ui.port); T=$(cat /run/ai-host/ui.token); \
+  curl -s -X POST -H "X-Ai-Token: $T" -H "Content-Type: application/json" -d "{\"op\":\"expand\"}" "http://127.0.0.1:$P/api/panel"' 2>/dev/null)
+echo "  /api/panel expand → $PANEL2"
+printf '%s\n' "$PANEL2" >"$OUT/02-panel-expand.json"
+python3 - "$OUT/02-panel-expand.json" <<'PY'
+import json, sys
+d = json.loads(open(sys.argv[1]).read().strip())
+r = d.get("rect") or {}
+fails = []
+print(f"  sway 树里的窗口矩形 {r.get('w')}×{r.get('h')} @ ({r.get('x')},{r.get('y')}) floating={r.get('floating')} fullscreen={r.get('fullscreen')}")
+if not d.get("ok"):
+    fails.append("swaymsg 失败")
+if r.get("w") is None or abs(r["w"] - 900) > 2 or r.get("h") is None or abs(r["h"] - 620) > 2:
+    fails.append(f"矩形 {r.get('w')}×{r.get('h')}≠900×620")
+if r.get("floating") is not True:
+    fails.append("不是浮动")
+print("  PASS 面板展开：矩形 900×620 + 浮动" if not fails else "  FAIL 面板展开：" + "、".join(fails))
+sys.exit(0 if not fails else 1)
+PY
+[ $? -eq 0 ] || { log "第 2 幕面板展开矩形判据不过，停止"; exit 1; }
+sleep 4
 shot 02-panel nowake
 # 判据：① 与 01 的差 >50000（pixel-stats 单一口径）；
 #      ② 面板矩形 (190,90)-(1090,710) 内「与桌面不同」的像素占比 ≥85% —— 注意这里用 |Δ|>2，
@@ -596,7 +675,27 @@ scp_put "$STATE/step5.sh" root@127.0.0.1:/tmp/step5.sh
 ssh_run 'timeout 90 bash /tmp/step5.sh' | sed 's/^/  /'
 sleep 6
 shot 05-handback-running
-dom_task_check 05-handback-running "running"
+# 语义断言加两条硬要求：任务还在 running 时，界面就必须已经显示结果文件（41 字节）。
+# 依据：用户要的是「AI 到底干成了没有」随时看得见，不能只在 done 之后才显示；
+# 05 幕曾经文件已落地、画面还写「这个任务还没有产出文件」，那正是本项目要解决的问题本身。
+dom_task_check 05-handback-running "running" "result.txt" "41 字节"
+# 05 幕再补一条反向断言：结果文件已经落地时，界面上不能再出现「这个任务还没有产出文件」。
+# （03 幕可以有——那时确实还没有产出。这条专门挡「文件在了、界面还说没有」那个 bug。）
+python3 - "$OUT/05-handback-running-dom.json" <<'PY'
+import json, sys
+d = json.loads(open(sys.argv[1]).read().strip())
+dt = d.get("docs_text") or ""
+fails = []
+if "result.txt" not in dt:
+    fails.append("结果区没有 result.txt")
+if "还没有产出文件" in dt:
+    fails.append("结果区仍在说「还没有产出文件」")
+print(f"  05 结果区: 空态 hidden={d.get('docs_empty_hidden')} display={d.get('docs_empty_display')} "
+      f"文案长度={d.get('docs_empty_text_len')}")
+print("  05 结果区: " + ("、".join(fails) if fails else "result.txt 已显示、空态文案已消失 ✓"))
+sys.exit(0 if not fails else 1)
+PY
+[ $? -eq 0 ] || { log "第 5 幕结果区语义断言不过，停止"; exit 1; }
 
 # ---- 6) 人确认完成 → done ----
 log "== 6) complete → done"
@@ -623,21 +722,21 @@ shot 06-done
 dom_task_check 06-done "done" "result.txt" "41 字节"
 
 # ---- 相邻幕像素判据（单一口径 pixel-stats.py：任一通道 |Δ|>8）----
-# 阈值 >50000；唯一例外是 03→04：那一幕只改任务卡内部（徽章/步骤条/按钮），
-# 画面主体不动，所以阈值降到 >5000 —— 不是放宽标准，是这一对本来就不该有整屏变化。
-log "== 相邻幕 changed_px（阈值 50000，03→04 例外 5000）"
+# 目的写清楚，免得以后被拿去刷分：**像素差只用来判断「是不是同一帧」**，
+# 不是「变化够不够大」的证据；真正证明状态变了的是每幕的 CDP 语义断言（上面 03–06 都硬判）。
+# 阈值按差异 bbox 的落点三级（规则由 Chief 2026-11-26 批准）：
+#   ① bbox 覆盖 >50% 屏幕 → >50000；② bbox 完全落在面板卡片内 → >5000；③ 其余 → >20000。
+# 依据：03→04（只改卡片内部）实测 9544、04→05 实测 17991，都属于「容器内」；
+# 01→02（整屏开面板）489542、02→03 288952 属于「整屏级」。分级是让阈值对应画面语义，
+# 不是为了让哪一轮通过。
+log "== 相邻幕 changed_px（防同帧；三级阈值：整屏>50000 / 容器内>5000 / 其他>20000）"
 prev=""
 for act in 01-desktop 02-panel 03-task-window 04-manual-card 05-handback-running 06-done; do
   [ -s "$OUT/$act.png" ] || { log "缺 $act.png，停止"; exit 1; }
   if [ -n "$prev" ]; then
-    thr=50000
-    [ "$act" = "04-manual-card" ] && thr=5000
-    line=$(python3 "$QCI/pixel-stats.py" "$OUT/$prev.png" "$OUT/$act.png" 2>&1 | tail -1)
-    chg=$(printf '%s' "$line" | sed -n 's/.*changed_px= *\([0-9]*\).*/\1/p')
-    status=OK
-    { [ -z "$chg" ] || [ "$chg" -le "$thr" ]; } && status=FAIL
-    echo "  $prev → $act changed_px=${chg:-?}（阈值 $thr）$status"
-    [ "$status" = "OK" ] || { log "相邻幕变化不足，停止"; exit 1; }
+    out=$(python3 "$QCI/pixel-stats.py" --gate "$OUT/$prev.png" "$OUT/$act.png" 2>&1 | tail -1)
+    echo "  $prev → $act $out"
+    case "$out" in *" OK") : ;; *) log "相邻幕判为同帧，停止"; exit 1 ;; esac
   fi
   prev="$act"
 done
@@ -693,24 +792,34 @@ log "  非 app 窗口=$BAD（必须 0），app 窗口=$KIOSK"
 NOSANDBOX=$($SSH 'ps -eo args | grep -E "chrome-linux/chrome |chromium-full" | grep -v grep | grep -c -- "--no-sandbox"' 2>/dev/null | tr -dc '0-9')
 
 # ---- 汇总 JSON ----
+# 注意两个格式坑（2026-11-26 修）：
+#   ① curl 的输出没有结尾换行，紧跟 echo "---" 会被拼成 `...}---`，JSON 解析必失败（summary 曾经是 {}）；
+#   ② `grep -c` 命中 0 时既打印 0 又返回 1，再用 `|| echo 0` 会打出两个 0，行号全错位。
 $SSH 'NODE=/opt/node/bin/node; PORT=$(cat /run/ai-host/ui.port); TOK=$(cat /run/ai-host/ui.token); \
-  curl -s -H "X-Ai-Token: $TOK" "http://127.0.0.1:$PORT/api/tasks"; echo "---"; \
-  grep -c "\"action\":\"task.state_changed\"" /var/lib/ai-host/audit/events.jsonl 2>/dev/null || echo 0; \
-  grep -c "\"action\":\"challenge_detected\"" /var/lib/ai-host/audit/events.jsonl 2>/dev/null || echo 0' \
-  > "$STATE/summary.txt" 2>/dev/null
+  curl -s -H "X-Ai-Token: $TOK" "http://127.0.0.1:$PORT/api/tasks"; echo; echo "---"; \
+  grep -c "\"action\":\"task.state_changed\"" /var/lib/ai-host/audit/events.jsonl 2>/dev/null || true; \
+  grep -c "\"action\":\"challenge_detected\"" /var/lib/ai-host/audit/events.jsonl 2>/dev/null || true; \
+  free -m | awk "/^Mem:/{print \$3, \$2}"' > "$STATE/summary.txt" 2>/dev/null
 
 BAD="$BAD" KIOSK="$KIOSK" NOSANDBOX="$NOSANDBOX" python3 - "$STATE" "$JSON" "$OUT" <<'PY'
 import json, os, sys, pathlib, time
 state, out, shots = pathlib.Path(sys.argv[1]), pathlib.Path(sys.argv[2]), pathlib.Path(sys.argv[3])
-txt = (state / "summary.txt").read_text(errors="replace").splitlines()
+raw = (state / "summary.txt").read_text(errors="replace")
+head, _, tail = raw.partition("---")
 doc = {"generated_at": int(time.time()), "screenshots": sorted(p.name for p in shots.glob("*.png")),
        "non_app_windows": int(os.environ.get("BAD", "-1") or -1),
        "app_windows": int(os.environ.get("KIOSK", "-1") or -1),
        "no_sandbox_flags": int(os.environ.get("NOSANDBOX", "-1") or -1)}
-try: doc["summary"] = json.loads(txt[0])
-except Exception: doc["summary"] = {}
-doc["audit_state_changed"] = int(txt[2]) if len(txt) > 2 and txt[2].strip().isdigit() else None
-doc["audit_challenge"] = int(txt[3]) if len(txt) > 3 and txt[3].strip().isdigit() else None
+try:
+    doc["summary"] = json.loads(head.strip())
+except Exception as e:
+    doc["summary"] = {}
+    doc["summary_error"] = f"{e}: {head.strip()[:120]}"
+nums = [int(x) for x in tail.split() if x.strip().lstrip("-").isdigit()]
+doc["audit_state_changed"] = nums[0] if len(nums) > 0 else None
+doc["audit_challenge"] = nums[1] if len(nums) > 1 else None
+doc["mem_used_mb_at_end"] = nums[2] if len(nums) > 2 else None
+doc["mem_total_mb"] = nums[3] if len(nums) > 3 else None
 out.write_text(json.dumps(doc, ensure_ascii=False, indent=2))
 print("JSON", out)
 PY
