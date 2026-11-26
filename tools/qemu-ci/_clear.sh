@@ -9,7 +9,8 @@ sleep 3
 rm -rf /tmp/ai-demo-flow.lock.d /tmp/ai-demo-flow.lock
 STATE=/srv/ai-host-os/run/demo-flow
 rm -f "$STATE/disk.qcow2" "$STATE/data.img" "$STATE/qmp.sock" "$STATE/serial.log" "$STATE/qemu.pid" "$STATE/step3.sh"
-rm -f /mnt/d/AI-Host-OS/docs/evidence/demo-flow/*.png
+# 已提交的证据 docs/evidence/ 绝不在这里删（清场只清本轮 run/out 产物）
+rm -rf /mnt/d/AI-Host-OS/out/demo-* 2>/dev/null
 echo "qemu=$(pgrep -c qemu-system-x86_64 || echo 0)"
 ss -ltn 2>/dev/null | grep ':2224' || echo port-free
 echo cleared

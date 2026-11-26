@@ -19,8 +19,13 @@ source "$(dirname "$0")/lib.sh"
 
 STATE="$WORK/run/demo-flow"
 KEY="$WORK/hot/id_ed25519"
-OUT="${DEMO_OUT_DIR:-$REPO/docs/evidence/demo-flow}"
-JSON="${DEMO_JSON:-$REPO/docs/evidence/demo-flow.json}"
+# 证据目录只增不删：每轮先写 out/demo-<stamp>/，六幕全部通过后才复制到已提交的证据目录。
+# 失败的一轮留在 out/ 里，绝不碰 docs/evidence/（否则 git status 里一片 D）。
+RUN_STAMP="$(date +%Y%m%d-%H%M%S)"
+OUT="${DEMO_OUT_DIR:-$REPO/out/demo-$RUN_STAMP}"
+JSON="${DEMO_JSON:-$OUT/demo-flow.json}"
+PUBLISH_OUT="$REPO/docs/evidence/demo-flow"
+PUBLISH_JSON="$REPO/docs/evidence/demo-flow.json"
 IMG="${DEMO_IMG:-$IMAGES/ai-host-os-demo.img}"
 
 # 本轮是否由我们起 qemu：只有自己起的才在退出时杀，--reuse 的 display VM 绝不动。
@@ -80,7 +85,7 @@ if [ "$REUSE" = "0" ]; then
 fi
 
 mkdir -p "$STATE" "$OUT"
-rm -f "$OUT"/*.png
+# 不再 rm -f "$OUT"/*.png：OUT 每轮都是新的时间戳目录，已提交的证据不动。
 SSH="ssh -i $KEY -p $SSH_PORT -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o ConnectTimeout=5 -o LogLevel=ERROR root@127.0.0.1"
 SCP="scp -q -i $KEY -P $SSH_PORT -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null"
 
@@ -327,21 +332,25 @@ cat > /tmp/demo-site/captcha.html <<'HTML'
 <p>提交前请完成人工验证。</p><button id="verify">需要人工验证</button></body></html>
 HTML
 pkill -f 'http.server 8899' 2>/dev/null || true
-(cd /tmp/demo-site && setsid nohup python3 -m http.server 8899 --bind 127.0.0.1 </dev/null >/dev/null 2>&1 &)
-sleep 1
+# 用 systemd-run 起静态站点：脚本里直接 `python3 ... &` 会让 bash 退出时一直等这个子进程
+# （13:19 那一轮就是卡在这里：bash /tmp/step3.sh 停在 do_wait，前面步骤其实全部成功）
+systemctl stop demo-site.service 2>/dev/null || true
+systemd-run --unit=demo-site --working-directory=/tmp/demo-site \
+  /usr/bin/python3 -m http.server 8899 --bind 127.0.0.1 >/dev/null 2>&1 || true
+sleep 2
 echo '{"label":"DEMO_ORDER","prompt":"提交一笔订单","kind":"browser","scopes":["http://127.0.0.1:8899"],"ttl_s":900}' > /ai/tasks/new
 new=$(cat /ai/tasks/new); tid=$(echo "$new" | j task_id); rt=$(echo "$new" | j req_id)
 echo "{\"token\":\"$rt\",\"actor\":\"human\"}" > /ai/tasks/$tid/approve
 echo "{\"owner_task_id\":\"$tid\",\"url\":\"http://127.0.0.1:8899/captcha.html\"}" > /ai/browser/new_space
 sleep 5
-ns=$(cat /ai/browser/new_space); sid=$(echo "$ns" | j space_id)
+ns=$(timeout 10 cat /ai/browser/new_space); sid=$(echo "$ns" | j space_id)
 for i in $(seq 1 15); do
-  stt=$(cat "/ai/tasks/$tid/status" 2>/dev/null | j state)
+  stt=$(timeout 5 cat "/ai/tasks/$tid/status" 2>/dev/null | j state)
   [ "$stt" = "waiting" ] || [ "$stt" = "manual" ] && break
   sleep 1
 done
 echo "$tid" > /tmp/demo-task-id
-echo "TID=$tid SID=$sid STATE=$(cat /ai/tasks/$tid/status | j state)"
+echo "TID=$tid SID=$sid STATE=$(timeout 5 cat /ai/tasks/$tid/status 2>/dev/null | j state)"
 EOF
 $SCP "$STATE/step3.sh" root@127.0.0.1:/tmp/step3.sh >/dev/null 2>&1
 P3=$($SSH 'timeout 120 bash /tmp/step3.sh' 2>&1)
@@ -430,4 +439,13 @@ out.write_text(json.dumps(doc, ensure_ascii=False, indent=2))
 print("JSON", out)
 PY
 
-log "demo 完成：截图 $OUT，JSON $JSON"
+log "demo 完成：本轮产物 $OUT（JSON $JSON）"
+# 六幕全部通过后才发布到已提交的证据目录；失败轮次永远进不来这里。
+if [ "${DEMO_NO_PUBLISH:-0}" = "1" ]; then
+  log "DEMO_NO_PUBLISH=1：跳过发布，产物只留在 $OUT"
+else
+  mkdir -p "$PUBLISH_OUT"
+  cp -f "$OUT"/*.png "$PUBLISH_OUT"/ && cp -f "$JSON" "$PUBLISH_JSON" \
+    && log "已发布证据：$PUBLISH_OUT（只覆盖，不删除）" \
+    || log "发布失败（产物仍在 $OUT）"
+fi
