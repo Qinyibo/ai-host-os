@@ -3,9 +3,9 @@
 > 这一版是 **v0.2.0-demo（Phase 2）**：能开机进真桌面、能一条命令跑完六幕、能被人接手、能对外接入（REST + MCP）。
 > 系统级中文输入已打通（Q3b 已解决）。办公套件按需下载 —— 这是已知限制，不是缺陷说明。
 > **本清单 2026-11-26 22:55 逐条实跑过一遍，勾选行都附了实测值。**
-> **2026-11-27 01:45 更新**：按用户视角走查的结论重建镜像（`PROVISION_VER=14`）——UI 资产 / `ai-desktop` /
-> `/work`（含 `allow_other` 与说明文件）/ 虚拟指针配置全部烘进 `.img`，镜像 sha256 见下，三点复核图见
-> `docs/evidence/usability/findings.md`。
+> **2026-11-27 02:00 更新**：按用户视角走查的结论重建镜像（`PROVISION_VER=14`）——UI 资产 / `ai-desktop` /
+> `/work`（含 `allow_other` 与说明文件）/ 虚拟指针配置全部烘进 `.img`；六幕证据也换成**镜像原样跑出来的**
+> （`demo-flow.sh` 现在会先比对镜像与仓库的 sha256，一致就跳过热注入）。镜像 sha256 见下。
 
 ## 1. 产物
 
@@ -21,10 +21,24 @@
 镜像 sha256：
 
 ```text
-7103a3b82cee2316b411aef1a7080aa7edc6e3f22fb6d346c8214f9f430a6ac3  ai-host-os-demo.img
-（8,589,934,592 字节；2026-11-27 01:41 构建，PROVISION_VER=14；md5 07fb91630b2187f2f5dedff1c5d97477）
+92bfc20d547a8ff3c47b7f6ae1391010a0652ef7d297cc7b8b627041599f9811  ai-host-os-demo.img
+（8,589,934,592 字节；2026-11-27 01:53 构建，PROVISION_VER=14；md5 d6987dae95b480cfa9a88c94245525a3）
 （上一版 445b5589467b323ed726101c8d1af852829d93670b38429b5c03b506adf7c2f2 只做了备份，
   /srv/ai-host-os/images/ai-host-os-demo-20261127-pre.img —— 那一版开机看到的是旧界面）
+```
+
+**镜像 = 仓库**（`bash tools/qemu-ci/image-parity.sh`，离线只读挂载逐文件比对，9 项全 OK）：
+
+```text
+ui/index.html          7216ee12b63bfad2c1a9346cc1366e773ee000cdf7a72881a15ece91f39b99e9
+ui/app.css             b47324b577eb7f22f2f23f07393c93fad67713fce6cccfe38c6f983c8b5de2fb
+ui/app.js              f39307855681ab3fd677d125dfa7271faf72934cbded1e2d7bf18c163dd6931e
+ui/pinyin-table.js     8a3f89edf8523215c15785da0d6bb9e7fb8af970d0a8015942ec76fab7ed2824
+ai-shell-kiosk.sh      dcc900e59863f26c755698132ab5fc470fb45af9ae8715f2c92aa2e0e31eedf2
+ai-shell-window.sh     15d0bdc50892d5a7044a3b539fa4481d043a972459b53e5effb440d5ba566eab
+ai-panel.sh            8a9cdd1838e55dc153421001e5ecb11e897ab313972d9b757681a0b81e2693ed
+ai-desktop             dd03005ef34d0de9f009df4c2a3eceae85a9304840ea486ea98bb6bacdf02662
+ai-fused               40f9ecef62b5f4fe21627884e5d88e5b92175558253f2e323684b289ea87f825
 ```
 
 ## 2. 分发时必须带的东西（合规硬要求）
@@ -39,14 +53,15 @@
 
 ## 3. 验收清单（发包前逐条勾；`[x]` 的行为 2026-11-26 22:55 实测）
 
-- [x] `bash tools/qemu-ci/demo-flow.sh` → **exit 0**，日志里六幕语义断言全过 —— 干净状态（无 VM/无锁/2224 空闲）**268 秒**，run `demo-20261126-224527`
-- [x] `docs/evidence/demo-flow/` 六张图与 `out/demo-<stamp>/` 的 sha16 一致 —— 六张逐一比对全 `OK`（`57a54ad9f8a7c320` / `57135a6c92e19cd6` / `afd7325b1f50aeec` / `5f3cf26031e255d7` / `1640b13c479ac422` / `2ec6f5701f3ca72c`）
+- [x] `bash tools/qemu-ci/demo-flow.sh` → **exit 0**，日志里六幕语义断言全过 —— **镜像原样跑（跳过热注入：镜像与仓库 sha256 一致）**，干净状态 **297 秒**，run `demo-20261127-015327`
+- [x] `docs/evidence/demo-flow/` 六张图与 `out/demo-20261127-015327/` 的 sha16 一致（**镜像真实产物**，不是热注入的）—— 六张逐一比对全 `OK`（`57a54ad9f8a7c320` / `48d866587ef6cd54` / `17b16e1bf80fb242` / `323a01995ef5c421` / `12617ad98c9eb99a` / `3f743f126f6dcbc0`）
 - [x] `docs/evidence/demo-flow.json` 里 `non_app_windows=0`、`app_windows=3`、`no_sandbox_flags=0`
 - [x] `python3 schemas/validate.py --selftest` 通过 —— **42 通过 / 0 失败**
 - [x] `docs/LICENSES.md` 里每个包都能用文末命令复核出版本号 —— 抽查 mpv `0.37.0-1ubuntu4`、mesa `24.0.5-1ubuntu1`、fcitx5 `5.1.7-1build3`、sway `1.9-1build2`、foot `1.16.2-2build1`、artcraft-launcher `0.20.3-1` 全部与台账一致（`ouch` 例外：上游静态二进制，不在 dpkg status，用 `ouch --version` 复核）
 - [x] `docs/THIRD-PARTY.md` 的 OPPO Sans 声明在 —— 文件内 7 处提及；字体本体 sha256 `6c7d5864…a9f4` 与台账一致，许可原文 `os-image/fonts/oppo-sans/OPPO Sans 4.0 License Notice.txt` 在
-- [x] 镜像 sha256 与记录一致 —— `7103a3b82cee2316b411aef1a7080aa7edc6e3f22fb6d346c8214f9f430a6ac3`，8,589,934,592 字节（v14，2026-11-27 01:41）
-- [x] 镜像与热注入一致（用户视角三点复核，`tools/qemu-ci/usability-fixed-verify.sh`）—— 4 真图标 / `/work` 能进有说明 / 点胶囊出面板 + 拼音候选条；三张图 `01-boot-fixed` `d34d7461e76b26cb`、`02-work-fixed` `d4b346e1875b4639`、`03-panel-fixed` `dcc93fc263ed2ea7`
+- [x] 镜像 sha256 与记录一致 —— `92bfc20d547a8ff3c47b7f6ae1391010a0652ef7d297cc7b8b627041599f9811`，8,589,934,592 字节（v14，2026-11-27 01:53）
+- [x] 镜像与仓库逐文件一致（`bash tools/qemu-ci/image-parity.sh`）—— 9 项 sha256 全 OK，见 §1
+- [x] 镜像与热注入一致（用户视角三点复核，`tools/qemu-ci/usability-fixed-verify.sh`）—— 4 真图标 / `/work` 能进有说明 / 点胶囊出面板 + 拼音候选条；三张图 `01-boot-fixed` `d34d7461e76b26cb`、`02-work-fixed` `d4b346e1875b4639`、`03-panel-fixed` `e4dc943ba8608dfd`
 - [x] 远程 MCP 由**外部客户端**实测通过（`initialize` / `tools/list` 8 个工具 / `exec` / `logs` / `screenshot`），见 `docs/specs/REMOTE.md` 第 4 节
 
 ## 4. Release 说明（可直接贴）

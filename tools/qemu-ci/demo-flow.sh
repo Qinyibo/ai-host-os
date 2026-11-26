@@ -150,6 +150,32 @@ boot_vm() {
   die "VM 未在 180s 内就绪，见 $STATE/serial.log"
 }
 
+inject_helpers() {
+  # 验收脚本（只进 /tmp，不动镜像里的东西）：看板/面板的语义断言用 Node 24 自带
+  # fetch+WebSocket 直接说 DevTools 协议，不用装 playwright。
+  $SCP "$QCI/cdp-eval.mjs" "$QCI/cdp-key.mjs" "$QCI/ui-menu-check.js" "$QCI/ui-close-menu.js" "$QCI/ui-task-check.js" \
+       "$QCI/ui-open-menu.js" "$QCI/readability-check.js" root@127.0.0.1:/tmp/
+  $SCP "$QCI/guest/focus-panel.sh" root@127.0.0.1:/tmp/focus-panel.sh
+}
+
+# 镜像是不是已经等于仓库：UI / 桌面脚本 / 两个 Rust 二进制逐个 sha256 比。
+# 相等就完全不需要热注入 —— 证据拍到的就是 .img 自己的东西（2026-11-27 起滚动重建，
+# 这条检查防止「发布物和证据不一致」的问题再次出现）。
+image_matches_repo() {
+  local files=(index.html app.css app.js pinyin-table.js)
+  local f sha_local sha_guest
+  sha_local=$(
+    { for f in "${files[@]}"; do sha256sum "$REPO/os-image/ui/$f"; done
+      sha256sum "$REPO/os-image/bin/ai-shell-kiosk.sh" "$REPO/os-image/bin/ai-shell-window.sh" "$REPO/os-image/bin/ai-panel.sh"
+      sha256sum "$WORK/artifacts/rust-target/release/ai-desktop" "$WORK/artifacts/rust-target/release/ai-fused"
+    } 2>/dev/null | awk '{print $1}' | sha256sum | cut -d' ' -f1)
+  sha_guest=$($SSH 'sha256sum /usr/share/ai-host/ui/index.html /usr/share/ai-host/ui/app.css /usr/share/ai-host/ui/app.js /usr/share/ai-host/ui/pinyin-table.js \
+      /usr/local/lib/ai-host/ai-shell-kiosk.sh /usr/local/lib/ai-host/ai-shell-window.sh /usr/local/lib/ai-host/ai-panel.sh \
+      /usr/local/bin/ai-desktop /usr/local/bin/ai-fused' 2>/dev/null | awk '{print $1}' | sha256sum | cut -d' ' -f1)
+  LAST_MATCH_LOCAL="$sha_local"; LAST_MATCH_GUEST="$sha_guest"
+  [ -n "$sha_guest" ] && [ "$sha_local" = "$sha_guest" ]
+}
+
 inject() {
   $SSH true 2>/dev/null || die "demo VM 没有 ssh 授权（镜像未启用 sshd 或公钥不匹配）——重建镜像后重跑"
   log "热注入当前构建（ai-fused / ui / browser-pool / units）"
@@ -162,11 +188,7 @@ inject() {
   done
   $SCP "$REPO/os-image/bin/ai-shell-kiosk.sh" root@127.0.0.1:/usr/local/lib/ai-host/ai-shell-kiosk.sh
   $SCP "$REPO/os-image/bin/ai-shot.sh" root@127.0.0.1:/usr/local/bin/ai-shot.sh
-  # 看板语义断言用：Node 24 自带 fetch+WebSocket，直接说 DevTools 协议，不用装 playwright
-  # 面板/任务卡的语义断言用（Node 24 自带 fetch+WebSocket，直接说 DevTools 协议）
-  $SCP "$QCI/cdp-eval.mjs" "$QCI/cdp-key.mjs" "$QCI/ui-menu-check.js" "$QCI/ui-close-menu.js" "$QCI/ui-task-check.js" \
-       "$QCI/ui-open-menu.js" "$QCI/readability-check.js" root@127.0.0.1:/tmp/
-  $SCP "$QCI/guest/focus-panel.sh" root@127.0.0.1:/tmp/focus-panel.sh
+  inject_helpers
   $SCP "$REPO/os-image/bin/ai-shell-window.sh" root@127.0.0.1:/usr/local/lib/ai-host/ai-shell-window.sh
   # 真桌面的背景层（壁纸 + 桌面图标）：ai-desktop 还没进镜像，走热注入
   $SCP "$WORK/artifacts/rust-target/release/ai-desktop" root@127.0.0.1:/usr/local/bin/ai-desktop.new
@@ -334,7 +356,15 @@ if [ "${DEMO_DISABLE_KIOSK:-1}" = "1" ]; then
   # systemctl 也加 timeout：stop 卡住时不能让整轮无限期挂着。
   $SSH 'timeout 45 systemctl disable --now ai-shell-kiosk >/dev/null 2>&1; pkill -x sway 2>/dev/null; pkill -f "[c]hromium-full" 2>/dev/null; sleep 2; free -m | head -2' 2>&1 | sed 's/^/  /'
 fi
-inject
+if [ "${DEMO_FORCE_INJECT:-0}" = "1" ]; then
+  inject
+elif image_matches_repo; then
+  log "镜像 = 仓库（UI/桌面脚本/两个二进制 sha256 一致：$LAST_MATCH_LOCAL），跳过热注入"
+  inject_helpers
+else
+  log "镜像与仓库不一致（仓库 $LAST_MATCH_LOCAL vs 镜像 $LAST_MATCH_GUEST），走热注入"
+  inject
+fi
 # demo 必须从干净状态开始：清掉上一轮任务/空间残留（都在 /var/lib/ai-host 里）
 $SSH 'rm -rf /var/lib/ai-host/tasks/* /var/lib/ai-host/browser/spaces/* 2>/dev/null; systemctl restart ai-fused; sleep 2; echo tasks_cleared=$(ls /var/lib/ai-host/tasks | wc -l)'
 log "启动桌面会话（ai-shell-kiosk = sway + 浮动面板；ai-desktop = 壁纸 + 桌面图标）"

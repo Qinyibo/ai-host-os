@@ -1,8 +1,8 @@
 # 用户视角验收（镜像原样启动，无人值守）
 
-**首轮时间**：2026-11-27 01:00–01:08　**修复+复核**：2026-11-27 01:10–01:45
+**首轮时间**：2026-11-27 01:00–01:08　**修复+复核**：2026-11-27 01:10–02:00
 **镜像**：`/srv/ai-host-os/images/ai-host-os-demo.img`
-（首轮 = v13，`sha256 445b5589…c2f2`；修复后 = v14，`sha256 7103a3b8…a6ac3`）
+（首轮 = v13，`sha256 445b5589…c2f2`；修复后 = v14，`sha256 92bfc20d…9811`）
 **方法**：QMP 真实鼠标/键盘事件驱动（等价于用户手动点）+ grim 截合成器输出。
 ssh 只用于**观察**（截图、读窗口树、读服务状态），**没有任何一步是用 ssh/curl 触发界面动作**。
 **结论**：首轮 5 条问题里 3 条已修（1/3/4），2 条留在真机阶段；镜像与热注入现在一致。
@@ -23,9 +23,9 @@ ssh 只用于**观察**（截图、读窗口树、读服务状态），**没有�
 | --- | --- | --- |
 | `01-boot-fixed.png` | `d34d7461e76b26cb` | 桌面 **4 个真图标**（文件/ArtCraft/终端/设置）、单列、**没有「未安装」** |
 | `02-work-fixed.png` | `d4b346e1875b4639` | pcmanfm 窗口标题 **`work`**、地址栏 `/work`、目录里能看见 **`说明.txt`**、**没有报错弹窗** |
-| `03-panel-fixed.png` | `dcc93fc263ed2ea7` | 点胶囊 → 面板 900×620 展开（`start_on=true`）、`activeElement=sm-input`、输入框值 `hao`、候选条 `1好2号3灏4豪5浩6蒿7耗8壕9毫` |
+| `03-panel-fixed.png` | `e4dc943ba8608dfd` | 点胶囊 → 面板 900×620 展开（`start_on=true`）、`activeElement=sm-input`、输入框值 `hao`、候选条 `1好2号3灏4豪5浩6蒿7耗8壕9毫`（输入框已关 `spellcheck`，成品图里没有红色波浪线） |
 
-原始回读（`out/usability-fixed-20261127-014136/`）：
+原始回读（`out/usability-fixed-20261127-015904/`）：
 `03-panel-state.json` = `{"start_on":true,"panel":[18,18,864,122],"input":[231,201]}`；
 `03-candidate.json` = `{"active":"sm-input","value":"hao","bar_hidden":false,"bar_text":"1好2号3灏4豪5浩6蒿7耗8壕9毫"}`；
 `02-tree-after.txt` = `pcmanfm 320,105 800x495 focused=True name='work'`。
@@ -83,11 +83,16 @@ ssh 只用于**观察**（截图、读窗口树、读服务状态），**没有�
 
 | | 首轮（v13） | 本轮（v14） |
 | --- | --- | --- |
-| sha256 | `445b5589467b323ed726101c8d1af852829d93670b38429b5c03b506adf7c2f2` | `7103a3b82cee2316b411aef1a7080aa7edc6e3f22fb6d346c8214f9f430a6ac3` |
-| md5 | `8ea84206efb45c3a1633f178a0b44099` | `07fb91630b2187f2f5dedff1c5d97477` |
+| sha256 | `445b5589467b323ed726101c8d1af852829d93670b38429b5c03b506adf7c2f2` | `92bfc20d547a8ff3c47b7f6ae1391010a0652ef7d297cc7b8b627041599f9811` |
+| md5 | `8ea84206efb45c3a1633f178a0b44099` | `d6987dae95b480cfa9a88c94245525a3` |
 | 大小 | 8,589,934,592 字节（表观 8.0G / 实占 3.5G） | 同左 |
 | UI | 6 图标、2 个「未安装」、字母占位 | 4 真图标、单列、无「未安装」 |
 | /work | `ai-shell` 访问 `Permission denied` | 能进、有 `说明.txt`、无报错 |
+
+镜像与仓库逐文件一致性（`bash tools/qemu-ci/image-parity.sh`，9 项全 OK）：
+`ui/index.html 7216ee12…b99e9`、`ui/app.css b47324b5…de2fb`、`ui/app.js f3930785…6931e`、
+`ui/pinyin-table.js 8a3f89ed…72824`、`ai-shell-kiosk.sh dcc900e5…eedf2`、`ai-shell-window.sh 15d0bdc5…66eab`、
+`ai-panel.sh 8a9cdd18…693ed`、`ai-desktop dd03005e…02662`、`ai-fused 40f9ecef…87f825`。
 
 旧镜像已另存一份只读备份：`/srv/ai-host-os/images/ai-host-os-demo-20261127-pre.img`（sha256 同上 445b5589…）。
 
