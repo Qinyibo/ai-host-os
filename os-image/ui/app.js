@@ -39,7 +39,8 @@ function stepList(state, hasHandoff) {
 function renderTasks(summary) {  const list = $('tasks');
   const states = summary.states || {};
   const running = states.running || 0;
-  const waiting = states.waiting || 0;
+  // manual 也是「等人」：状态栏和看板都要算进待接管，否则 manual 时显示「0 项运行中 · 0 待接管」
+  const waiting = (states.waiting || 0) + (states.manual || 0);
   $('status').textContent = running + ' 项运行中' + (waiting ? ' · ' + waiting + ' 项待接管' : '');
   $('amb-running').textContent = running;
   $('amb-waiting').textContent = '待接管 ' + waiting;
