@@ -224,6 +224,27 @@ shot() {
     python3 "$QCI/ppm2png.py" "$STATE/shot.ppm" "$png" >/dev/null 2>&1
   fi
   blank_check "$png" "$1" || { log "第 $1 幕空白，停止"; exit 1; }
+  # 重复帧判定：相邻两幕 changed==0 就是「状态没推进 / 界面没重绘」，直接失败。
+  # 只看 distinct 会漏（两幕都 distinct=428 但完全相同）。
+  if [ -n "${PREV_PNG:-}" ] && [ -s "$PREV_PNG" ]; then
+    python3 - "$PREV_PNG" "$png" "$1" <<'PYD'
+import sys
+from PIL import Image, ImageChops
+a = Image.open(sys.argv[1]).convert('RGB')
+b = Image.open(sys.argv[2]).convert('RGB')
+if a.size != b.size:
+    print(f"  [WARN] 尺寸不同 {a.size} vs {b.size}"); sys.exit(0)
+diff = ImageChops.difference(a, b)
+bbox = diff.getbbox()
+if bbox is None:
+    print(f"[FAIL] 第 {sys.argv[3]} 幕与上一幕完全相同（changed=0，重复帧）")
+    sys.exit(1)
+n = sum(1 for p in diff.getdata() if p != (0, 0, 0))
+print(f"  diff 上一幕: changed={n}px bbox={bbox}")
+PYD
+    if [ $? -ne 0 ]; then log "第 $1 幕与上一幕同帧，停止"; exit 1; fi
+  fi
+  PREV_PNG="$png"
 }
 
 [ "$BOOT" = "1" ] && [ "$REUSE" = "0" ] && boot_vm
@@ -308,11 +329,11 @@ log "== 2) 状态栏「0 项运行中」"
 $SSH 'PORT=$(cat /run/ai-host/ui.port); TOK=$(cat /run/ai-host/ui.token); \
       curl -s -H "X-Ai-Token: $TOK" "http://127.0.0.1:$PORT/api/tasks"' 2>&1 | sed 's/^/  /'
 # 第二幕：待机看板（shell 的空闲态，看板里就是「0 项运行中」）。
-# 桌面空闲 3 分钟才会自己切看板；demo 用 'b' 直接切（'b' 与 Esc 等价，Esc 会被 --app 窗口吞）。
-# 第一幕和这一幕必须是两个不同画面，否则「六幕」实际只有五幕。
+# 两个坑：① Esc 被 --app 窗口吞，用 'b' 切看板；② shot 默认会先发空格唤醒桌面，
+# 看板立刻被收掉——01/02 长期同帧就是这个原因，所以这一幕必须 nowake。
 python3 "$QCI/qmp-keys.py" "$QMP_SOCK" "b" >/dev/null 2>&1
-sleep 4
-shot 02-idle-board
+sleep 5
+shot 02-idle-board nowake
 python3 "$QCI/qmp-keys.py" "$QMP_SOCK" "b" >/dev/null 2>&1
 sleep 2
 
@@ -368,6 +389,25 @@ for i in $(seq 1 10); do
 done
 sleep 5
 shot 03-task-window
+
+# 第三幕之后立刻 takeover：shell 收到 manual 才会画「浏览器 · 你在操作 / 交还 AI 继续」的卡。
+# 之前 03/04 是连拍、takeover 在 05 之前才发生，所以 04 拍到的还是 waiting 卡（两幕只差 166px）。
+log "== 4) 人 takeover（waiting → manual）"
+cat > "$STATE/step4.sh" <<'EOF'
+set -u
+NODE=/opt/node/bin/node
+j() { $NODE -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{try{console.log(process.argv[1].split(".").reduce((a,k)=>a&&a[k],JSON.parse(s))??"")}catch(e){console.log("")}})' "$1"; }
+tid=$(cat /tmp/demo-task-id)
+st() { timeout 5 cat "/ai/tasks/$1/status" 2>/dev/null | j state; }
+ht=$(timeout 5 cat "/var/lib/ai-host/tasks/$tid/state.json" | $NODE -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{try{console.log(JSON.parse(s).handoff_token||"")}catch{console.log("")}})')
+echo "{\"op\":\"takeover\",\"actor\":\"human\",\"token\":\"$ht\",\"tab_origin\":\"127.0.0.1\"}" > /ai/tasks/$tid/ctl
+for i in $(seq 1 10); do
+  s=$(st "$tid"); echo "  state=$s"; [ "$s" = "manual" ] && break; sleep 1
+done
+EOF
+$SCP "$STATE/step4.sh" root@127.0.0.1:/tmp/step4.sh >/dev/null 2>&1
+$SSH 'timeout 60 bash /tmp/step4.sh' 2>&1 | sed 's/^/  /'
+sleep 6
 shot 04-manual-card
 
 # ---- 4) 可选的帧流演示（默认关闭）----
@@ -396,8 +436,6 @@ if [ ! -s /tmp/demo-task-id ]; then
   tid=$(ls -t /var/lib/ai-host/tasks | head -1)
 fi
 ht=$(timeout 5 cat "/var/lib/ai-host/tasks/$tid/state.json" | $NODE -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{try{console.log(JSON.parse(s).handoff_token||"")}catch{console.log("")}})')
-echo "{\"op\":\"takeover\",\"actor\":\"human\",\"token\":\"$ht\",\"tab_origin\":\"127.0.0.1\"}" > /ai/tasks/$tid/ctl
-echo "  takeover -> $(st "$tid")"
 echo "{\"op\":\"handback\",\"actor\":\"human\",\"token\":\"$ht\",\"tab_origin\":\"127.0.0.1\"}" > /ai/tasks/$tid/ctl
 echo "  handback -> $(st "$tid")"
 mkdir -p "/work/$tid/results"; echo "order submitted after human verification" > "/work/$tid/results/result.txt"
