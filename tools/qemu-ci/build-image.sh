@@ -38,7 +38,7 @@ if [ -n "${ROLLBACK_DRILL:-}" ] && [ "${DISK_IMG##*/}" = "ai-host-os-ci.img" ]; 
 fi
 
 AI_FUSED_BIN="${AI_FUSED_BIN:-$WORK/artifacts/rust-target/release/ai-fused}"
-PROVISION_VER="${PROVISION_VER:-9}"
+PROVISION_VER="${PROVISION_VER:-10}"
 
 # ---- 内容哈希缓存：输入没变就直接复用镜像，不重跑 debootstrap/podman ----
 image_inputs_hash() {
@@ -77,7 +77,7 @@ EXPORT_TAR="$WORK/build/rootfs-export.tar"
 # 两级缓存：
 #   $BASE_TAR   debootstrap 出来的纯 minbase（联网一次）
 #   $PROV_TAR   装好内核 / systemd-boot / zram 配置后的成品 rootfs
-PROVISION_VER="${PROVISION_VER:-9}"
+PROVISION_VER="${PROVISION_VER:-10}"
 BASE_TAR="$CACHE/rootfs-${SUITE}-minbase.tar"
 PROV_TAR="$CACHE/rootfs-${SUITE}-provisioned-v${PROVISION_VER}.tar"
 
@@ -149,6 +149,10 @@ else
       btrfs-progs \
       curl dnsutils libc-bin \
       nodejs grub-efi-amd64-bin grub-common openssh-server \
+      >>/tmp/chroot-apt.log 2>&1 || { tail -20 /tmp/chroot-apt.log; exit 1; }
+    # 桌面会话：sway（MIT）+ seatd + 中文输入法（LGPL，独立包）+ Xwayland
+    apt-get install -y --no-install-recommends \
+      sway seatd fcitx5 fcitx5-chinese-addons xwayland dbus-x11 \
       >>/tmp/chroot-apt.log 2>&1 || { tail -20 /tmp/chroot-apt.log; exit 1; }
     # Chromium（Playwright headless shell）运行库：浏览器池 spike 用
     apt-get install -y --no-install-recommends \
@@ -259,6 +263,7 @@ fi
 mkdir -p "$CTX/ai-host"
 if [ "$DEMO" = "1" ] && [ "$HOT" != "1" ]; then echo 1 > "$CTX/ai-host/kiosk.enabled"; else : > "$CTX/ai-host/kiosk.enabled"; fi
 cp "$REPO/os-image/bin/ai-shell-kiosk.sh" "$CTX/ai-shell-kiosk.sh"
+cp "$REPO/os-image/bin/ai-shell-window.sh" "$CTX/ai-shell-window.sh"
 # 完整 Chromium 的额外运行库（headless_shell 用不到，基础 rootfs 没装）
 mkdir -p "$CTX/kiosk-libs"
 for lib in /usr/lib/x86_64-linux-gnu/libgtk-3.so.0* /usr/lib/x86_64-linux-gnu/libvulkan.so.1*; do

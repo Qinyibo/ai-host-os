@@ -34,6 +34,7 @@ COPY plugin-fuse-os/ /usr/local/lib/ai-host/plugin-fuse-os/
 COPY boot-health.sh /usr/local/lib/ai-host/boot-health.sh
 COPY ai-data-init.sh /usr/local/bin/ai-data-init.sh
 COPY ai-shell-kiosk.sh /usr/local/lib/ai-host/ai-shell-kiosk.sh
+COPY ai-shell-window.sh /usr/local/lib/ai-host/ai-shell-window.sh
 # kiosk.enabled：只有 demo/真机镜像写 1（build-image.sh 生成），CI 无头镜像为空
 COPY ai-host/ /etc/ai-host/
 COPY ui/ /usr/share/ai-host/ui/
@@ -95,7 +96,7 @@ RUN set -eux; \
     chmod 0755 /usr/local/lib/ai-host/dsh-daemon/run.sh; \
     chmod 0755 /usr/local/lib/ai-host/boot-health.sh; \
     chmod 0755 /usr/local/bin/ai-data-init.sh; \
-    chmod 0755 /usr/local/lib/ai-host/ai-shell-kiosk.sh; \
+    chmod 0755 /usr/local/lib/ai-host/ai-shell-kiosk.sh /usr/local/lib/ai-host/ai-shell-window.sh; \
     ln -sf /etc/systemd/system/ai-shell-kiosk.service \
            /etc/systemd/system/multi-user.target.wants/ai-shell-kiosk.service; \
     ln -sf /etc/systemd/system/ai-boot-health.service \
