@@ -92,8 +92,10 @@ for_window [app_id="ai.storyteller.artcraft-launcher"] resize set 800 520, move 
 bindsym $mod+t [class=".*"] floating disable
 
 # 面板：Chromium app 窗口一律浮动、无边框，默认收起成右下角 420×64 的胶囊
-# （必须排在最后：同一条命令以最后匹配的规则为准，否则会被上面的通用规则改回 960×640）
-for_window [app_id="chrome-.*"] floating enable, border none, resize set 420 64, move absolute position 844 720
+# （必须排在最后：同一条命令以最后匹配的规则为准，否则会被上面的通用规则改回 960×640）。
+# fullscreen disable 写在最前：全屏态下 resize set 完全无效（窗口会一直是 1280×800）。
+# 运行时开合由 ai-panel.sh 做（同一套四步顺序），这里只负责 map 时的初始态。
+for_window [app_id="chrome-.*"] fullscreen disable, floating enable, border none, resize set 420 64, move absolute position 848 728
 
 # 指针：关掉加速，1:1 跟随（CI 里用相对鼠标点桌面图标必须能和绝对像素对上；
 # 真机上这也是桌面类系统常见的「关掉鼠标加速」设置，不影响正常使用）

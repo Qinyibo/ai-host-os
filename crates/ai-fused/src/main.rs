@@ -1514,57 +1514,36 @@ fn ui_apps_json() -> Vec<u8> {
 }
 
 /// /api/panel：开合桌面面板（Chromium 浮动窗口）。op = expand | collapse | toggle。
-/// 为什么要后端来改几何：页面（Chromium）不能自己调 sway，而面板是「浮动窗口」而不是
-/// 满屏网页 —— 展开/收起必须由合成器改窗口尺寸，页面只按宽度自适应布局。
+///
+/// 几何逻辑不在这里：唯一实现在 `/usr/local/lib/ai-host/ai-panel.sh`（四步固定顺序：
+/// fullscreen disable → floating enable → resize set → move）。这里只做白名单校验、
+/// 以 ai-shell 身份调用，并把脚本打印的 JSON（含 sway 树里的真实 rect）原样回给调用方。
+/// 这样改几何不用重打镜像也不用重启这个进程，热注入一个 shell 脚本就够（≤90 秒/轮）。
 fn panel_ctl(op: &str) -> Vec<u8> {
-    let op = if op == "toggle" {
-        // 以窗口当前宽度判断：宽了就是展开的
-        "toggle"
-    } else {
-        op
-    };
-    if op.is_empty() {
+    if !matches!(op, "expand" | "collapse" | "toggle") {
         return b"{\"ok\":false,\"error\":\"op must be expand|collapse|toggle\"}".to_vec();
     }
-    let expand = r#"[app_id="chrome-.*"] floating enable, border none, resize set 900 620, move position center, focus"#;
-    let collapse = r#"[app_id="chrome-.*"] resize set 420 64, move absolute position 844 720"#;
-    // toggle：先问 sway 当前宽度，宽 > 700 视为已展开
-    let probe = format!(
-        "export XDG_RUNTIME_DIR=/run/ai-shell; S=$(ls /run/ai-shell/sway-ipc.*.sock 2>/dev/null | head -1); \
-         if [ -z \"$S\" ]; then echo NO_SWAY_SOCKET; else SWAYSOCK=$S swaymsg -t get_tree 2>/dev/null | grep -o '\"app_id\": \"chrome-127[^\\\"]*\"' | head -1; fi"
-    );
-    let cmd = if op == "toggle" {
-        let out = std::process::Command::new("su")
-            .args(["-s", "/bin/bash", "ai-shell", "-c", &probe])
-            .output();
-        let _ = out; // 探测失败就按「展开」处理（用户点了胶囊就是要展开）
-        "expand"
-    } else {
-        op
-    };
-    let cmd = match cmd {
-        "expand" => expand,
-        "collapse" => collapse,
-        _ => return b"{\"ok\":false,\"error\":\"op must be expand|collapse|toggle\"}".to_vec(),
-    };
-    let script = format!(
-        "export XDG_RUNTIME_DIR=/run/ai-shell; S=$(ls /run/ai-shell/sway-ipc.*.sock 2>/dev/null | head -1); \
-         if [ -z \"$S\" ]; then echo NO_SWAY_SOCKET; exit 3; fi; \
-         SWAYSOCK=$S swaymsg -t command '{}' 2>&1",
-        cmd.replace('\'', "")
-    );
-    let out = std::process::Command::new("su").args(["-s", "/bin/bash", "ai-shell", "-c", &script]).output();
-    let (ok, text) = match out {
+    let script = format!("/usr/local/lib/ai-host/ai-panel.sh {op}");
+    match std::process::Command::new("su").args(["-s", "/bin/bash", "ai-shell", "-c", &script]).output() {
         Ok(o) => {
             let s = String::from_utf8_lossy(&o.stdout).trim().to_string();
-            (o.status.success() && !s.contains("NO_SWAY_SOCKET"), s)
+            if s.starts_with('{') {
+                s.into_bytes()
+            } else {
+                // 脚本没按契约输出 JSON：保留原始 stderr/stdout 便于定位，但错误码统一
+                let detail = if s.is_empty() {
+                    String::from_utf8_lossy(&o.stderr).trim().to_string()
+                } else {
+                    s
+                };
+                serde_json::to_vec(&serde_json::json!({
+                    "ok": false, "error": "PANEL_SCRIPT_FAILED", "detail": detail
+                }))
+                .unwrap_or_else(|_| b"{}".to_vec())
+            }
         }
-        Err(e) => (false, format!("spawn failed: {e}")),
-    };
-    serde_json::to_vec(&serde_json::json!({
-        "ok": ok, "op": if cmd == expand { "expand" } else { "collapse" }, "swaymsg": text
-    }))
-    .unwrap_or_else(|_| b"{}".to_vec())
+        Err(e) => format!("{{\"ok\":false,\"error\":\"spawn failed: {e}\"}}").into_bytes(),
+    }
 }
 
 /// /api/launch：从开始菜单/桌面图标启动应用。只允许启动扫描到的 .desktop 条目，
