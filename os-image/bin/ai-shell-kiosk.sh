@@ -24,6 +24,11 @@ URL="http://127.0.0.1:${PORT}/"
 
 export HOME=/var/lib/ai-shell
 export XDG_RUNTIME_DIR=/run/ai-shell
+# Playwright 版 Chromium 没带 Google API key，会顶一条 "Google API keys are missing"
+# 信息条；给它占位值即可彻底消掉（桌面不能出现任何浏览器提示条）
+export GOOGLE_API_KEY=no
+export GOOGLE_DEFAULT_CLIENT_ID=no
+export GOOGLE_DEFAULT_CLIENT_SECRET=no
 mkdir -p "$XDG_RUNTIME_DIR" "$PROFILE"
 chmod 700 "$XDG_RUNTIME_DIR"
 chown -R ai-shell:ai-shell "$XDG_RUNTIME_DIR" "$PROFILE" 2>/dev/null || true

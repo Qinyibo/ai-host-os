@@ -89,8 +89,14 @@ function countDomain(host) {
 function queuedFor(host) { return domainQueue.filter((q) => q.host === host).length; }
 
 /// 同域限流：满了就排队等空位；队列满 / 等超时 → 拒绝
-async function acquireDomain(host, spaceHint) {
+async function acquireDomain(host, spaceHint, opts = {}) {
   if (!host) return { queued: false };
+  // 多店铺场景：同一平台域名下 12 个账号是常态，域名级并发上限会直接卡死。
+  // 所以域名限流只保留给「无账号的公开抓取」；有 account_id/egress_id 的空间
+  // 按空间自身节奏（SPACE_MIN_INTERVAL_MS）限流，见 paceSpace()。
+  if (opts.account_id || opts.egress_id || opts.space_rate_limit === false) {
+    return { queued: false, account_scoped: true };
+  }
   if (countDomain(host) < DOMAIN_MAX) return { queued: false };
   if (domainQueue.length >= QUEUE_MAX) {
     audit("space.rejected", { reason: "domain_limit", domain: host, queue: "full" });
@@ -114,11 +120,53 @@ async function acquireDomain(host, spaceHint) {
   return { rejected: true, error: "DOMAIN_LIMIT_TIMEOUT", waited_ms: Date.now() - t0 };
 }
 
+// 空间级节奏：每空间自己的请求间隔（默认 1 req/2s），多店铺同域互不排队
+const SPACE_MIN_INTERVAL_MS = Number(process.env.SPACE_MIN_INTERVAL_MS ?? 2000);
+
+async function paceSpace(s) {
+  if (!s) return 0;
+  const last = s.last_action_at ?? 0;
+  const wait = SPACE_MIN_INTERVAL_MS - (Date.now() - last);
+  if (wait > 0) await new Promise((r) => setTimeout(r, wait));
+  s.last_action_at = Date.now();
+  return Math.max(0, wait);
+}
+
+// 指纹隔离：每空间独立的 UA/语言/时区/屏幕尺寸（确定性，由 space_id 派生）。
+// 不碰 canvas/WebGL——只做基础画像，12 个账号共用一份画像等于自己举报自己。
+function fingerprintFor(space_id) {
+  const h = crypto.createHash("sha256").update(space_id).digest();
+  const uaVersions = ["131.0.6778.33", "130.0.6723.58", "129.0.6668.70"];
+  const langs = ["zh-CN,zh;q=0.9", "zh-CN,zh;q=0.8,en;q=0.6", "zh-Hans-CN,zh;q=0.9"];
+  const tzs = ["Asia/Shanghai", "Asia/Chongqing", "Asia/Harbin"];
+  const sizes = [[1366, 768], [1440, 900], [1536, 864], [1920, 1080], [1600, 900]];
+  const pick = (arr, i) => arr[h[i] % arr.length];
+  const ver = pick(uaVersions, 0);
+  return {
+    userAgent: `Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/${ver} Safari/537.36`,
+    acceptLanguage: pick(langs, 1),
+    timezoneId: pick(tzs, 2),
+    width: pick(sizes, 3)[0],
+    height: pick(sizes, 3)[1],
+  };
+}
+
+async function applyFingerprint(fingerprint, sessionId) {
+  await send("Network.setUserAgentOverride", {
+    userAgent: fingerprint.userAgent, acceptLanguage: fingerprint.acceptLanguage,
+  }, sessionId).catch(() => {});
+  await send("Emulation.setTimezoneOverride", { timezoneId: fingerprint.timezoneId }, sessionId).catch(() => {});
+  await send("Emulation.setDeviceMetricsOverride", {
+    width: fingerprint.width, height: fingerprint.height,
+    deviceScaleFactor: 1, mobile: false,
+  }, sessionId).catch(() => {});
+}
+
 /// LRU：池满时驱逐最久未访问的非 evicted 空间
 async function lruEvictIfNeeded() {
   if (spaces.size < MAX_SPACES) return null;
   const cand = [...spaces.entries()]
-    .filter(([, s]) => s.state !== "evicted")
+    .filter(([, s]) => s.state !== "evicted" && !s.pinned)
     .sort((a, b) => (a[1].last_active_at || a[1].created_at) - (b[1].last_active_at || b[1].created_at))[0];
   if (!cand) return null;
   const [sid, s] = cand;
@@ -302,6 +350,9 @@ async function detectChallenge(space_id, s) {
     if (!kind) return null;
     const host = (() => { try { return new URL(s.url).hostname; } catch { return ""; } })();
     audit("challenge_detected", { space_id, kind, evidence: evidence.slice(0, 3), tab_origin: host });
+    // 撞墙说明这个域名对当前指纹不友好：记入风险清单，下次一律 headed（事前）。
+    // 绝不在被标记的空间上重试——那会把标签带到主账号；重试必须开全新 headed 空间。
+    addRiskDomain(host, `challenge_detected:${kind}`);
     if (s.owner_task_id) {
       const reply = await wsCall({
         op: "task_ctl", task_id: s.owner_task_id, action: "request_handoff",
@@ -326,6 +377,24 @@ function domainMatches(cookieDomain, allowed) {
   const a = String(allowed ?? "").replace(/^\./, "").toLowerCase();
   return !!c && !!a && (c === a || c.endsWith("." + a));
 }
+function measureChromePssMb() {
+  let totKb = 0;
+  try {
+    for (const pid of fs.readdirSync("/proc")) {
+      if (!/^\d+$/.test(pid)) continue;
+      let cmd = "";
+      try { cmd = fs.readFileSync(`/proc/${pid}/cmdline`, "utf8"); } catch { continue; }
+      if (!cmd.includes("headless_shell")) continue;
+      try {
+        const roll = fs.readFileSync(`/proc/${pid}/smaps_rollup`, "utf8");
+        const m = /^Pss:\s+(\d+)/m.exec(roll);
+        if (m) totKb += Number(m[1]);
+      } catch {}
+    }
+  } catch {}
+  return Math.round((totKb / 1024) * 10) / 10;
+}
+
 function poolDoc() {
   const all = [...spaces.values()];
   return {
@@ -334,6 +403,21 @@ function poolDoc() {
     evictable_spaces: all.filter((s) => s.state === "evicted").length,
     ram_mb: Math.round(process.memoryUsage().rss / 1048576),
     quota: { active_max: 4, evictable_max: MAX_SPACES },
+    browser_mode: "headless",
+    pss_mb: measureChromePssMb(),
+    // 多店铺语义：限流按空间，不按域名（域名冲突只影响公开抓取）
+    spaces: [...spaces.values()].map((s) => ({
+      space_id: s.space_id,
+      domain: hostOf(s.url),
+      mode: s.mode ?? "headless",
+      state: s.state,
+      pinned: !!s.pinned,
+      account_id: s.account_id ?? null,
+      egress_id: s.egress_id ?? null,
+      pace_ms: SPACE_MIN_INTERVAL_MS,
+      inflight: 0,
+      queued: 0,
+    })),
     domains: [...new Set([...spaces.values()].map((s) => hostOf(s.url)).filter(Boolean))].map((d) => ({
       domain: d, inflight: countDomain(d), queued: queuedFor(d),
     })),
@@ -348,7 +432,12 @@ function flush() {
       space_id: sid,
       url: s.url,
       title: s.title ?? "",
-      mode: s.state === "active-visible" ? "visible" : "headless",
+      mode: s.mode ?? "headless",
+      mode_reason: s.mode_reason ?? "",
+      pinned: !!s.pinned,
+      account_id: s.account_id ?? null,
+      egress_id: s.egress_id ?? null,
+      visible: s.state === "active-visible",
       owner_task_id: s.owner_task_id ?? "t01",
       lease_id: s.lease_id,
       state: s.state,
@@ -383,6 +472,46 @@ async function restoreStorageState(sid, s) {
   }
 }
 
+// ---------- 浏览器策略（BROWSER-POLICY.md）----------
+// 模式判定必须是「事前」：撞到挑战后再换有头，标签已经贴上，晚了。
+// 默认 headed（安全优先）；只有明确命中「只读、无登录、单步」才降级 headless。
+const RISK_FILE = process.env.BROWSER_RISK_FILE ?? path.join(STATE, "risk-domains.txt");
+
+function readRiskDomains() {
+  try {
+    return new Set(fs.readFileSync(RISK_FILE, "utf8").split("\n")
+      .map((l) => l.trim().toLowerCase())
+      .filter((l) => l && !l.startsWith("#")));
+  } catch { return new Set(); }
+}
+
+function addRiskDomain(host, reason) {
+  const h = String(host || "").trim().toLowerCase();
+  if (!h) return false;
+  const set = readRiskDomains();
+  if (set.has(h)) return false;
+  set.add(h);
+  fs.mkdirSync(path.dirname(RISK_FILE), { recursive: true });
+  fs.writeFileSync(RISK_FILE, [...set].sort().map((d) => `${d}  # ${reason} @${new Date().toISOString()}`).join("\n") + "\n");
+  audit("risk_list.added", { domain: h, reason });
+  return true;
+}
+
+function decideMode(req, host) {
+  const explicit = String(req.mode ?? "").toLowerCase();
+  if (explicit === "headless" || explicit === "headed") {
+    return { mode: explicit, reason: "explicit" };
+  }
+  const risk = readRiskDomains();
+  if (host && risk.has(host)) return { mode: "headed", reason: "risk_list" };
+  if (req.human_watching === true) return { mode: "headed", reason: "user_watching" };
+  if (req.profile === "main-clone" || (Array.isArray(req.domain_allowlist) && req.domain_allowlist.length))
+    return { mode: "headed", reason: "login_required" };
+  if (req.readonly_batch === true && req.login_required !== true && req.multi_step !== true)
+    return { mode: "headless", reason: "readonly_batch" };
+  return { mode: "headed", reason: "default_headed" };
+}
+
 async function handleNewSpace(req) {
   // 幂等：同一个 idempotency_key（调用方 request_id）重复投递，返回第一次的结果，不重复建空间
   const memoKey = req.idempotency_key ?? req.request_id;
@@ -392,7 +521,7 @@ async function handleNewSpace(req) {
   }
   const url0 = req.url ?? "about:blank";
   const host = hostOf(url0);
-  const gate = await acquireDomain(host);
+  const gate = await acquireDomain(host, null, req);
   if (gate.rejected) {
     return { ok: false, queued: false, error: gate.error, domain: host, waited_ms: gate.waited_ms ?? 0 };
   }
@@ -401,6 +530,11 @@ async function handleNewSpace(req) {
   const space_id = makeId("sp_");
   const lease_id = makeId("lease_");
   const url = req.url ?? "about:blank";
+  const decided = decideMode(req, host);
+  audit("space.mode_selected", {
+    space_id, url, mode: decided.mode, mode_reason: decided.reason, domain: host || null,
+    task_id: req.owner_task_id ?? null,
+  });
   const { browserContextId } = await send("Target.createBrowserContext", { disposeOnDetach: false });
   const { targetId } = await send("Target.createTarget", { url: "about:blank", browserContextId });
 
@@ -432,20 +566,28 @@ async function handleNewSpace(req) {
     }
   }
   spaces.set(space_id, {
+    space_id,
     lease_id, browserContextId, targetId, url,
     state: req.mode === "visible" ? "active-visible" : "warm-headless",
     owner_task_id: req.owner_task_id, created_at: now(), last_active_at: now(), title: "",
     profile: req.profile ?? "isolated", domain_allowlist: req.domain_allowlist ?? [], cloned_cookies: injected,
+    mode: decided.mode, mode_reason: decided.reason,
+    pinned: req.pin === true,
+    account_id: req.account_id ?? null,
+    egress_id: req.egress_id ?? null,
+    fingerprint: fingerprintFor(space_id),
+    last_action_at: 0,
   });
   flush();
-  audit("space.created", { space_id, url, mode: req.mode ?? "headless", profile: req.profile ?? "isolated", cloned: injected });
+  audit("space.created", { space_id, url, mode: decided.mode, mode_reason: decided.reason, profile: req.profile ?? "isolated", cloned: injected });
   if (url && url !== "about:blank") {
     const s2 = spaces.get(space_id);
     if (s2 && !s2.sessionId && navSessionId) s2.sessionId = navSessionId;
+    if (s2 && s2.fingerprint && navSessionId) await applyFingerprint(s2.fingerprint, navSessionId);
     challenge = await detectChallenge(space_id, s2);
   }
   const reply = {
-    ok: true, space_id, lease_id, mode: req.mode ?? "headless",
+    ok: true, space_id, lease_id, mode: decided.mode, mode_reason: decided.reason,
     created_at: now(), lease_expires_at: now() + 60,
     state: spaces.get(space_id).state,
     profile: req.profile ?? "isolated",
@@ -550,7 +692,14 @@ async function handleCtl(space_id, cmd) {
         return { ok: true, space_id, cookies: cookies.map((c) => ({ name: c.name, value: c.value })) };
       } catch (e) { return { ok: false, error: e.message, cookies: [] }; }
     }
+    case "pin": s.pinned = true; flush(); audit("space.pinned", { space_id }); return { ok: true, space_id, pinned: true };
+    case "unpin": s.pinned = false; flush(); audit("space.unpinned", { space_id }); return { ok: true, space_id, pinned: false };
     case "evict": {
+      if (s.pinned && !(cmd.force === true)) {
+        audit("space.denied", { space_id, reason: "pinned" });
+        return { ok: false, space_id, error: "PINNED", hint: "钉住的空间不会被 LRU 驱逐；要驱逐先 unpin 或 force" };
+      }
+      await paceSpace(s);
       await saveStorageState(space_id, s);
       if (s.browserContextId) {
         await send("Target.disposeBrowserContext", { browserContextId: s.browserContextId }).catch(() => {});
