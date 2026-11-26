@@ -253,3 +253,22 @@
 - **真机要求**：真机有 GPU，GL/virgl 路径**必须重跑**，不能拿 QEMU 的软件渲染结果当最终结论。
 - **证据**：`docs/spikes/display.md`、`docs/evidence/disp-{A,B,C}-*.png`
 - **状态**：已定（spike 结论，不含成品实现）
+
+## D19. 默认中文字体改用 OPPO Sans 4.0（许可约束：不可修改、可撤销、需显著声明）
+
+- **决定**：默认中文族 = **OPPO Sans 4.0**（可变字重 TTF 一个文件覆盖 100–700），
+  fontconfig 层把 `sans-serif` 与 `lang=zh` 的偏好指向它。
+- **许可硬约束（已核对官方许可证原文）**：
+  - 允许随软件免费商用、嵌入、捆绑、再分发；**不允许单独分发/售卖字体**；
+  - **禁止任何修改，包括子集化**（原文 "YOU may not make any modifications to OPPO Sans Fonts
+    or any of their individual components"）→ 镜像里放**原样未修改**的 TTF，
+    仓库内 sha256 = `6c7d5864c661516e1f400d9f21e4297f2e2a0719909691e29607cc4ef484a9f4` 作为「未修改」证据；
+  - **必须**在软件内显著声明使用了 OPPO Sans，并保留许可证全文 → `docs/THIRD-PARTY.md`
+    + `os-image/fonts/oppo-sans/OPPO Sans 4.0 License Notice.txt`；
+  - 许可证是 **revocable（可撤销）**：因此**不能成为唯一字体依赖**。
+- **回退设计**：保留 OFL-1.1 的 **Noto Sans CJK SC 子集**（3.1MB，允许子集）作为回退，
+  fontconfig 偏好链 `OPPO Sans 4.0 → Noto Sans CJK SC → sans-serif`；
+  若 OPPO 许可被撤销，删除 `os-image/fonts/oppo-sans/` 与对应 conf 行即可，中文显示不受影响。
+- **落地**：`os-image/fonts/oppo-sans/`（原样 TTF + 许可）、`os-image/fonts/99-ai-host-fonts.conf`、
+  Containerfile 中 `fc-cache`、`docs/THIRD-PARTY.md`。
+- **状态**：已定（本轮实现）

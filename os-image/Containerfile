@@ -35,6 +35,8 @@ COPY boot-health.sh /usr/local/lib/ai-host/boot-health.sh
 COPY ai-data-init.sh /usr/local/bin/ai-data-init.sh
 COPY ui/ /usr/share/ai-host/ui/
 COPY fonts/ /usr/share/fonts/opentype/noto-sc/
+COPY fonts/oppo-sans/ /usr/share/fonts/opentype/oppo-sans/
+COPY fonts/99-ai-host-fonts.conf /etc/fonts/conf.d/99-ai-host-fonts.conf
 
 # Node 24 + @deepseek-ai/dsh（锁版本，见 docs/BUILD-ENV.md）与 dsh-daemon 桥接脚本
 COPY node/ /opt/node/
@@ -118,6 +120,6 @@ RUN set -eux; \
     # 把冷启 KPI 从 ~2.3s 顶到 5s 附近（实测 boot-1=5.01s vs 其余 2.28-2.40s）
     ldconfig; \
     # CJK 子集字体（3.1MB，GB2312+ASCII），否则中文全是方块
-    fc-cache -f /usr/share/fonts/opentype/noto-sc >/dev/null 2>&1 || true
+    fc-cache -f /usr/share/fonts/opentype/noto-sc /usr/share/fonts/opentype/oppo-sans >/dev/null 2>&1 || true
 
 CMD ["/usr/lib/systemd/systemd"]

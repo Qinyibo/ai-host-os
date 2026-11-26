@@ -6,7 +6,7 @@
 *{box-sizing:border-box}
 html,body{height:100%;margin:0}
 body{
-  font-family:-apple-system,"PingFang SC","Microsoft YaHei","Noto Sans CJK SC",sans-serif;
+  font-family:"OPPO Sans 4.0","PingFang SC","Microsoft YaHei","Noto Sans CJK SC",sans-serif;
   color:var(--ink);
   /* 壁纸：纯 CSS 渐变兜底（规范 D15/§8，禁止塞 2.5MB PNG） */
   background:
