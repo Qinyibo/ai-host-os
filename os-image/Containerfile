@@ -20,6 +20,8 @@ COPY systemd/units/ /etc/systemd/system/
 COPY systemd/logind.conf.d/ /etc/systemd/logind.conf.d/
 COPY systemd/journald.conf.d/ /etc/systemd/journald.conf.d/
 COPY systemd/network/ /etc/systemd/network/
+# tmpfiles.d：/work 这类“必须存在”的目录在这里声明，开机由 systemd-tmpfiles-setup 建
+COPY systemd/tmpfiles.d/ /etc/tmpfiles.d/
 
 # 主机防火墙（nftables）：规则集 + 应用脚本（默认 drop；失败只写 journal，不阻塞开机）
 COPY nft/ /etc/ai-host/nft/
@@ -72,6 +74,7 @@ COPY dsh-scale-zero.sh /usr/local/lib/ai-host/dsh-scale-zero.sh
 
 RUN set -eux; \
     chmod 0755 /usr/local/lib/ai-ci/collect.sh; \
+    printf 'user_allow_other\n' > /etc/fuse.conf; \
     mkdir -p /etc/systemd/system/multi-user.target.wants; \
     mkdir -p /etc/systemd/system/timers.target.wants; \
     mkdir -p /etc/systemd/system/sockets.target.wants; \

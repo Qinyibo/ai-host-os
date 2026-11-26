@@ -38,7 +38,7 @@ if [ -n "${ROLLBACK_DRILL:-}" ] && [ "${DISK_IMG##*/}" = "ai-host-os-ci.img" ]; 
 fi
 
 AI_FUSED_BIN="${AI_FUSED_BIN:-$WORK/artifacts/rust-target/release/ai-fused}"
-PROVISION_VER="${PROVISION_VER:-13}"
+PROVISION_VER="${PROVISION_VER:-14}"
 
 # ---- 内容哈希缓存：输入没变就直接复用镜像，不重跑 debootstrap/podman ----
 image_inputs_hash() {
@@ -77,7 +77,7 @@ EXPORT_TAR="$WORK/build/rootfs-export.tar"
 # 两级缓存：
 #   $BASE_TAR   debootstrap 出来的纯 minbase（联网一次）
 #   $PROV_TAR   装好内核 / systemd-boot / zram 配置后的成品 rootfs
-PROVISION_VER="${PROVISION_VER:-13}"
+PROVISION_VER="${PROVISION_VER:-14}"
 BASE_TAR="$CACHE/rootfs-${SUITE}-minbase.tar"
 PROV_TAR="$CACHE/rootfs-${SUITE}-provisioned-v${PROVISION_VER}.tar"
 
@@ -483,6 +483,32 @@ EOF
   # demo 让用户能直接敲浏览器命令：开机就拉起 ai-browserd（约 70MB，demo 专用）
   ln -sf /etc/systemd/system/ai-browserd.service \
     "$MR/etc/systemd/system/multi-user.target.wants/ai-browserd.service"
+  # /work：AI 的任务工作区。tmpfiles.d 保证开机就有这个挂载点（/etc/tmpfiles.d/ai-work.conf），
+  # 这里再落一份说明文件覆盖「ai-fused 没起来、FUSE 没挂上」的情况——
+  # 不然用户在文件管理器里输 /work 只会看到空目录或被报 "directory is not valid"。
+  # （ai-fused 挂上 FUSE 后看到的是它自己的空视图，空目录也算可进入。）
+  mkdir -p "$MR/work"
+  cat >"$MR/work/README.txt" <<'EOF'
+/work —— AI 的任务工作区
+
+当前还没有任务产出。AI 执行任务时，结果会出现在：
+  /work/<任务号>/results/
+
+在文件管理器里双击本目录里的任务号即可查看产物；
+也可以点右下角 AI 胶囊，让 AI 直接给你做一件事。
+EOF
+  # ai-fused 正常起来后 /work 是 FUSE 挂载点，上面那份 README 会被挂载遮住；
+  # 所以空任务池里也放一句说明（FUSE 视图直接读 /var/lib/ai-host/work）。
+  # 只影响 demo/真机镜像；CI 镜像保持空池，免得压测断言被这份文件干扰。
+  mkdir -p "$MR/var/lib/ai-host/work"
+  cat >"$MR/var/lib/ai-host/work/说明.txt" <<'EOF'
+AI 的任务工作区（/work）
+
+这里现在是空的：还没有任务产出。
+AI 跑完一个任务后，产物会出现在 /work/<任务号>/results/ 下。
+
+想让 AI 干活：点右下角「AI 主机」胶囊，在「跟 AI 说」里写一句话。
+EOF
 fi
 
 # ---- demo 也开 sshd（仅密钥）：demo-flow 需要热注入当前构建 ----

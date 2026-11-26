@@ -3,6 +3,9 @@
 > 这一版是 **v0.2.0-demo（Phase 2）**：能开机进真桌面、能一条命令跑完六幕、能被人接手、能对外接入（REST + MCP）。
 > 系统级中文输入已打通（Q3b 已解决）。办公套件按需下载 —— 这是已知限制，不是缺陷说明。
 > **本清单 2026-11-26 22:55 逐条实跑过一遍，勾选行都附了实测值。**
+> **2026-11-27 01:45 更新**：按用户视角走查的结论重建镜像（`PROVISION_VER=14`）——UI 资产 / `ai-desktop` /
+> `/work`（含 `allow_other` 与说明文件）/ 虚拟指针配置全部烘进 `.img`，镜像 sha256 见下，三点复核图见
+> `docs/evidence/usability/findings.md`。
 
 ## 1. 产物
 
@@ -18,8 +21,10 @@
 镜像 sha256：
 
 ```text
-445b5589467b323ed726101c8d1af852829d93670b38429b5c03b506adf7c2f2  ai-host-os-demo.img
-（8,589,934,592 字节；2026-11-26 18:46 构建；sha256 于 19:52 在宿主实测 36.6s）
+7103a3b82cee2316b411aef1a7080aa7edc6e3f22fb6d346c8214f9f430a6ac3  ai-host-os-demo.img
+（8,589,934,592 字节；2026-11-27 01:41 构建，PROVISION_VER=14；md5 07fb91630b2187f2f5dedff1c5d97477）
+（上一版 445b5589467b323ed726101c8d1af852829d93670b38429b5c03b506adf7c2f2 只做了备份，
+  /srv/ai-host-os/images/ai-host-os-demo-20261127-pre.img —— 那一版开机看到的是旧界面）
 ```
 
 ## 2. 分发时必须带的东西（合规硬要求）
@@ -40,7 +45,8 @@
 - [x] `python3 schemas/validate.py --selftest` 通过 —— **42 通过 / 0 失败**
 - [x] `docs/LICENSES.md` 里每个包都能用文末命令复核出版本号 —— 抽查 mpv `0.37.0-1ubuntu4`、mesa `24.0.5-1ubuntu1`、fcitx5 `5.1.7-1build3`、sway `1.9-1build2`、foot `1.16.2-2build1`、artcraft-launcher `0.20.3-1` 全部与台账一致（`ouch` 例外：上游静态二进制，不在 dpkg status，用 `ouch --version` 复核）
 - [x] `docs/THIRD-PARTY.md` 的 OPPO Sans 声明在 —— 文件内 7 处提及；字体本体 sha256 `6c7d5864…a9f4` 与台账一致，许可原文 `os-image/fonts/oppo-sans/OPPO Sans 4.0 License Notice.txt` 在
-- [x] 镜像 sha256 与记录一致 —— `445b5589467b323ed726101c8d1af852829d93670b38429b5c03b506adf7c2f2`，8,589,934,592 字节
+- [x] 镜像 sha256 与记录一致 —— `7103a3b82cee2316b411aef1a7080aa7edc6e3f22fb6d346c8214f9f430a6ac3`，8,589,934,592 字节（v14，2026-11-27 01:41）
+- [x] 镜像与热注入一致（用户视角三点复核，`tools/qemu-ci/usability-fixed-verify.sh`）—— 4 真图标 / `/work` 能进有说明 / 点胶囊出面板 + 拼音候选条；三张图 `01-boot-fixed` `d34d7461e76b26cb`、`02-work-fixed` `d4b346e1875b4639`、`03-panel-fixed` `dcc93fc263ed2ea7`
 - [x] 远程 MCP 由**外部客户端**实测通过（`initialize` / `tools/list` 8 个工具 / `exec` / `logs` / `screenshot`），见 `docs/specs/REMOTE.md` 第 4 节
 
 ## 4. Release 说明（可直接贴）

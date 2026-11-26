@@ -97,10 +97,15 @@ bindsym $mod+t [class=".*"] floating disable
 # 运行时开合由 ai-panel.sh 做（同一套四步顺序），这里只负责 map 时的初始态。
 for_window [app_id="chrome-.*"] fullscreen disable, floating enable, border none, resize set 420 64, move absolute position 848 728
 
-# 指针：关掉加速，1:1 跟随（CI 里用相对鼠标点桌面图标必须能和绝对像素对上；
-# 真机上这也是桌面类系统常见的「关掉鼠标加速」设置，不影响正常使用）
-input type:pointer accel_profile flat
-input type:pointer pointer_accel 0
+# 指针：只对 QEMU 的虚拟指针关加速、1:1 跟随（CI 里按绝对像素点必须对得上）。
+# 按设备名限定，不用 type:pointer 全局规则 —— 真机鼠标保持系统默认手感。
+# 设备名来自 guest 内 `swaymsg -t get_inputs` 的实测 identifier：
+#   Q35 + i8042 的 PS/2 鼠标被内核认成 VMMouse（VirtualPS/2 VMware VMMouse）；
+#   显式给 usb-tablet 时是 QEMU Virtio Tablet。别的机器不匹配 → 保持默认。
+input "VirtualPS/2 VMware VMMouse" accel_profile flat
+input "VirtualPS/2 VMware VMMouse" pointer_accel 0
+input "QEMU Virtio Tablet" accel_profile flat
+input "QEMU Virtio Tablet" pointer_accel 0
 
 # ③ 面板（① ai-desktop 由 ai-desktop.service 起：只有 root 能读 /run/ai-host/ui.token）
 exec /usr/local/lib/ai-host/ai-shell-window.sh

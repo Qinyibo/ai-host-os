@@ -801,12 +801,16 @@ pub fn mount_session(
     mountpoint: &str,
 ) -> std::io::Result<(std::thread::JoinHandle<std::io::Result<()>>, fuser::SessionUnmounter)> {
     std::fs::create_dir_all(mountpoint)?;
+    // AllowOther 是必须的：/work 由 root 挂载，而桌面（pcmanfm）以 ai-shell 运行。
+    // 不加这一项时，非 root 进程对 /work 一律 EACCES —— 用户视角走查里
+    // pcmanfm 输 /work 弹出 "The specified directory '/work' is not valid" 就是这个。
     let options = vec![
         MountOption::FSName("ai-work".to_string()),
         MountOption::Subtype("work".to_string()),
         MountOption::NoDev,
         MountOption::NoSuid,
         MountOption::DefaultPermissions,
+        MountOption::AllowOther,
     ];
     let mut session = fuser::Session::new(WorkFs { state: shared }, mountpoint, &options)?;
     let unmounter = session.unmount_callable();
