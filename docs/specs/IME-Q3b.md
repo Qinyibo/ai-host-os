@@ -83,3 +83,45 @@ E portalsettingmonitor.cpp:115] DBus call error: org.freedesktop.DBus.Error.Serv
 3. 若确认 fcitx5 在无 systemd/portal 的精简系统上装不上引擎，则中文输入走**自研前端**（WebKitGTK 或自绘候选窗），而不是继续在 fcitx5 里打转。
 
 **给用户的可自装说明**：中文输入法在 Linux 上本来就能自己装（`apt install fcitx5 fcitx5-chinese-addons`，我们镜像已内置这两个包、`libpinyin.so` 也在），当前缺的是 `pinyin` 引擎与 fcitx5 的绑定，不是缺软件包。
+
+## 五、第二刀（15 分钟，Chief 指的四条）结果
+
+**1) addon 状态缓存 —— 不存在，不是它。**
+```
+$ ls ~/.config/fcitx5/addon-state.conf   → no addon-state.conf
+$ ls /var/lib/fcitx5/                    → 不存在
+```
+删掉（本来没有）后重启，`pinyin` 仍未被加载。
+
+**2) addon 目录与 soname —— 正常。**
+```
+/usr/share/fcitx5/addon/pinyin.conf      → Library=libpinyin（在扫描目录里）
+ldconfig -p | grep libIMEPinyin          → /lib/.../libIMEPinyin.so.0 存在
+libpinyin.so                             → 452792 B，ldd 无 missing
+fcitx5-diagnose                          → 存在但输出被 dbus/portal 噪声打断，未给出 addon 目录段
+```
+
+**3) debug 日志（`FCITX_LOG_LEVEL=debug` + `--verbose '*=5'`）——关键，pinyin 从未被请求加载。**
+```
+Loaded addon: wayland xcb quickphrase imselector keyboard clipboard waylandim unicode
+              pinyinhelper dbus dbusfrontend fcitx4frontend ibusfrontend xim kimpanel
+              virtualkeyboard classicui notificationitem notifications
+```
+`grep loadAddon` 里出现了 wayland/xcb/quickphrase/pinyinhelper/dbus/...，**唯独没有 `pinyin`**——addonmanager 根本没被要求加载它，所以不存在「dlopen 失败」。
+清单可解释：`pinyin.conf` 是 `OnDemand=True`、依赖 `punctuation:5.1.3`，而 `punctuation` 也是 `OnDemand=True`，两者都只在「某个 IM 被请求」时才装载。
+
+**4) 真正的原因（这一刀新发现，比上一刀更靠近根）**：
+fcitx5 启动后把 `~/.config/fcitx5/profile` **改写成只有 keyboard-us**：
+```
+[Groups/0]
+Name=Default
+Default Layout=us
+DefaultIM=keyboard-us      ← 我们写的 DefaultIM=pinyin 被覆盖
+[Groups/0/Items/0]
+Name=keyboard-us           ← Items 里只有 keyboard-us，pinyin 条目被丢掉
+```
+也就是说：写进 profile 的 `pinyin` 两侧都不成立——启动时没被当成要加载的 IM，运行中又因为 `fcitx5-remote -n` 返回空（`rc=0` 但无输出）、`-s pinyin` 同样 `rc=0` 不生效，无法把 IM 列表拉回来。这是一个**自我强化的循环**：addon 没请求 → IM 列表只有 keyboard-us → 保存 profile 又只写 keyboard-us → 下次启动仍然没有 pinyin。
+
+**未做（超时）**：`fcitx5-table-extra`（五笔/码表）与 `ibus-libpinyin` 两条兜底。判断：码表方案同样走「IM 被请求才加载」的路径，可能撞同一个循环；ibus 在 sway 下需要 `zwp_input_method_v2` 支持（ibus 1.5.x 的 wayland 输入法支持依赖桌面环境），风险与 fcitx5 同级。
+
+**下一步（第三刀，需重新授权）**：不经 profile，直接用 fcitx5 的 D-Bus `SetCurrentIM`/`fcitx5-remote -s` 之外的方式（`fcitx5 --replace -d` 配合预置 `DefaultIM` 后立刻冻结 profile 权限 `chmod 444`）把 pinyin 钉住，验证 addon 是否被请求；或直接改用 `fcitx5-table-extra` 的码表引擎做最小验证。
