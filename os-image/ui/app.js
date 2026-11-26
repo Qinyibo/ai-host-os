@@ -434,7 +434,31 @@ function renderStartApps() {
     }
     box.appendChild(grid);
   }
+  updateMenuMore();
 }
+
+// 「还有 N 个 · 滚动查看」：菜单放不下时，滚动区边界会切到半行图标，
+// 与其让用户以为丢了东西，不如直接把剩余数量写在下面（这条判据在 demo 里也会断言）。
+function updateMenuMore() {
+  const box = $('sm-apps');
+  const more = $('sm-more');
+  if (!box || !more) return;
+  // 等一次布局再做测量（renderStartApps/toggleStart 刚改完 DOM）；
+  // 用定时器而不是 requestAnimationFrame：菜单从 hidden 变显示时 rAF 有时还在旧布局上取高度
+  setTimeout(() => {
+    const tiles = Array.from(box.querySelectorAll('.sm-app'));
+    const bottom = box.clientHeight;
+    const hidden = tiles.filter((t) => (t.offsetTop + t.offsetHeight - box.offsetTop) > bottom + 1).length;
+    if (hidden > 0) {
+      more.hidden = false;
+      more.textContent = '还有 ' + hidden + ' 个 · 滚动查看 ↓';
+    } else {
+      more.hidden = true;
+      more.textContent = '';
+    }
+  }, 60);
+}
+$('sm-apps') && $('sm-apps').addEventListener('scroll', updateMenuMore);
 
 // 桌面 6 个图标：按名字/Exec 从同一个应用列表里挑，缺的显示「未安装」
 const DESK_SLOTS = [
@@ -533,8 +557,12 @@ function toggleStart(show) {
   if (want) {
     $('sm-input').focus();
     if (!appList.length) loadApps();
+    // 菜单刚显示时才有真实布局：滚动提示必须在这时候重算
+    // （首次 loadApps 发生在菜单还是 hidden 的时候，那时所有 offsetHeight 都是 0）
+    updateMenuMore();
   }
 }
+window.addEventListener('resize', updateMenuMore);
 
 // 搜索：应用走 /api/search（后端扫 .desktop），文件走 /api/search 里的 workspaced 查询
 let searchSeq = 0;

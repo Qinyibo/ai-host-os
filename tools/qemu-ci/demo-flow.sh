@@ -350,22 +350,22 @@ echo "$PRE" | grep -q '^sockets=1' || $SSH 'ls /run/ai-shell/wayland-*' >/dev/nu
 # 桌面是「壁纸 + 桌面图标」（ai-desktop，background 层画的），shell 只是右下角胶囊 / 展开成 900×620 面板。
 # 所以第一幕不再是「全屏网页桌面」，第二幕也不是「整屏看板」，而是「面板展开成开始菜单」。
 #
-# 六个图标格：ai-desktop 的 Grid { x0=34, y0=48, cell 118×126, cols=2 }，共 3 行
+# 桌面图标：装了 4 个（文件 / ArtCraft / 终端 / 设置），单列竖排 @ x=34, y=48+126i。
+# 浏览器 / 快照没装 → 按规矩不上桌面（2026-11-26 Chief 定：桌面不放「未安装」半成品）。
+DESK_ICONS=4
 ICON_CHECK='
 import sys
 from PIL import Image
 im = Image.open(sys.argv[1]).convert("RGB")
 w, h = im.size
 cells = 0
-x0, y0, cw, ch = 34, 48, 118, 126
-for i in range(6):
-    cx = x0 + (i % 2) * cw
-    cy = y0 + (i // 2) * ch
-    box = im.crop((cx, cy, min(cx + cw - 8, w), min(cy + ch - 8, h)))
+for i in range(4):
+    cx, cy = 34, 48 + i * 126
+    box = im.crop((cx, cy, min(cx + 110, w), min(cy + 118, h)))
     ink = sum(1 for p in box.getdata() if (p[0]*299 + p[1]*587 + p[2]*114)//1000 < 170)
     if ink > 150:
         cells += 1
-print("  桌面图标格可见 %%d/6" %% cells)
+print("  桌面图标格可见 %d/4" % cells)
 '
 
 # ---- 1) 桌面（壁纸 + 6 图标 + AI 胶囊）----
@@ -407,24 +407,24 @@ sleep 3
 python3 "$QCI/qmp-keys.py" "$QMP_SOCK" "x" >/dev/null 2>&1
 sleep 4
 shot 01-desktop nowake
-python3 - "$OUT/01-desktop.png" <<'PY'
+python3 - "$OUT/01-desktop.png" "$DESK_ICONS" <<'PY'
 import sys
 from PIL import Image
 im = Image.open(sys.argv[1]).convert("RGB")
 w, h = im.size
 fails = []
-# ① 六个图标格（ai-desktop 的 Grid：x0=34, y0=48, 118×126, 2 列）
+N = int(sys.argv[2])
+# ① 图标格（ai-desktop 的 Grid：单列 @ x=34, y=48+126i；装了 4 个所以查 4 格）
 cells = 0
-for i in range(6):
-    cx = 34 + (i % 2) * 118
-    cy = 48 + (i // 2) * 126
-    box = im.crop((cx, cy, min(cx + 110, w), min(cy + 118, h)))
+for i in range(N):
+    cy = 48 + i * 126
+    box = im.crop((34, cy, min(144, w), min(cy + 118, h)))
     ink = sum(1 for p in box.getdata() if (p[0]*299 + p[1]*587 + p[2]*114)//1000 < 170)
     if ink > 150:
         cells += 1
-print(f"  桌面图标格可见 {cells}/6（要求 ≥6）")
-if cells < 6:
-    fails.append(f"图标 {cells}/6")
+print(f"  桌面图标格可见 {cells}/{N}（要求 ≥{N}：装了 4 个就画 4 个）")
+if cells < N:
+    fails.append(f"图标 {cells}/{N}")
 # ② AI 胶囊：右下角 420×64（848,728）里确实画了东西（宽松兜底，主判据是上面的矩形）
 cap = im.crop((848, 728, 1268, 792))
 ink = sum(1 for p in cap.getdata() if (p[0]*299 + p[1]*587 + p[2]*114)//1000 < 200)
@@ -470,16 +470,17 @@ shot 02-panel nowake
 # 判据：① 与 01 的差 >50000（pixel-stats 单一口径）；
 #      ② 面板矩形 (190,90)-(1090,710) 内「与桌面不同」的像素占比 ≥85% —— 注意这里用 |Δ|>2，
 #         因为面板是纸色 (#fbfaf3)、壁纸也是纸色 (#f5f3ea)，差只有 ~6，用 >8 会把面板自己漏掉；
-#      ③ 六个图标格里 ≥3 仍可见（面板盖住右侧一列，左边一列还在）
+#      ③ 桌面图标格里 ≥3 仍完整可见（图标单列 x=34，面板占 x=190–1090，一列都不压）
 python3 "$QCI/pixel-stats.py" "$OUT/01-desktop.png" "$OUT/02-panel.png" >"$OUT/02-pixels.txt" 2>&1
 sed 's/^/  /' "$OUT/02-pixels.txt"
 CHG=$(sed -n 's/.*changed_px= *\([0-9]*\).*/\1/p' "$OUT/02-pixels.txt" | tail -1)
-python3 - "$OUT/01-desktop.png" "$OUT/02-panel.png" "$CHG" <<'PY'
+python3 - "$OUT/01-desktop.png" "$OUT/02-panel.png" "$CHG" "$DESK_ICONS" <<'PY'
 import sys
 from PIL import Image, ImageChops
 a = Image.open(sys.argv[1]).convert("RGB")
 b = Image.open(sys.argv[2]).convert("RGB")
 chg = int(sys.argv[3] or 0)
+N = int(sys.argv[4])
 fails = []
 print(f"  02 vs 01 changed_px={chg}（阈值 50000）")
 if chg <= 50000:
@@ -497,18 +498,17 @@ cov = n / (mask.size[0] * mask.size[1])
 print(f"  面板矩形内覆盖率 {cov:.1%}（要求 ≥85%）")
 if cov < 0.85:
     fails.append(f"覆盖率 {cov:.1%}")
-# 图标 ≥3 仍可见
+# 图标 ≥3 仍完整可见（单列 x=34：面板占 x=190–1090，一列都不压）
 cells = 0
-for i in range(6):
-    cx = 34 + (i % 2) * 118
-    cy = 48 + (i // 2) * 126
-    cell = b.crop((cx, cy, cx + 110, cy + 118))
+for i in range(N):
+    cy = 48 + i * 126
+    cell = b.crop((34, cy, 144, cy + 118))
     ink = sum(1 for p in cell.getdata() if (p[0]*299 + p[1]*587 + p[2]*114)//1000 < 170)
     if ink > 150:
         cells += 1
-print(f"  02 里桌面图标仍可见 {cells}/6（要求 ≥3）")
+print(f"  02 里桌面图标仍可见 {cells}/{N}（要求 ≥3）")
 if cells < 3:
-    fails.append(f"图标 {cells}/6")
+    fails.append(f"图标 {cells}/{N}")
 print("  PASS 第二幕：面板展开 + 桌面图标仍在" if not fails else "  FAIL 第二幕：" + "、".join(fails))
 sys.exit(0 if not fails else 1)
 PY
@@ -532,6 +532,21 @@ if not d.get("has_ai_input"):
     fails.append("没有 AI 输入框")
 if (d.get("app_tiles") or 0) < 3:
     fails.append(f"应用磁贴只有 {d.get('app_tiles')} 个")
+if (d.get("menu_app_count") or 0) < 3:
+    fails.append(f"开始菜单磁贴 {d.get('menu_app_count')} 个")
+# 菜单放不下必须能滚（不能"被裁掉就没了"）：要么不滚，要么 overflow-y 是 scroll/auto 且确实可滚
+ms = d.get("menu_scroll") or {}
+if ms.get("scrollable") and ms.get("overflow_y") not in ("auto", "scroll"):
+    fails.append(f"菜单溢出但不可滚（overflow-y={ms.get('overflow_y')}）")
+lt, sc = ms.get("last_tile_bottom"), ms.get("scroll")
+if lt is not None and sc is not None and lt > sc + 2:
+    fails.append(f"最后一个磁贴超出滚动内容区（底边 {lt} > scrollHeight {sc}）")
+# 溢出时必须有「还有 N 个 · 滚动查看」提示：不许出现「图标被切了、用户以为没了」
+mm = (d.get("menu_more_text") or "").strip()
+if ms.get("scrollable") and "还有" not in mm:
+    fails.append(f"菜单溢出但没有滚动提示（more_text={mm!r} hidden={d.get('menu_more_hidden')}）")
+print(f"  开始菜单: 磁贴 {d.get('menu_app_count')} 个，滚动区 client={ms.get('client')} scroll={ms.get('scroll')} "
+      f"overflow-y={ms.get('overflow_y')} 可滚={ms.get('scrollable')} 提示={mm!r}")
 if d.get("capsule"):
     fails.append("面板还停在胶囊态")
 print("  面板断言: " + ("、".join(fails) if fails else "开始菜单打开 ✓ AI 输入框 ✓ 磁贴 %d 个 ✓" % (d.get("app_tiles") or 0)))

@@ -110,11 +110,36 @@ button.shortcut:hover{border-color:var(--accent);color:var(--accent)}
 .tile { font-size: 13px; padding: 14px 6px; border-radius: 10px; border: 1px solid var(--line); background: var(--field); color: var(--ink); cursor: pointer; }
 .tile:hover { border-color: var(--accent); }
 
-/* 开始菜单（左下角）：搜索 / 应用网格 / AI 对话框 三段 */
-.startmenu{position:fixed;left:18px;bottom:60px;width:430px;max-height:74vh;overflow:auto;
+/* 开始菜单（左下角）：搜索 / 应用网格 / AI 对话框 三段
+   高度硬约束：菜单盒必须留在面板窗口内（面板是 620 高的真窗口，不是整屏网页），
+   内容超了就在 #sm-apps 里滚动，并且**滚动条要看得见**（纸色细条）——
+   2026-11-26 之前是整块 overflow:auto + 隐藏滚动条，「系统」分组被面板底边切掉一行。 */
+.startmenu{position:fixed;left:16px;bottom:16px;width:430px;max-height:calc(100% - 96px);
+  display:flex;flex-direction:column;overflow:hidden;
   background:var(--panel);border:1px solid var(--line);border-radius:16px;padding:14px;
   box-shadow:0 12px 32px rgba(40,52,44,.14);z-index:20}
 .startmenu[hidden]{display:none !important}
+.startmenu > .sm-head,.startmenu > .sm-search,.startmenu > .sm-ai,.startmenu > .sm-results{flex:0 0 auto}
+#sm-apps{overflow-y:scroll;overflow-x:hidden;min-height:0;flex:1 1 auto;padding-right:8px;padding-bottom:10px;
+  /* 底部渐隐：滚动区边界上如果正好切在一行中间，这一层让「还有更多」看得出来，而不是像裁掉了 */
+  mask-image:linear-gradient(to bottom,#000 calc(100% - 18px),rgba(0,0,0,.15) 100%);
+  -webkit-mask-image:linear-gradient(to bottom,#000 calc(100% - 18px),rgba(0,0,0,.15) 100%)}
+/* 纸色细滚动条：常显（overflow-y:scroll），没有它，被裁掉的图标看起来就是「不见了」 */
+#sm-apps::-webkit-scrollbar{width:6px}
+#sm-apps::-webkit-scrollbar-track{background:transparent}
+#sm-apps::-webkit-scrollbar-thumb{background:var(--line);border-radius:999px}
+#sm-apps::-webkit-scrollbar-thumb:hover{background:var(--muted)}
+/* 紧凑一点，尽量让整组都在视口里：每组之间和磁贴内部的留白都收一档 */
+.sm-cat{margin:6px 0 4px}
+.sm-grid{gap:6px}
+.sm-app{padding:8px 6px;gap:4px}
+.sm-ico{width:30px;height:30px;border-radius:8px}
+.sm-ico img{width:22px;height:22px}
+/* 滚动提示：滚动区边界上总会切到半行，这一行明确告诉用户「还有几个、往下滚」，
+   比一条看不见的滚动条诚实（2026-11-26 定：不许出现"被裁掉看起来就没了"的图标） */
+.sm-more{flex:0 0 auto;font-size:12px;color:var(--muted);text-align:right;padding:6px 4px 2px;
+  border-top:1px dashed var(--line);margin-top:4px}
+.sm-more[hidden]{display:none !important}
 .sm-head{font-weight:700;color:var(--accent);margin-bottom:8px}
 .sm-search,.sm-ai-input{width:100%;box-sizing:border-box;font:inherit;font-size:14px;padding:9px 12px;
   border-radius:10px;border:1px solid var(--line);background:#fff;color:var(--ink)}
