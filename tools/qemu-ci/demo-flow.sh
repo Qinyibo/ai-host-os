@@ -162,6 +162,8 @@ inject() {
   done
   $SCP "$REPO/os-image/bin/ai-shell-kiosk.sh" root@127.0.0.1:/usr/local/lib/ai-host/ai-shell-kiosk.sh
   $SCP "$REPO/os-image/bin/ai-shot.sh" root@127.0.0.1:/usr/local/bin/ai-shot.sh
+  # 看板语义断言用：Node 24 自带 fetch+WebSocket，直接说 DevTools 协议，不用装 playwright
+  $SCP "$QCI/cdp-eval.mjs" "$QCI/board-assert.js" root@127.0.0.1:/tmp/
   $SCP "$REPO/os-image/bin/ai-shell-window.sh" root@127.0.0.1:/usr/local/lib/ai-host/ai-shell-window.sh
   tar -C /usr/lib/x86_64-linux-gnu -czf - libgtk-3.so.0 libgtk-3.so.0.* libvulkan.so.1 libvulkan.so.1.* 2>/dev/null | \
     ssh -i "$KEY" -p "$SSH_PORT" -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null root@127.0.0.1 \
@@ -370,20 +372,54 @@ sleep 5
 shot 02-idle-board nowake
 python3 "$QCI/qmp-keys.py" "$QMP_SOCK" "b" >/dev/null 2>&1
 sleep 2
-# 硬线：看板必须是「另一层」，与桌面拉不开距离就是叠字。changed_px > 80000（约全屏 7.8%）。
-python3 - "$OUT/01-desktop.png" "$OUT/02-idle-board.png" <<'PY'
-import sys
-from PIL import Image, ImageChops
-a = Image.open(sys.argv[1]).convert('RGB')
-b = Image.open(sys.argv[2]).convert('RGB')
-diff = ImageChops.difference(a, b)
-n = sum(1 for p in diff.getdata() if p != (0, 0, 0))
-print(f"  02 vs 01 changed_px={n}")
-if n <= 80000:
-    print(f"[FAIL] 第二幕与桌面差 {n}px（≤80000）：看板只是叠在桌面上，没切换视图")
+# 硬线（单一口径）：看板必须是「另一层」，与桌面拉不开距离就是叠字。
+# changed_px 只认 tools/qemu-ci/pixel-stats.py 一份实现（任一通道 |Δ|>8），
+# 之前那套「任意通道有差异」的算法已删除——两套口径并存就是「两个数各自通过」的假绿。
+# 阈值 50000 的依据：2026-11-26 实测 02 vs 01 = 66795（pixel-stats 口径），留 25% 余量。
+# 原先的 80000 是拿单次 80987 随手定的，不严谨，Chief 已改。
+# 像素差只证明「画面变了」，下面三条语义断言才证明「看板真的是独立一层」。
+python3 "$QCI/pixel-stats.py" "$OUT/01-desktop.png" "$OUT/02-idle-board.png" >"$OUT/02-pixels.txt" 2>&1
+sed 's/^/  /' "$OUT/02-pixels.txt"
+CHG=$(sed -n 's/.*changed_px= *\([0-9]*\).*/\1/p' "$OUT/02-pixels.txt" | tail -1)
+echo "  02 vs 01 changed_px=${CHG:-?}（阈值 50000，pixel-stats 口径）"
+if [ -z "$CHG" ] || [ "$CHG" -le 50000 ]; then
+  log "[FAIL] 第二幕与桌面差 ${CHG:-?}px（≤50000）：看板不是独立一层"
+  exit 1
+fi
+
+log "== 2b) 看板语义断言（board-on / 三面板 hidden / 大号 0 + 运行中）"
+python3 "$QCI/qmp-keys.py" "$QMP_SOCK" "b" >/dev/null 2>&1
+sleep 3   # 上面已经按过一次 b 回桌面，这里再切回看板做语义断言
+BOARD=$($SSH '/opt/node/bin/node /tmp/cdp-eval.mjs 9333 /tmp/board-assert.js' 2>&1)
+echo "  CDP $BOARD"
+printf '%s\n' "$BOARD" >"$OUT/02-board-dom.json"
+python3 - "$OUT/02-board-dom.json" <<'PY'
+import json, sys
+raw = open(sys.argv[1]).read().strip()
+try:
+    d = json.loads(raw)
+except Exception as e:
+    print(f"[FAIL] 读不到看板 DOM 状态: {e} / 原始: {raw[:200]}")
+    sys.exit(1)
+fails = []
+if d.get("board_on") is not True:
+    fails.append("body 上没有 board-on 类")
+if not d.get("ambient_shown"):
+    fails.append("看板 #ambient 仍是 hidden")
+for k in ("desk", "startmenu", "bar"):
+    if d.get(k) != "hidden":
+        fails.append(f"{k} 的 visibility={d.get(k)}（应为 hidden）")
+if d.get("num") != "0":
+    fails.append(f"看板大号数字={d.get('num')!r}（应为 '0'）")
+if d.get("label") != "运行中":
+    fails.append(f"看板标签={d.get('label')!r}（应为 '运行中'）")
+print("  语义断言: " + ("、".join(fails) if fails else "board-on ✓ 三面板 hidden ✓ 大号 0 + 运行中 ✓"))
+if fails:
     sys.exit(1)
 PY
-[ $? -ne 0 ] && { log "第二幕不是独立看板，停止"; exit 1; }
+[ $? -ne 0 ] && { log "看板语义断言失败，停止"; exit 1; }
+python3 "$QCI/qmp-keys.py" "$QMP_SOCK" "b" >/dev/null 2>&1
+sleep 2
 
 # ---- 3) 建任务 + approve + 打开页面（撞挑战 → manual）----
 # inject 刚重启过 ai-browserd：必须等 CDP 就绪再建空间，否则 new_space 20s 超时

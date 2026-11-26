@@ -38,7 +38,7 @@ if [ -n "${ROLLBACK_DRILL:-}" ] && [ "${DISK_IMG##*/}" = "ai-host-os-ci.img" ]; 
 fi
 
 AI_FUSED_BIN="${AI_FUSED_BIN:-$WORK/artifacts/rust-target/release/ai-fused}"
-PROVISION_VER="${PROVISION_VER:-11}"
+PROVISION_VER="${PROVISION_VER:-13}"
 
 # ---- 内容哈希缓存：输入没变就直接复用镜像，不重跑 debootstrap/podman ----
 image_inputs_hash() {
@@ -77,7 +77,7 @@ EXPORT_TAR="$WORK/build/rootfs-export.tar"
 # 两级缓存：
 #   $BASE_TAR   debootstrap 出来的纯 minbase（联网一次）
 #   $PROV_TAR   装好内核 / systemd-boot / zram 配置后的成品 rootfs
-PROVISION_VER="${PROVISION_VER:-11}"
+PROVISION_VER="${PROVISION_VER:-13}"
 BASE_TAR="$CACHE/rootfs-${SUITE}-minbase.tar"
 PROV_TAR="$CACHE/rootfs-${SUITE}-provisioned-v${PROVISION_VER}.tar"
 
@@ -203,8 +203,19 @@ else
     #   否则 guest 里就是 `vkCreateInstance: Found no drivers!`；vulkan-tools 供 vulkaninfo 验收。
     apt-get install -y --no-install-recommends \
       foot pcmanfm mpv imv xarchiver nftables \
-      mesa-vulkan-drivers libvulkan1 vulkan-tools \
+      mesa-vulkan-drivers libvulkan1 python3-qrcode \
       >>/tmp/chroot-apt.log 2>&1 || { tail -20 /tmp/chroot-apt.log; exit 1; }
+    # vulkan-tools 只是验收用（vulkaninfo），不进镜像：验收脚本临时 apt 装一下就行。
+    # lavapipe 之外整族 ICD 驱动全删（intel / intel_hasvk / radeon / virtio，约 42MB）：
+    # QEMU 与真机都用不到，ArtCraft 的 wgpu 只需要 lavapipe(lvp)。
+    for icd in /usr/share/vulkan/icd.d/*.json; do
+      case "$icd" in *lvp_icd*) ;; *) rm -f "$icd" ;; esac
+    done
+    rm -f /usr/lib/x86_64-linux-gnu/libvulkan_intel.so \
+          /usr/lib/x86_64-linux-gnu/libvulkan_intel_hasvk.so \
+          /usr/lib/x86_64-linux-gnu/libvulkan_radeon.so \
+          /usr/lib/x86_64-linux-gnu/libvulkan_virtio.so
+    echo "vulkan ICD 精简后：$(ls /usr/share/vulkan/icd.d/ | tr "\n" " ")" >>/tmp/chroot-apt.log
     # ouch：Rust 全格式压缩 CLI（发行版没有这个包，用上游静态 musl/gnu 产物装到 /usr/local/bin）
     if [ -s /tmp/ouch.tar.gz ]; then
       rm -rf /tmp/ouch && mkdir -p /tmp/ouch
@@ -245,6 +256,11 @@ else
     rm -f /etc/apt/apt.conf.d/20auto-upgrades /etc/apt/apt.conf.d/50unattended-upgrades
     apt-get clean
     rm -f /var/cache/apt/archives/*.deb
+    # apt lists 实测 111MB：apt-get update 的产物，运行时完全不需要，别打进镜像
+    rm -rf /var/lib/apt/lists/*
+    # 文档/手册不进镜像（Containerfile 也会裁一次，这里在 rootfs 缓存层就裁掉，省 tar 体积）
+    find /usr/share/doc -mindepth 1 -maxdepth 1 -exec rm -rf {} + 2>/dev/null || true
+    find /usr/share/man -mindepth 1 -maxdepth 1 -exec rm -rf {} + 2>/dev/null || true
     mkdir -p /var/lib/ai-host/ci /var/lib/ai-host/secrets /ai
     ln -sf /run/systemd/resolve/stub-resolv.conf /etc/resolv.conf
     hostnamectl --root=/ set-hostname ai-host-ci 2>/dev/null || echo ai-host-ci > /etc/hostname
@@ -320,7 +336,10 @@ mkdir -p "$CTX/ai-host"
 if [ "$DEMO" = "1" ] && [ "$HOT" != "1" ]; then echo 1 > "$CTX/ai-host/kiosk.enabled"; else : > "$CTX/ai-host/kiosk.enabled"; fi
 cp "$REPO/os-image/bin/ai-shell-kiosk.sh" "$CTX/ai-shell-kiosk.sh"
 cp "$REPO/os-image/bin/ai-shell-window.sh" "$CTX/ai-shell-window.sh"
+cp "$REPO/os-image/bin/ai-panel.sh" "$CTX/ai-panel.sh"
 cp "$REPO/os-image/bin/ai-shot.sh" "$CTX/ai-shot.sh"
+# 远程控制台 v2（AI 接入：REST + MCP）；以前只在验证脚本里热注入，镜像里其实没有
+cp "$REPO/os-image/lib/ai-remote.py" "$CTX/ai-remote.py"
 # 完整 Chromium 的额外运行库（headless_shell 用不到，基础 rootfs 没装）
 mkdir -p "$CTX/kiosk-libs"
 for lib in /usr/lib/x86_64-linux-gnu/libgtk-3.so.0* /usr/lib/x86_64-linux-gnu/libvulkan.so.1*; do
@@ -341,6 +360,8 @@ done
 
 # ai-fused 二进制：cargo build 的产物（没有就打个空 tar，镜像照样能构建）
 AI_FUSED_BIN="${AI_FUSED_BIN:-$WORK/artifacts/rust-target/release/ai-fused}"
+# 真桌面背景层（wlr-layer-shell background：壁纸 + 桌面图标，纯 CPU 绘制）
+AI_DESKTOP_BIN="${AI_DESKTOP_BIN:-$WORK/artifacts/rust-target/release/ai-desktop}"
 STAGE="$WORK/artifacts/stage"
 rm -f "$CTX/artifacts.tar"
 mkdir -p "$STAGE"
@@ -350,6 +371,13 @@ if [ -x "$AI_FUSED_BIN" ]; then
   log "打包 ai-fused: $AI_FUSED_BIN ($(du -h "$AI_FUSED_BIN" | cut -f1))"
 else
   log "警告：没有 ai-fused 二进制（$AI_FUSED_BIN），镜像里 /ai 将不可用"
+fi
+# 真桌面背景层（wlr-layer-shell background：壁纸 + 桌面图标）
+if [ -x "${AI_DESKTOP_BIN:-}" ]; then
+  install -m 0755 "$AI_DESKTOP_BIN" "$STAGE/ai-desktop"
+  log "打包 ai-desktop: $AI_DESKTOP_BIN ($(du -h "$AI_DESKTOP_BIN" | cut -f1))"
+else
+  log "警告：没有 ai-desktop 二进制（${AI_DESKTOP_BIN:-}），桌面会只有纯色背景"
 fi
 tar -C "$STAGE" -cf "$CTX/artifacts.tar" .
 

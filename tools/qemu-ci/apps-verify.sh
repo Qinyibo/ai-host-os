@@ -20,7 +20,7 @@ PORT="${APPS_SSH_PORT:-2224}"
 IMG="$IMAGES/ai-host-os-demo.img"
 MP4="$WORK/cache/apps/t1.mp4"
 SSH="ssh -i $KEY -p $PORT -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o ConnectTimeout=6 -o LogLevel=ERROR root@127.0.0.1"
-SCP="scp -q -i $KEY -P $PORT -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null"
+SCP="scp -q -i $KEY -P$PORT -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null"
 QMP="$STATE/qmp.sock"
 mkdir -p "$STATE" "$OUT"
 FAILED=0
@@ -68,7 +68,9 @@ ssh_run 'curl -s -o /dev/null -m 10 -w "https443=%{http_code}\n" https://example
 cat "$OUT/nft-behavior.txt"
 grep -q 'tcp25=BLOCKED' "$OUT/nft-behavior.txt" && echo "  防火墙阻断 25: OK" || { echo "  防火墙阻断 25: FAIL"; FAILED=1; }
 
-log "② vulkan（lavapipe 必须出现）"ssh_run 'ls /usr/share/vulkan/icd.d/ 2>/dev/null; echo ---; vulkaninfo --summary 2>&1 | head -60' >"$OUT/vulkan-summary.txt" 2>&1
+log "② vulkan（lavapipe 必须出现）"
+# vulkan-tools 故意不进镜像（只用于验收），这里在 guest 临时装一次拿原始输出
+ssh_run 'command -v vulkaninfo >/dev/null 2>&1 || DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends vulkan-tools >/tmp/vulkan-tools.log 2>&1; ls /usr/share/vulkan/icd.d/ 2>/dev/null; echo ---; vulkaninfo --summary 2>&1 | head -60' >"$OUT/vulkan-summary.txt" 2>&1
 grep -iE 'driverName|deviceName|apiVersion' "$OUT/vulkan-summary.txt" | head -8
 
 log "③ /api/apps（真扫 .desktop）"

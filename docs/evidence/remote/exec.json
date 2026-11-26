@@ -1,0 +1,1 @@
+{"ok": true, "rc": 0, "out": "Linux 6.8.0-31-generic x86_64\nroot\n               total        used        free      shared  buff/cache   available\nMem:            3910         560        3063          37         533        3349\n/dev/vda2       7.3G  3.3G  3.7G  48% /\n", "duration_ms": 510, "timeout_s": 15}

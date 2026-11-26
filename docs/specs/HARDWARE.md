@@ -10,7 +10,7 @@
 | CPU | x86_64，2 核起（推荐 4 核 N100 级） | 需要 VT-x/AMD-V；QEMU 里已在 2 vCPU 验证 |
 | 固件 | **UEFI**（支持从 U 盘启动） | GRUB A/B 回滚依赖 EFI 分区 + grubenv；Legacy BIOS 不支持 |
 | 内存 | 4GB（最低 3GB 会明显吃紧） | 空载 ~2.3s 启动 / ~290MB 空载；shell + 5 空间 ≈ 233MB PSS |
-| 系统盘 | 8GB+（内置或 U 盘） | 整盘 GPT：ESP 512MB + root ext4 |
+| 系统盘 | **最低 8GB**，建议装机后仍留 ≥4GB 空闲 | 整盘 GPT：ESP 512MB + root ext4。6GB 盘装完基础应用后 pcmanfm 实测只剩 `Free space: 1.6 GiB (Total: 5.3 GiB)`，而 ArtCraft 单个应用 18–68MB，轻度办公装几个就满 |
 | 数据盘 | **第二块盘 8GB+**（推荐 16GB） | btrfs 数据卷：@state/@work/@artifacts，qgroup 2G/4G |
 | 显卡 | 支持 DRM/KMS；有 GPU 更好 | 真机 GL/virgl 路径**必须重跑**，不能拿 QEMU 软件渲染当结论 |
 | 网络 | 有线优先；Wi-Fi 需固件 | 真机 + Tailscale MagicDNS 联调阶段允许恢复 systemd-resolved（D8） |
@@ -29,8 +29,16 @@ lsblk -o NAME,SIZE,RM,MOUNTPOINT
 bash tools/qemu-ci/write-usb.sh /dev/sdX
 ```
 
-## 3. 首次启动检查清单
+## 2b. 磁盘预算（2026-11-26 定）
 
+- **最低磁盘 8GB；装完系统后建议仍留 ≥4GB 空闲**（ArtCraft 按需下载，一个应用 18–68MB）。
+- 6GB 盘实测（`pcmanfm` 状态栏）：`Free space: 1.6 GiB (Total: 5.3 GiB)` —— 不够轻度办公，已把
+  `DISK_SIZE` 默认从 6G 提到 **8G**（`tools/qemu-ci/lib.sh`）。
+- 镜像侧只装「一个应用的壳」：ArtCraft Launcher 37.5MB，17 个应用由用户在 launcher 里按需下载。
+- 精简口径：`vulkan-tools` 不进镜像；`mesa-vulkan-drivers` 只留 `lvp_icd`（删 intel/intel_hasvk/radeon/virtio
+  共 42.1MB）；`apt-get clean` + 清 `/var/lib/apt/lists`（111MB）+ 裁 `/usr/share/doc`、`/usr/share/man`。
+
+## 3. 首次启动检查清单
 1. UEFI 里选 U 盘启动；应看到 GRUB「AI Host OS」菜单并自动进入。
 2. `systemd-analyze` 开机 ≤5s（SSD）。
 3. `cat /ai/system/info` 有 JSON；`mount | grep -E ' /ai | /work '` 两个 FUSE 挂载。

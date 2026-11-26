@@ -41,7 +41,10 @@ COPY boot-health.sh /usr/local/lib/ai-host/boot-health.sh
 COPY ai-data-init.sh /usr/local/bin/ai-data-init.sh
 COPY ai-shell-kiosk.sh /usr/local/lib/ai-host/ai-shell-kiosk.sh
 COPY ai-shell-window.sh /usr/local/lib/ai-host/ai-shell-window.sh
+COPY ai-panel.sh /usr/local/lib/ai-host/ai-panel.sh
 COPY ai-shot.sh /usr/local/bin/ai-shot.sh
+# 远程控制台 v2（REST /api/v1/* + MCP /mcp）：socket 激活，没人连时零进程
+COPY ai-remote.py /usr/local/lib/ai-host/ai-remote.py
 # kiosk.enabled：只有 demo/真机镜像写 1（build-image.sh 生成），CI 无头镜像为空
 COPY ai-host/ /etc/ai-host/
 COPY ui/ /usr/share/ai-host/ui/
@@ -104,6 +107,10 @@ RUN set -eux; \
     chmod 0755 /usr/local/lib/ai-host/boot-health.sh; \
     chmod 0755 /usr/local/bin/ai-data-init.sh; \
     chmod 0755 /usr/local/lib/ai-host/ai-shell-kiosk.sh /usr/local/lib/ai-host/ai-shell-window.sh /usr/local/bin/ai-shot.sh; \
+    chmod 0755 /usr/local/lib/ai-host/ai-panel.sh; \
+    chmod 0755 /usr/local/bin/ai-desktop 2>/dev/null || true; \
+    ln -sf /etc/systemd/system/ai-desktop.service \
+           /etc/systemd/system/multi-user.target.wants/ai-desktop.service; \
     ln -sf /etc/systemd/system/ai-shell-kiosk.service \
            /etc/systemd/system/multi-user.target.wants/ai-shell-kiosk.service; \
     ln -sf /etc/systemd/system/ai-boot-health.service \
@@ -111,6 +118,9 @@ RUN set -eux; \
     chmod 0755 /usr/local/lib/ai-host/ai-firewall.sh; \
     ln -sf /etc/systemd/system/ai-remote-nft.service \
            /etc/systemd/system/multi-user.target.wants/ai-remote-nft.service; \
+    chmod 0755 /usr/local/lib/ai-host/ai-remote.py; \
+    ln -sf /etc/systemd/system/ai-remote.socket \
+           /etc/systemd/system/sockets.target.wants/ai-remote.socket; \
     ln -sf /etc/systemd/system/ai-data.service \
            /etc/systemd/system/multi-user.target.wants/ai-data.service; \
     ln -sf /opt/dsh/node_modules/.bin/dsh /usr/local/bin/dsh; \

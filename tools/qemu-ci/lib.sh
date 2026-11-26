@@ -18,7 +18,9 @@ export SUITE="${SUITE:-noble}"
 export MIRROR="${MIRROR:-http://mirrors.huaweicloud.com/ubuntu}"
 export IMAGE_TAG="${IMAGE_TAG:-ai-host-os:ci}"
 export DISK_IMG="${DISK_IMG:-$IMAGES/ai-host-os-ci.img}"
-export DISK_SIZE="${DISK_SIZE:-6G}"
+# 根盘 8GB：装完基础应用后 6GB 盘只剩 ~1.6GB 空闲（pcmanfm 截图实测 1.6GiB/5.3GiB），
+# 而 ArtCraft 一个应用 18–68MB，轻度办公装几个就满了。最低磁盘 8GB（见 docs/specs/HARDWARE.md）。
+export DISK_SIZE="${DISK_SIZE:-8G}"
 export ESP_SIZE_MB="${ESP_SIZE_MB:-512}"
 export BASE_TAR="${BASE_TAR:-$CACHE/rootfs-${SUITE}-base.tar}"
 

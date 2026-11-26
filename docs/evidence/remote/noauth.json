@@ -1,0 +1,1 @@
+{"error": {"code": "UNAUTHORIZED", "message": "需要 Authorization: Bearer <api token>（用配对码 POST /api/v1/pair 换取）"}}

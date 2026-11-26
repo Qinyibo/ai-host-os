@@ -1,0 +1,1 @@
+{"jsonrpc": "2.0", "id": 3, "result": {"content": [{"type": "text", "text": "{\"ok\": true, \"rc\": 0, \"out\": \" 18:04:38 up 1 min,  1 user,  load average: 12.73, 3.63, 1.25\\n60.70 34.24\\n\", \"duration_ms\": 5, \"timeout_s\": 20}"}], "isError": false}}

@@ -1,0 +1,1 @@
+{"ok": true, "ip": "10.0.2.15", "hostname": "ai-host-ci", "mem_total_mb": 3910, "mem_avail_mb": 3370, "load": [0.0, 0.0, 0.0], "uptime_s": 8, "disk_total_mb": 7461, "disk_free_mb": 3693, "services": "active active active", "mcp": {"url": "http://10.0.2.15:8080/mcp", "auth": "Authorization: Bearer <token>"}, "time": 1795687427}
