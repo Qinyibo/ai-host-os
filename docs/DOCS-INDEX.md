@@ -24,6 +24,7 @@
 | [`../schemas/contracts.json`](../schemas/contracts.json) | 契约注册表（机器可读）：30 条路径的 mode / level / schema / 样例 | 查某个路径到底谁能写 |
 | [`specs/FILE-MANAGEMENT.md`](specs/FILE-MANAGEMENT.md) | `/work` 与 `/artifacts` 的配额、快照、CAS、水位 | 动文件子系统 |
 | [`specs/BROWSER-POLICY.md`](specs/BROWSER-POLICY.md) | 浏览器空间的模式判定、风险清单、限流、指纹隔离 | 动浏览器池 |
+| [`specs/MULTI-ACCOUNT.md`](specs/MULTI-ACCOUNT.md) | 多账号/多店铺设计稿 v1：三条硬前提、T1/T2 拓扑、profile 数据模型、容量外推、实验计划（**设计，未实现**） | 要做多店、或动 profile/出口/指纹 |
 | [`specs/REMOTE.md`](specs/REMOTE.md) | 远程控制台 v1→v2、REST + MCP 接口、外部客户端验收与踩坑 | 动远程/对外接口 |
 | [`specs/DESKTOP-UI.md`](specs/DESKTOP-UI.md) | 桌面规范 v1：布局、可读性硬约束、断言表 | 动界面 / 换皮 |
 | [`RUN-REPORT.md`](RUN-REPORT.md) | 实测数字与判据实现，改完对照看有没有退化 | 每次改完 / 要复核结论 |
