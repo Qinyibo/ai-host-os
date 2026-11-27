@@ -103,7 +103,7 @@ if [ "$WITH_ROLLBACK" = "1" ] && { [ "$ONLY" = "all" ] || [ "$ONLY" = "rollback"
   echo "rollback_drill_rc=$RB_RC" | tee -a "$OUTDIR/rollback-drill.txt"
 fi
 
-# 3c) 可选：冷启内存分布（默认 7 次），门槛 p50<=275 / p95<=290
+# 3c) 可选：冷启内存分布（默认 7 次），门槛 p50<=295 / p95<=305（D17，btrfs 数据卷后）
 if [ "$WITH_DISTRIBUTION" = "1" ] && { [ "$ONLY" = "all" ] || [ "$ONLY" = "distribution" ]; }; then
   log "[3c/5] 冷启内存分布（$DIST_N 次）"
   set +e
@@ -239,7 +239,7 @@ if [ -f "$OUTDIR/rollback.json" ]; then
   assert_json "m['rollback']['success_path']['slot'] == 'B' and m['rollback']['success_path']['boot_success'] == '1'" "成功路径停在 B 且不误回滚"
 fi
 
-# 内存分布（可选）：p50<=275、p95<=290（RFC 280MB 是典型值口径；270 是自加收紧目标，已按 2026-11-25 决议放宽）
+# 内存分布（可选）：p50<=295、p95<=305（D17：btrfs 数据卷把冷启 p50 顶到 286，RFC 280 典型值守不住，已按决议上调）
 if [ -f "$OUTDIR/distribution.json" ]; then
   assert_json "m_dist['p50'] <= 295" "冷启 p50 ≤ 295MB（btrfs 数据卷后新门槛，见 D17）"
   assert_json "m_dist['p95'] <= 305" "冷启 p95 ≤ 305MB（btrfs 数据卷后新门槛，见 D17）"

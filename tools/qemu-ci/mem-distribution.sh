@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # 冷启动内存分布：连跑 N 次（默认 5），每次都是全新冷启动，取 idle used 的 p50/p95/min/max。
 #
-# 门槛（Phase 2，2026-11-25 决议）: p50 <= 275MB, p95 <= 290MB；
-# RFC 原文典型值 ≤280MB，p50 275 仍满足原文；270 是我们自己加的收紧目标
+# 门槛（D17，2026-11-25 决议）: p50 <= 295MB, p95 <= 305MB；
+# btrfs 数据卷把冷启空载 p50 从 275 顶到 286（+11MB），RFC 原文典型值 280 守不住，按 D17 上调
 # 用法: bash mem-distribution.sh [次数] [out-dir]
 set -uo pipefail
 source "$(dirname "$0")/lib.sh"
