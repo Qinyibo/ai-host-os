@@ -199,6 +199,12 @@ journal_err_lines=0    failed units: 无
 **dsh 上线后的 used 预估：400–600MB**（273 + dsh 进程 328 峰值 − 共享），280MB 红线守不住。
 这不是数字游戏，需要口径决策（见 `BLOCKERS.md` B2）。
 
+## 内存长稳（soak）—— 结案（2026-11-27，Chief 复核）
+
+soak 复跑结论：PSS 斜率 **+0.57 MB/轮**、最后三轮回落、**OOM 0**；journal 里两条 error 是 WSL 侧 DNS 噪声
+（宿主/发行版问题，不是 guest 的）。判定：常驻内存没有泄漏趋势，长稳这条**结案**，不再占排期。
+（原始轮次记录由 Chief 那轮的 soak 目录留存；本工作区只保留了 2026-11-25 那轮 9 次的 `out/soak-20261125T225742/rounds.jsonl`。）
+
 ## 已知限制
 
 1. ai-fused 单进程 PSS 在 guest 读到 0（`smaps_rollup` 行为），用 RSS+cgroup 交叉验证。
