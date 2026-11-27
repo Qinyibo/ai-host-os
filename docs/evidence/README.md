@@ -61,7 +61,7 @@
 | `apps/apps.json` | `/api/apps` 现场返回（12 条 `.desktop`） |
 | `apps/*.png` | pcmanfm / mpv / imv / ArtCraft 四个应用真跑起来的截图 |
 | `apps/*-proc.txt` | 每个应用的进程与内存现场 |
-| `apps/free-idle.txt` / `free-peak.txt` / `free-peak-used.txt` | 空闲 592MB、峰值口径 |
+| `apps/free-idle.txt` / `apps/free-peak-used.txt` / `apps/ps-peak.txt` | 空闲 592MB；四应用峰值两次采样 693MB（`free-peak-used`）与 685MB（`ps-peak`，含完整 ps 明细） |
 | `apps/nft-ruleset.txt` / `nft-behavior.txt` | nftables 规则集与「443 通、25 被拒」实测 |
 | `apps/vulkan-*` | lavapipe（llvmpipe LLVM 17.0.6）现场 |
 | `apps/boot.txt` | 开机日志 |

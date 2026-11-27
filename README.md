@@ -31,7 +31,7 @@
 2. **AI 干活 + 人接管是同一个闭环**：六态任务机（待批准 / 执行 / 等你确认 / 你在操作 / 暂停 / 完成），
    接管时拿 `handoff_token`，交还必须带 token + 来源标签——**AI 无法自批，也无法伪造交还**。
    （详见 [`ARCHITECTURE.md`](ARCHITECTURE.md)「权限边界」）
-3. **4GB 真能跑**：桌面 + 面板 + 胶囊常驻约 **592MB**，三窗口 612MB，四应用峰值 685MB；
+3. **4GB 真能跑**：桌面 + 面板 + 胶囊常驻约 **592MB**，三窗口 612MB，四应用峰值 **685–693MB**（两次采样）；
    浏览器空间同时挂 **2–3 个重站点**，再多就要冻结/回收。（`docs/evidence/apps/`、`docs/MEMORY-BUDGET.md`）
 4. **远程就是一台机器**：`/api/v1/*` + MCP Streamable HTTP，**8 个工具**
    （`state`/`exec`/`logs`/`apps_list`/`apps_launch`/`task_new`/`tasks_list`/`screenshot`），
