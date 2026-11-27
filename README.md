@@ -8,19 +8,43 @@ AI 的入口是一条常驻的胶囊，任务跑在受控的浏览器空间里�
 - **当前状态**：Phase 2 —— 真桌面 + 六幕演示全绿（`bash tools/qemu-ci/demo-flow.sh` 一条命令，退出码 0）
 - **许可证**：Apache-2.0（L0 内核与驱动沿用上游 GPLv2）；第三方组件见 [`docs/THIRD-PARTY.md`](docs/THIRD-PARTY.md)
 
+## 关键截图（QEMU 里真跑出来的，不是示意图）
+
+| 桌面（壁纸 + 4 个真图标 + 右下角 AI 胶囊） | 中文输入（打 `hao` 出候选条，按 1 上屏） |
+| --- | --- |
+| ![桌面](docs/evidence/demo-flow/01-desktop.png) | ![中文候选](docs/evidence/demo-flow/02c-ime-candidates.png) |
+
+| 人接管（AI 停在需要确认的页面） | 完成（结果文件落盘，正文可读） |
+| --- | --- |
+| ![接管卡](docs/evidence/demo-flow/04-manual-card.png) | ![完成](docs/evidence/demo-flow/06-done.png) |
+
 ## 三行跑起来
 
 ```bash
 # ① 前置（一次）：装依赖 + 构建 demo 镜像（要联网；首次含 apt 下载，缓存命中后重建约 3 分钟）
 bash tools/qemu-ci/install-deps.sh && bash tools/qemu-ci/build-image.sh demo
-# ② 跑（一条命令、无人交互）：起 VM → 热注入 → 六幕全流程 → 断言 → 截图 + JSON
+# ② 跑（一条命令、无人交互）：起 VM → 六幕全流程 → 语义断言 → 截图 + JSON
+#    想自己盯着屏幕看：双击仓库根目录的 `运行系统.cmd`（走同一条 run-local.sh 路径，开 QEMU 窗口）
 cd /mnt/d/AI-Host-OS && bash tools/qemu-ci/demo-flow.sh
 # ③ 看：六幕截图 + demo-flow.json 在 out/demo-<时间戳>/；最该看 02-panel.png（面板展开）和 06-done.png（结果落地）
 ```
 
-**实测耗时（2026-11-26 干净状态：无 VM、无残留锁、端口 2224 空闲）**：
-`demo-flow.sh` **268 秒（4 分 28 秒）**，exit code **0**；其中六幕本身 22:46:44 → 22:49:55 = **3 分 11 秒**；
-跑完自动清 VM，2224 释放（日志 `/srv/ai-host-os/logs/demo-e2e-clean.log`）。
+**实测耗时（2026-11-27 干净状态：无 VM、无残留锁、端口 2224 空闲）**：
+`demo-flow.sh` **332 秒（5 分 32 秒）**，exit code **0**；其中六幕本身 **3 分 49 秒**；
+跑完自动清 VM，2224 释放。镜像与仓库内容一致时脚本会**自动跳过热注入**（证据拍的就是 `.img` 本身）。
+
+**双击 `运行系统.cmd` 实测**：开机进真桌面（壁纸 + 左侧 4 图标 + AI 胶囊），点胶囊展开面板、打 `hao` 出候选条、
+文件管理器进 `/work` 有说明文件——四张现场截图在 [`docs/evidence/local-demo/`](docs/evidence/local-demo/)。
+
+## 硬件要求
+
+| 档位 | 内存 | 说明 |
+| --- | --- | --- |
+| **最低** | **4GB** | 桌面 + 面板 + AI 胶囊常驻约 600MB；浏览器池再开就会紧。这台机器上验证的就是 4GB 口径 |
+| **推荐** | **8GB** | 能同时挂 2–3 个重站点（在线文档 / 设计工具）而不触发回收 |
+| 磁盘 | ≥8GB（镜像表观 8.0GB / 实占 3.5GB） | 根分区装完基础应用后剩约 3.7GB，办公套件按需下载 |
+| CPU | x86_64，支持 KVM 虚拟化 | 无 KVM 会退化为软件模拟，界面卡到不可用 |
+| 显示 | 1280×800 及以上的 DRM/KMS 设备 | QEMU 里是 virtio-gpu；真机用普通显卡即可 |
 
 ### 版本要求
 
@@ -71,15 +95,11 @@ cd /mnt/d/AI-Host-OS && bash tools/qemu-ci/demo-flow.sh
 | 根盘（装完基础应用） | `7.3G 总 / 3.7G 空闲` | guest `df -h /` |
 | 桌面进程 | `ai-desktop` RSS 17.9MB | `ps -o rss` |
 
-## 六幕演示（截图）
+## 六幕演示（其余截图）
 
-| 01 桌面 | 02 面板展开 |
+| 02 面板展开 | 05 交还后 AI 继续跑 |
 | --- | --- |
-| ![桌面](docs/evidence/demo-flow/01-desktop.png) | ![面板](docs/evidence/demo-flow/02-panel.png) |
-
-| 04 人接管 |
-| --- |
-| ![接管](docs/evidence/demo-flow/04-manual-card.png) |
+| ![面板](docs/evidence/demo-flow/02-panel.png) | ![交还](docs/evidence/demo-flow/05-handback-running.png) |
 
 ## 五层架构
 
@@ -117,11 +137,14 @@ ai-host-os/
 
 | 限制 | 现状 | 计划 |
 | --- | --- | --- |
-| 中文输入法（fcitx5） | **系统级链路已打通**：实测在 Chromium 里打出「你好」（`docs/evidence/ime-zh.png`）。修法三步见 [`docs/OPEN-QUESTIONS.md`](docs/OPEN-QUESTIONS.md) Q3b | 剩余两小项：候选面板没上屏、面板自己输入框的焦点 bug |
-| QEMU 里没有绝对定位指针 | 桌面图标点击用相对指针（`qmp-click-rel.py`），真机用 libinput 正常 | 真机联调时移除 |
+| **中文输入依赖 fcitx5** | 系统级链路已打通（实测在 Chromium 里打出「你好」，见 [`docs/evidence/ime-zh.png`](docs/evidence/ime-zh.png)）；但它是 fcitx5 + `--enable-wayland-ime` + 上下文切到 `pinyin` 三步缺一不可，镜像里必须带着 fcitx5 | 真机阶段做首次启动自检，缺任何一环在桌面直接提示 |
+| **IME 在部分场景走 X11 路线** | 原生 Wayland 应用走 `zwp_text_input_v3`；Xwayland 里的老程序走 XIM，候选框位置不总跟随、焦点偶发丢失 | 用原生 Wayland 版应用替换；或给 Xwayland 指定 fcitx 的 XIM 名称 |
+| **系统候选面板在 sway 下不上屏（Q3c）** | fcitx5 确实在画候选（WAYLAND_DEBUG 有 damage），但 sway 1.9/wlroots 不把 `zwp_input_popup_surface_v2` 映射上屏；原生 Wayland 的 foot 一样看不到 | 已在自家搜索框/AI 框做页面内候选条（现用方案）；换合成器是后续选项，见 [`docs/OPEN-QUESTIONS.md`](docs/OPEN-QUESTIONS.md) |
+| **浏览器空间常驻数量受内存限制** | 4GB 机实测：空载 `used 592MB`，四应用同开 693MB；Chromium 每个重站点 150–250MB | **4GB → 同时 2–3 个重站点**（在线文档/设计工具），8GB 可放宽到 5–6 个；超了走「冻结/回收」 |
 | 办公套件不预装 | 文档/表格/演示三个占位绑 ArtCraft Launcher（省约 400MB） | 用户按需下载 |
+| 搜索结果 / 任务槽位 | 目前是单机单用户模型，没有多用户与权限隔离 | Phase 3 |
 | SMS OTP 通道 | 无手机、adb 未进镜像，验证码场景走「人接管」 | 手机到位后 |
-| 性能 | 只测功能与内存，不做 CPU 压测/延迟优化 | 16GB 机型阶段 |
+| 性能 | 只测功能与内存，不做 CPU 压测 / 延迟优化 | 16GB 机型阶段 |
 
 ## 铁律（对贡献者与 AI Agent 同样生效）
 

@@ -71,12 +71,17 @@ if [ "$MODE" = "none" ]; then
 fi
 
 log "启动 demo（4GB / KVM / 1280x800）；guest 里执行 poweroff 退出"
+# GPU 必须和 demo-flow 一致用 virtio-gpu-pci：`-device virtio-vga` 在这套镜像里枚举成
+# /dev/dri/card1（VGA 兼容口占掉 card0），而 ai-shell-kiosk.service 的条件是
+# ConditionPathExists=/dev/dri/card0 —— 桌面单元会被直接跳过，用户开窗只看到文字控制台。
+# （2026-11-27 实测：kiosk=inactive、ai-desktop=activating、/dev/dri 只有 card1。）
+# 注意：注释只能放在这条命令外面 —— `\` 续行会把行内的 `#` 当注释，把后面的参数全吃掉。
 qemu-system-x86_64 \
   -machine q35,accel=kvm -cpu host -m 4096 -smp 2 \
   -drive if=pflash,format=raw,unit=0,readonly=on,file=/usr/share/OVMF/OVMF_CODE_4M.fd \
   -drive if=pflash,format=raw,unit=1,file="$STATE/OVMF_VARS.fd" \
   -drive file="$STATE/disk.qcow2",if=virtio,format=qcow2,cache=writeback \
-  -device virtio-vga \
+  -vga none -device virtio-gpu-pci \
   -usb -device usb-kbd \
   "${DISPLAY_ARGS[@]}" \
   -netdev user,id=n0 -device virtio-net-pci,netdev=n0 \
