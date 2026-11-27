@@ -1,5 +1,5 @@
 {
-  "generated_at": 1795738856,
+  "generated_at": 1795739295,
   "screenshots": [
     "01-desktop.png",
     "02-panel.png",
@@ -27,10 +27,10 @@
     },
     "tasks": [
       {
-        "elapsed_sec": 131,
-        "id": "tmwy8gzfb11239a",
+        "elapsed_sec": 130,
+        "id": "tmwy8qf29acc36c",
         "label": "DEMO_ORDER",
-        "results_dir": "/work/tmwy8gzfb11239a/results",
+        "results_dir": "/work/tmwy8qf29acc36c/results",
         "scopes": [
           "http://127.0.0.1:8899"
         ],
@@ -42,9 +42,9 @@
       },
       {
         "elapsed_sec": 1,
-        "id": "tmwy8jrw3392074",
+        "id": "tmwy8t6yje4f6a1",
         "label": "CTL_TEST",
-        "results_dir": "/work/tmwy8jrw3392074/results",
+        "results_dir": "/work/tmwy8t6yje4f6a1/results",
         "scopes": [
           "http://127.0.0.1:8899"
         ],
@@ -55,10 +55,10 @@
       }
     ],
     "tz": "Asia/Shanghai",
-    "updated_at": 1795738855
+    "updated_at": 1795739294
   },
   "audit_state_changed": 0,
   "audit_challenge": 1,
-  "mem_used_mb_at_end": 637,
+  "mem_used_mb_at_end": 638,
   "mem_total_mb": 3910
 }
