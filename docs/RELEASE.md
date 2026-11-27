@@ -53,8 +53,8 @@ ai-fused               40f9ecef62b5f4fe21627884e5d88e5b92175558253f2e323684b289e
 
 ## 3. 验收清单（发包前逐条勾；`[x]` 的行为 2026-11-26 22:55 实测）
 
-- [x] `bash tools/qemu-ci/demo-flow.sh` → **exit 0**，日志里六幕语义断言全过 —— **镜像原样跑（跳过热注入：镜像与仓库 sha256 一致）**，干净状态 **297 秒**，run `demo-20261127-015327`
-- [x] `docs/evidence/demo-flow/` 六张图与 `out/demo-20261127-015327/` 的 sha16 一致（**镜像真实产物**，不是热注入的）—— 六张逐一比对全 `OK`（`57a54ad9f8a7c320` / `48d866587ef6cd54` / `17b16e1bf80fb242` / `323a01995ef5c421` / `12617ad98c9eb99a` / `3f743f126f6dcbc0`）
+- [x] `bash tools/qemu-ci/demo-flow.sh` → **exit 0**，日志里六幕语义断言全过 —— **镜像原样跑（跳过热注入：镜像与仓库 sha256 一致）**，干净状态 **335 秒**，run `demo-20261127-081521`
+- [x] `docs/evidence/demo-flow/` 六张图与 `out/demo-20261127-081521/` 的 sha16 一致（**镜像真实产物**，不是热注入的）—— 六张逐一比对全 `OK`（`57a54ad9f8a7c320` / `24e2fb8de56e1c02` / `eb2e0029cfd94d68` / `876813f3f4024431` / `a856db49597557f3` / `dd308bab26a6206e`）
 - [x] `docs/evidence/demo-flow.json` 里 `non_app_windows=0`、`app_windows=3`、`no_sandbox_flags=0`
 - [x] `python3 schemas/validate.py --selftest` 通过 —— **42 通过 / 0 失败**
 - [x] `docs/LICENSES.md` 里每个包都能用文末命令复核出版本号 —— 抽查 mpv `0.37.0-1ubuntu4`、mesa `24.0.5-1ubuntu1`、fcitx5 `5.1.7-1build3`、sway `1.9-1build2`、foot `1.16.2-2build1`、artcraft-launcher `0.20.3-1` 全部与台账一致（`ouch` 例外：上游静态二进制，不在 dpkg status，用 `ouch --version` 复核）

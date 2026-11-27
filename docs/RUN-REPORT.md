@@ -15,7 +15,7 @@
 | 两个真实原因 | ① kiosk 启动参数缺 `--enable-features=WaylandTextInputV3`；② 上下文当前输入法是 `keyboard-us`，需 `fcitx5-remote -s pinyin` |
 | 遗留 | 候选面板未上屏（`zwp_input_popup_surface_v2` 已建，截图不可见）；面板输入框焦点是前端 bug |
 
-## 当前状态：Phase 2 六幕全绿（2026-11-27 01:53，**镜像原样**端到端）
+## 当前状态：Phase 2 六幕全绿（2026-11-27 08:15，**镜像原样**端到端）
 
 > 2026-11-27 更新：这一轮**没有热注入** —— `demo-flow.sh` 先比对镜像与仓库的 sha256（9 项全一致），
 > 判定「镜像 = 仓库」后跳过注入，六张证据图是 `.img` 自己的产物。镜像 sha256 `92bfc20d…9811`。
@@ -23,10 +23,10 @@
 | 项 | 值 |
 | --- | --- |
 | 命令 | `bash tools/qemu-ci/demo-flow.sh`（一条命令：前置自检 → 起 VM → **比对镜像/仓库 → 跳过热注入** → 六幕 → 断言 → 截图 + JSON） |
-| run-id | `demo-20261127-015327` |
-| 前置状态 | **干净**：无 VM、无残留锁、端口 2224 空闲（开跑时间 01:53:27） |
-| 结果 | **exit 0**；**整轮 297 秒（4 分 57 秒）**；六幕本身 01:53:50–01:57:48 = **3 分 58 秒**；跑完自动清 VM、2224 释放 |
-| 证据目录 | `out/demo-20261127-015327/`；六张图与 JSON 同时发布到 `docs/evidence/demo-flow/` 与 `docs/evidence/demo-flow.json` |
+| run-id | `demo-20261127-081521` |
+| 前置状态 | **干净**：无 VM、无残留锁（`flock -n` 可拿）、端口 2224 空闲（开跑时间 08:15:21） |
+| 结果 | **exit 0**；**整轮 335 秒（5 分 35 秒）**；六幕本身 08:16:35–08:20:22 = **3 分 47 秒**；跑完自动清 VM、2224 释放 |
+| 证据目录 | `out/demo-20261127-081521/`；六张图与 JSON 同时发布到 `docs/evidence/demo-flow/` 与 `docs/evidence/demo-flow.json` |
 | 加速器 / 内存 | `kvm` / 4096 MB / 2 vCPU |
 | 镜像 | 8.0GB 表观 / **3.5GB 实占**（`/srv/ai-host-os/images/ai-host-os-demo.img`） |
 
@@ -34,33 +34,33 @@
 
 | 幕 | 语义断言（CDP 读真实 DOM / sway 树） | 挂钟 |
 | --- | --- | --- |
-| 01 桌面 | 面板 `rect=420×64 @ (848,728)`、`floating=true`、`fullscreen=0`；**桌面图标 4/4**；主色 6.1%（<95%） | 01:53:50 |
-| 02 面板展开 | `rect=900×620 @ (190,90)`；桌面图标仍 **4/4**；开始菜单 15 磁贴 + AI 输入框；菜单溢出提示「还有 10 个 · 滚动查看 ↓」；拼音候选条 `1好2号…9毫`（输入框已关 spellcheck） | 01:54:2x |
-| 03 建任务 | `waiting` + `DEMO_ORDER` + 「等你确认」 | 01:56:05 |
-| 04 人接管 | `manual` + 「你在操作」+ 「交还 AI 继续」 | 01:56:46 |
-| 05 交还 | `running` + 结果区已显示 `result.txt · 41 字节`，空态 `hidden=true / display=none / 文案长度=0` | 01:57:17 |
-| 06 完成 | `done` + `result.txt · 41 字节` + 正文 `order submitted after human verification` | 01:57:48 |
+| 01 桌面 | 面板 `rect=420×64 @ (848,728)`、`floating=true`、`fullscreen=0`；**桌面图标 4/4**；`distinct=1545`、主色 6.1%（<95%）—— 是桌面，不是待机看板 | 08:16:35 |
+| 02 面板展开 | `rect=900×620 @ (190,90)`；桌面图标仍 **4/4**；开始菜单 15 磁贴 + AI 输入框；菜单溢出提示「还有 10 个 · 滚动查看 ↓」；拼音候选条 `1好2号…9毫`（输入框已关 spellcheck） | 08:17:04 |
+| 03 建任务 | `waiting` + `DEMO_ORDER` + 「等你确认」 | 08:18:43 |
+| 04 人接管 | `manual` + 「你在操作」+ 「交还 AI 继续」 | 08:19:23 |
+| 05 交还 | `running` + 结果区已显示 `result.txt · 41 字节`，空态 `hidden=true / display=none / 文案长度=0` | 08:19:53 |
+| 06 完成 | `done` + `result.txt · 41 字节` + 正文 `order submitted after human verification` | 08:20:22 |
 
 相邻幕像素闸门（`pixel-stats.py --gate`，三级阈值：整屏 >50000 / 容器内 >5000 / 其他 >20000）：
 
 ```text
 01-desktop → 02-panel            changed_px=513844 bbox=(190, 90, 1268, 792)  area=73.9% tier=①整屏级 thr=50000 OK
-02-panel → 03-task-window        changed_px=270332 bbox=(99, 100, 1090, 710)  area=59.0% tier=①整屏级 thr=50000 OK
-03-task-window → 04-manual-card  changed_px=34266  bbox=(208, 172, 1076, 691) area=44.0% tier=②容器内(panel) thr=5000 OK
-04-manual-card → 05-handback     changed_px=255673 bbox=(208, 160, 1072, 693) area=45.0% tier=②容器内(panel) thr=5000 OK
-05-handback → 06-done            changed_px=109833 bbox=(208, 171, 1076, 691) area=44.1% tier=②容器内(panel) thr=5000 OK
+02-panel → 03-task-window        changed_px=270327 bbox=(99, 100, 1090, 710)  area=59.0% tier=①整屏级 thr=50000 OK
+03-task-window → 04-manual-card  changed_px=34172  bbox=(208, 172, 1072, 504) area=28.0% tier=②容器内(panel) thr=5000 OK
+04-manual-card → 05-handback     changed_px=255814 bbox=(208, 160, 1076, 693) area=45.2% tier=②容器内(panel) thr=5000 OK
+05-handback → 06-done            changed_px=109745 bbox=(208, 171, 1072, 691) area=43.9% tier=②容器内(panel) thr=5000 OK
 ```
 
 ### 六张图（sha256 前 16 位）
 
-| 幕 | sha16 | 字节 | 主色 |
-| --- | --- | --- | --- |
-| 01-desktop | `57a54ad9f8a7c320` | 61,475 | 6.1% |
-| 02-panel | `48d866587ef6cd54` | 79,463 | 22.3% |
-| 03-task-window | `17b16e1bf80fb242` | 83,344 | 19.3% |
-| 04-manual-card | `323a01995ef5c421` | 79,027 | 18.5% |
-| 05-handback-running | `12617ad98c9eb99a` | 67,664 | 27.8% |
-| 06-done | `3f743f126f6dcbc0` | 78,127 | 18.0% |
+| 幕 | sha16 | 字节 | distinct | 主色 |
+| --- | --- | --- | --- | --- |
+| 01-desktop | `57a54ad9f8a7c320` | 61,475 | 1,545 | 6.1% |
+| 02-panel | `24e2fb8de56e1c02` | 79,485 | 4,031 | 22.3% |
+| 03-task-window | `eb2e0029cfd94d68` | 83,577 | 7,259 | 19.3% |
+| 04-manual-card | `876813f3f4024431` | 79,408 | 6,789 | 18.5% |
+| 05-handback-running | `a856db49597557f3` | 68,152 | 5,201 | 27.8% |
+| 06-done | `dd308bab26a6206e` | 78,720 | 6,203 | 18.0% |
 
 ### 同一轮的其他断言
 
