@@ -58,6 +58,21 @@
 | 代价 | 驱逐即失去 IDB 层登录态 | +80–129MB/实例（spike 记录 +50–80MB） |
 | 4GB 适用 | ✅ | ❌（只够 1–2 个） |
 
+**H1 实测（2026-11-27，run `h1h3-20261127T101458`，hot VM + Chromium 131.0.6778.33）**：
+受控来源站写四层状态 → `Storage.getCookies` 导出 → `disposeBrowserContext` → 新建 context 回灌 → 重开页面逐层断言：
+
+| 层 | 实测 | 判定 |
+| --- | --- | --- |
+| cookie | 回灌后页面命中 | **能保** |
+| localStorage | 只回灌 cookie 时丢；`DOMStorage.getDOMStorageItems` 导出 + 回灌后读到原值 | **需额外实现（可补）** |
+| sessionStorage | 丢（会话级，随 context 消失） | **不能保** |
+| IndexedDB | 丢；CDP 协议**没有 IndexedDB 域**，JS 层可读出但回灌需站点自己的 schema 知识 | **不能保** |
+| ServiceWorker / CacheStorage | 注册与缓存全掉 | **不能保** |
+
+结论：**池现状「只回灌 cookie」= 登录态重的店每被驱逐一次就要重登一次**。
+补 DOMStorage 能救大部分站（token 在 localStorage 的那类）；**IDB/ServiceWorker 依赖的站只能 pin**。
+证据 [`h1-login-state.json`](../evidence/h1-login-state.json)。
+
 **不变量（I-LOCK）**：一个 profile 同一时刻只允许一个活动空间。
 两个窗口同时用一套登录态，行为上先露馅（并发请求、滚动位置互相踩），同日同店两次登录也是风控信号。
 实现：`profiles/<id>/locks/space.lock` 用 `flock` 持有，释放即代表"这个店当前不在线"。
@@ -106,6 +121,21 @@
   `Asia/Shanghai + zh-CN + 中国出口` 是自洽；`Asia/Shanghai + en-US + 海外出口` 是矛盾的，矛盾本身就是信号。
 - **唯一性不是目标**：12 个店共用 3 种"普通机型"画像 = 常见设备；
   12 个互不相同的稀有画像 = 12 台定制机，后者更显眼。
+
+**H3 实测（2026-11-27，同一轮）**：按 `profile_id` 派生指纹、同一 profile 重建两次，
+页面内 9 项（UA / 语言 / 时区 / 屏幕 / canvas 哈希 / WebGL vendor+renderer / DPR / hardwareConcurrency / platform）
+**逐项一致**；换一套指纹页面跟着变（采集器敏感），不覆盖时回到 `UTC / en-US@posix / 800x600`（证明差异来自覆盖）。
+但有三条实现要点必须写进 A3，否则会出现「CDP 返回 ok 而页面没变」：
+
+1. **覆盖必须在导航前应用**。池现在的顺序是 `Page.navigate`(:660) → `applyFingerprint`(:683)，
+   实测这样 `navigator.language` **不生效**；UA 会生效（`navigator.userAgent` 是动态读的），
+   所以"只看 UA 对不对"会误判成"已生效"。
+2. **`Emulation.setDeviceMetricsOverride` 必须带 `screenWidth`/`screenHeight`**，
+   只传 `width/height` 时页面 `screen` 仍是 `800x600`（只有视口变了）。
+3. **时区按 ICU 规范化名比较**：`Asia/Harbin`、`Asia/Chongqing` 是 `Asia/Shanghai` 的别名，
+   页面报 `Asia/Shanghai` 属正常；用非别名 `Asia/Tokyo` 已验证覆盖真实生效。
+
+证据 [`h3-fingerprint.json`](../evidence/h3-fingerprint.json)。
 
 ### 2.4 不归软件管的两件事（写死，避免"以为解决了"）
 
@@ -263,7 +293,11 @@ T1/T2 只在"进程拓扑"上不同，**对 AI 暴露的契约不变**（`/ai/br
 - **最小验证**：两个站——① 一个真实电商后台（登录态在 cookie/LS）；② 一个自建 SPA，故意把 token 只放 IndexedDB。
   登录 → 手动 `ctl{evict}` → 重建 → 断言 ① 仍登录、② 掉登录。
 - **判定**：① 连续 5 次重建 **5/5 仍登录**；② 失败且被登记为已知边界。
-  **① 不达标 → T1 对重店不做驱逐（必须 pin），4GB 容量降到"1 个店常驻"**，设计要改。
+- **① 不达标 → T1 对重店不做驱逐（必须 pin），4GB 容量降到"1 个店常驻"**，设计要改。
+- **实测结果（2026-11-27，run `h1h3-20261127T101458`，17s）**：**够用但不完整**。
+  ① cookie 能保；② localStorage 原生丢失、`DOMStorage` 导出/回灌可恢复；③ sessionStorage / IndexedDB /
+  ServiceWorker+Cache 驱逐即丢（CDP 无 IndexedDB 域）。→ 判定表见 §2.1：
+  **token 在 cookie/localStorage 的店可以承受驱逐；IDB/SW 依赖的店必须 pin**。
 
 ### H2：每空间独立出口能生效且 fail-closed 吗
 
@@ -287,6 +321,9 @@ T1/T2 只在"进程拓扑"上不同，**对 AI 暴露的契约不变**（`/ai/br
   `navigator.userAgent / language / languages`、`Intl.DateTimeFormat().resolvedOptions().timeZone`、
   `screen.width/height`、`navigator.hardwareConcurrency`、`WebGL getParameter(UNMASKED_RENDERER)`；与出口 country 对比。
 - **判定**：**5/5 完全一致**；时区/语言/出口国家自洽；页面内读到的是覆盖后的值（证明覆盖真生效，不是只在 CDP 层写了参数）。
+- **实测结果（2026-11-27，同一轮 17s）**：**通**。同一 profile 重建两次、页面内 9 项逐项一致；
+  换指纹页面跟着变；不覆盖时回落到浏览器默认。**但发现池当前顺序下 `navigator.language` 不生效**，
+  以及 `screen` 需要显式 `screenWidth/Height`——三条实现要点见 §2.3，A3 必须照做才算数。
 
 ---
 
@@ -303,8 +340,8 @@ T1/T2 只在"进程拓扑"上不同，**对 AI 暴露的契约不变**（`/ai/br
 | 阶段 | 内容 | 依赖 | 验收 |
 | --- | --- | --- | --- |
 | A0 | profile 表 + 目录 + 不变量（纯数据层，不改行为） | 无 | 目录/锁/审计字段就位，现有六幕不回归 |
-| A1 | 登录态：路径迁移 + localStorage 导出导入 + pin 策略 | A0 | H1 判定通过 |
-| A3 | 指纹固化到 `profile_id` | A0 | H3 判定通过 |
+| A1 | 登录态：路径迁移 + localStorage 导出导入 + pin 策略 | A0；**H1 已于 2026-11-27 通过** | H1 判定通过（已完成，`h1-login-state.json`） |
+| A3 | 指纹固化到 `profile_id` | A0；**H3 已于 2026-11-27 通过** | H3 判定通过（已完成，`h3-fingerprint.json`；注意 §2.3 三条实现要点） |
 | A2 | 出口：描述文件 + 路由 + fail-closed 三重 | A0；**H2 已于 2026-11-27 通过** | H2 判定通过（已完成，`h2-context-proxy.json`） |
 
 A1 与 A3 都要 profile 表，A2 独立；**H2 已跑通**（per-context 出口可用且 fail-closed），

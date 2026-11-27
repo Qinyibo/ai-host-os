@@ -1,0 +1,123 @@
+{
+  "title": "H1：登录态四层在「驱逐 → 重建」后的存活（机制测，不碰真店）",
+  "run_id": "h1h3-20261127T101458",
+  "at": "2026-11-27T10:15:33+08:00",
+  "elapsed_s": 17,
+  "image": {
+    "path": "/srv/ai-host-os/images/ai-host-os-hot.img",
+    "sha256": "13cdb0077bd9aa92a0aca9500e2d8160f966743c2968cb55a4c7a07962aa083c"
+  },
+  "guest": {
+    "chrome_version": "Chromium 131.0.6778.33",
+    "node": "v24.22.3"
+  },
+  "method": "受控来源站 127.0.0.1:18090 页面写四层状态 → Storage.getCookies 导出 → Target.disposeBrowserContext → 新建 context → Storage.setCookies 回灌 → 重开页面逐层断言；再测 DOMStorage 补 localStorage、JS 补 IndexedDB",
+  "origin": "http://127.0.0.1:18090",
+  "chromium": {
+    "Browser": "HeadlessChrome/131.0.6778.33",
+    "ProtocolVersion": "1.3"
+  },
+  "before_dispose": {
+    "cookie": "h1_cookie=CK-VALUE",
+    "localStorage": "LS-VALUE",
+    "sessionStorage": "SS-VALUE",
+    "idb_exists": true,
+    "idb_value": "IDB-VALUE",
+    "cache_keys": [
+      "h1cache"
+    ],
+    "cache_value": "CACHED-VALUE",
+    "sw_regs": 1
+  },
+  "after_rebuild_cookie_only": {
+    "cookie": "h1_cookie=CK-VALUE",
+    "localStorage": null,
+    "sessionStorage": null,
+    "idb_exists": false,
+    "idb_value": null,
+    "cache_keys": [],
+    "cache_value": null,
+    "sw_regs": 0
+  },
+  "after_domstorage_restore": {
+    "localStorage": "LS-VALUE"
+  },
+  "after_idb_js_reimport": {
+    "idb_value": "IDB-VALUE"
+  },
+  "channels": {
+    "cookies_exported": 1,
+    "cookies": [
+      {
+        "name": "h1_cookie",
+        "value": "CK-VALUE",
+        "domain": "127.0.0.1",
+        "path": "/",
+        "expires": 1795749313.881301,
+        "size": 17,
+        "httpOnly": false,
+        "secure": false,
+        "session": false,
+        "priority": "Medium",
+        "sameParty": false,
+        "sourceScheme": "NonSecure",
+        "sourcePort": 18090
+      }
+    ],
+    "domstorage": {
+      "supported": true,
+      "items": [
+        [
+          "h1_ls",
+          "LS-VALUE"
+        ]
+      ],
+      "error": null
+    },
+    "indexeddb": {
+      "cdp_domain": false,
+      "note": "CDP 没有 IndexedDB 域；页面内 JS 能读到记录，但没有通用导出/回灌格式（需要站点自己的 schema 知识）",
+      "js_readable": true
+    }
+  },
+  "assertions": {
+    "cookie_survives": true,
+    "localStorage_survives_native": false,
+    "localStorage_restorable_via_domstorage": true,
+    "sessionStorage_survives": false,
+    "indexeddb_survives": false,
+    "indexeddb_restorable_via_js": true,
+    "sw_cache_survives": false,
+    "sw_registration_survives": false
+  },
+  "layers": [
+    {
+      "layer": "cookie",
+      "verdict": "能保",
+      "evidence": "Storage.getCookies 导出 1 条；重建 context 后 setCookies 回灌，页面内 document.cookie 命中 = True"
+    },
+    {
+      "layer": "localStorage",
+      "verdict": "需额外实现",
+      "evidence": "原生（只回灌 cookie）后仍存活 = False；DOMStorage.getDOMStorageItems 导出 1 项，回灌后读到 = True"
+    },
+    {
+      "layer": "sessionStorage",
+      "verdict": "不能保",
+      "evidence": "重建后仍存活 = False（会话级，随 context 一起消失；CDP 无恢复通道）"
+    },
+    {
+      "layer": "IndexedDB",
+      "verdict": "不能保",
+      "evidence": "重建后仍在 = False；CDP 协议没有 IndexedDB 域（无导出/回灌通道）。页面内 JS 可读出旧值 = True，但回灌需要站点自己的 schema 知识（实测按已知 schema 回灌成功率 = True），不能当通用机制"
+    },
+    {
+      "layer": "ServiceWorker / CacheStorage",
+      "verdict": "不能保",
+      "evidence": "重建后 cache 键仍存在 = False；SW 注册仍在 = False"
+    }
+  ],
+  "verdict": "cookie 能保；localStorage 需额外实现（DOMStorage 可导出/回灌）；sessionStorage、IndexedDB、SW/Cache 驱逐即丢 —— 登录态重的店不能靠驱逐，必须 pin 或重登",
+  "raw_ref": "out/h1h3-20261127T101458/h1-raw.json",
+  "fatal": null
+}
