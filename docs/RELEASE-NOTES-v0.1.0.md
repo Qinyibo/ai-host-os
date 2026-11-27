@@ -18,7 +18,7 @@
 
 ```bash
 # ① 前置（一次，要联网）
-bash tools/qemu-ci/install-deps.sh && bash tools/qemu-ci/build-image.sh demo
+bash tools/qemu-ci/install-deps.sh && bash tools/qemu-ci/build-image.sh --demo
 
 # ② 跑六幕（无人交互，约 5.5 分钟）
 bash tools/qemu-ci/demo-flow.sh

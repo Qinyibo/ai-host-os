@@ -3,7 +3,8 @@
 > `docs/evidence/` 里每个图/JSON 是**哪次验收**的产物、来自哪一轮 run、对应哪个镜像。
 > 复核方法：图看内容，JSON 看数字，再用 [`../RUN-REPORT.md`](../RUN-REPORT.md) 的判据解释；
 > 原始一次运行的全部产物在 `/srv/ai-host-os/out/<run-id>/`（不入库）。
-> 当前镜像：`ai-host-os-demo.img`，sha256 `92bfc20d…9811`（v0.1.0 发布用）。
+> 当前镜像：`ai-host-os-demo.img`，sha256 `92bfc20d…9811`（v0.1.0 发布、本目录证据的来源）；
+> 2026-11-27 09:32 用同一份仓库内容重建为 `f78ddb9d0acf3e8a…3234`（`image-parity.sh` 逐文件 9 项全 OK，差异只在时间戳）。
 
 ## 六幕（`demo-flow/`）
 

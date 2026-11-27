@@ -46,7 +46,7 @@
 
 ```bash
 # ① 前置（一次，要联网）：装依赖 + 构建 demo 镜像
-bash tools/qemu-ci/install-deps.sh && bash tools/qemu-ci/build-image.sh demo
+bash tools/qemu-ci/install-deps.sh && bash tools/qemu-ci/build-image.sh --demo
 
 # ② 跑六幕（无人交互，约 5.5 分钟）：起 VM → 六幕 → 语义断言 → 截图 + JSON
 bash tools/qemu-ci/demo-flow.sh
@@ -81,7 +81,7 @@ ai-host-os/
 | --- | --- |
 | **跑起来 / 看效果** | 本 README → [`DEVELOPMENT.md`](DEVELOPMENT.md) → [`docs/RUN-LOCAL.md`](docs/RUN-LOCAL.md) |
 | **搞懂它怎么搭的** | [`ARCHITECTURE.md`](ARCHITECTURE.md) → [`RFC-v1.1.md`](RFC-v1.1.md) → [`docs/RFC-DEVIATIONS.md`](docs/RFC-DEVIATIONS.md) |
-| **改代码 / 加功能** | [`DEVELOPMENT.md`](DEVELOPMENT.md) → [`schemas/README.md`](schemas/README.md)（契约先改） |
+| **改代码 / 加功能** | [`DEVELOPMENT.md`](DEVELOPMENT.md) → [`schemas/README.md`](schemas/README.md)（契约先改）→ [`CONTRIBUTING.md`](CONTRIBUTING.md)（提 PR 前读） |
 | 全部文档一句话说明 | [`docs/DOCS-INDEX.md`](docs/DOCS-INDEX.md) |
 | 实测数字与判据 | [`docs/RUN-REPORT.md`](docs/RUN-REPORT.md) |
 | 证据怎么追到某次运行 | [`docs/evidence/README.md`](docs/evidence/README.md) |

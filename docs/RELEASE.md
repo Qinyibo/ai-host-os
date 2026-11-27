@@ -23,6 +23,8 @@
 ```text
 92bfc20d547a8ff3c47b7f6ae1391010a0652ef7d297cc7b8b627041599f9811  ai-host-os-demo.img
 （8,589,934,592 字节；2026-11-27 01:53 构建，PROVISION_VER=14；md5 d6987dae95b480cfa9a88c94245525a3）
+（2026-11-27 09:32 用同一份仓库内容重建：f78ddb9d0acf3e8a…3234
+  —— `image-parity.sh` 逐文件 9 项 sha256 全 OK，差异只在构建时间戳；六幕证据仍来自 92bfc20d 那一版）
 （上一版 445b5589467b323ed726101c8d1af852829d93670b38429b5c03b506adf7c2f2 只做了备份，
   /srv/ai-host-os/images/ai-host-os-demo-20261127-pre.img —— 那一版开机看到的是旧界面）
 ```

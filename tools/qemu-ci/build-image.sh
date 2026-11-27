@@ -8,7 +8,10 @@
 #   3)  podman export 出 rootfs，写入 GPT 磁盘：p1=ESP(FAT32) + p2=root(ext4)
 #   4)  装 systemd-boot + loader entry，产物 $DISK_IMG
 #
-# 用法: bash build-image.sh [--force-base]
+# 用法: bash build-image.sh [--demo|demo] [--hot|hot] [--ci|ci] [--force-base]
+#   --demo / demo              构建带真桌面的 demo 镜像（默认 demo 槽位）
+#   --hot  / hot               构建热注入用的 hot 镜像（隐含 demo）
+#   --ci   / ci                构建无头 CI 镜像
 #   FORCE_BASE 或 --force-base  强制重建成品 rootfs（改了内核/配置后用）
 #   FIRMWARE=1                  额外装 linux-firmware（真机镜像用；CI 不装，省 475MB）
 set -euo pipefail
@@ -20,8 +23,14 @@ HOT="${HOT:-0}"
 for arg in "$@"; do
   case "$arg" in
     --force-base) FORCE_BASE=1 ;;
-    --demo) DEMO=1 ;;
-    --hot) HOT=1; DEMO=1 ;;
+    --demo|demo) DEMO=1 ;;
+    --hot|hot) HOT=1; DEMO=1 ;;
+    --ci|ci) DEMO=0; HOT=0 ;;
+    *)
+      # 不认识的参数直接报错退出：以前会静默忽略，`build-image.sh demo` 会悄悄建出 CI 镜像
+      echo "build-image.sh: 不认识的参数 '$arg'（可用：--demo|demo / --hot|hot / --ci|ci / --force-base）" >&2
+      exit 2
+      ;;
   esac
 done
 

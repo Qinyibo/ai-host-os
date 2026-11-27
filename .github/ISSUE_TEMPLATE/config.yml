@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: 先查文档索引（大部分问题这里就有答案）
+    url: https://github.com/Qinyibo/ai-host-os/blob/main/docs/DOCS-INDEX.md
+    about: 按「想跑 / 想改 / 想知道为什么」分类，含常见失败与判据口径
+  - name: 跑不起来？先看这四条
+    url: https://github.com/Qinyibo/ai-host-os/blob/main/DEVELOPMENT.md#6-常见失败
+    about: KVM、发行版、端口、镜像 —— 四种最常见的原因与处理

@@ -9,6 +9,7 @@
 | --- | --- | --- |
 | [`../README.md`](../README.md) | 项目定位、三张图、核心特性、三步快速开始 | **第一次打开仓库就读** |
 | [`../DEVELOPMENT.md`](../DEVELOPMENT.md) | 构建环境、`build-image.sh` 与 `hot.sh` 的分工、改一行代码怎么验证、常见失败 | 你要在本机跑或改代码 |
+| [`../CONTRIBUTING.md`](../CONTRIBUTING.md) | 贡献流程：契约先行、证据三件套、提交信息格式、硬性禁止 | 准备提 PR / issue 之前 |
 | [`RUN-LOCAL.md`](RUN-LOCAL.md) | 亲手跑 demo：`运行系统.cmd` / `run-local.sh` 的几种模式、进去以后能做什么 | 想开个窗口自己点一点 |
 | [`../tools/qemu-ci/README.md`](../tools/qemu-ci/README.md) | 自验证闭环脚本清单：谁负责构建、谁负责六幕、谁负责热注入 | 想知道每条命令背后跑的是什么 |
 | [`specs/HARDWARE.md`](specs/HARDWARE.md) | 真机硬件要求与刷 U 盘流程（准备稿，真机未验证） | 准备上真机 |

@@ -23,7 +23,7 @@
 | 耗时 | 缓存命中 **约 3 分钟**；`PROVISION_VER` 变更要重装内核/包，**6–9 分钟** | **11 秒/轮**（实测，提交 `67e6c57`） |
 | 什么时候用 | 改了内核/包/镜像组装/首次构建；**发布前** | 改脚本/服务/UI，想快速看效果 |
 | 镜像 | `images/ai-host-os-demo.img`（demo）、`ai-host-os-ci.img`（无头 CI）、`ai-host-os-hot.img`（热注入） | 只走 `ai-host-os-hot.img` |
-| 命令 | `bash tools/qemu-ci/build-image.sh demo` | `bash tools/qemu-ci/hot.sh`（`--stop` 停 VM） |
+| 命令 | `bash tools/qemu-ci/build-image.sh --demo` | `bash tools/qemu-ci/hot.sh`（`--stop` 停 VM） |
 
 **缓存机制**：`build-image.sh` 有两级缓存——`minbase`（联网一次）与 `provisioned-v<PROVISION_VER>`
 （内核 + 包集合）。改了 `os-image/` 内容只会重建后半段；只有动内核/包才需要 `PROVISION_VER=15 ...` 加一。
@@ -93,6 +93,8 @@ bash tools/qemu-ci/run-local.sh
 | `端口 2224 被占用` | 脚本只清自己 state 目录的残留 VM；换 `DEMO_SSH_PORT=2225` 或手工收尾 |
 | 断言 FAIL | 当轮产物在 `out/demo-<时间戳>/`（不会被下一轮覆盖），先看 `demo-flow.json` 的 `fails` |
 | 双击 `运行系统.cmd` 只看到文字控制台 | 已经修过（`23686a7`）：必须用 `-vga none -device virtio-gpu-pci`，**不要改回 `virtio-vga`**——那会让 DRM 变 `card1`，kiosk 单元的 `ConditionPathExists=/dev/dri/card0` 直接跳过整个桌面 |
+| `build-image.sh demo` 建出来的是无头 CI 镜像 | 以前是静默忽略位置参数；现在 `demo` / `--demo` 都认，**不认识的参数直接报错退出**（不会再悄悄建成 CI 镜像） |
+| 双击 `运行系统.cmd` 后弹窗/中文乱码 | `.cmd` 里不要写中文（cmd 代码页会把它切坏，UTF-8/GBK 都踩过）。该文件保持纯 ASCII，中文提示由 `tools/qemu-ci/launcher-check.sh` 用 UTF-8 打印（`.cmd` 已 `chcp 65001`） |
 | 页面显示「读取失败: HTTP 401」 | 首屏 token 没注入成功；检查 `/run/ai-host/ui.token` 与 `ai-fused` 是否在跑（占位符必须是 `__AI_TOKEN_VALUE__`） |
 | 面板/文字发白 | 查 `.capsule[hidden]` 是否 `display:none !important`（历史坑，见 `ARCHITECTURE.md`） |
 | VM 起来但桌面没反应 | guest 里 `systemctl status ai-shell-kiosk`；`/dev/dri` 只有 `card1` 就是上面那条 GPU 参数问题 |
