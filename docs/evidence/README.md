@@ -93,7 +93,7 @@
 
 | 文件 | 是什么 |
 | --- | --- |
-| `l2-20261125T145227.json` (+distribution) | L2 冷启 7 次分布：p50=273MB / p95=286.7MB |
+| `l2-20261125T145227.json` (+distribution) | L2 冷启 7 次分布：p50=273MB / p95=286.7MB（**btrfs 数据卷之前**，现行口径见 `out/20261125T201213/`） |
 | `memory-distribution.json` / `memdist-after-socket.json` | 内存分布（workspaced 改 socket 激活前后） |
 | `q2-shell-memory.json` | shell 复用浏览器池 Chromium 的内存账（+27MB shell / +20MB 每空间） |
 | `d2-btrfs-snapshot.json` / `d2-retention.json` / `ab-qgroup.json` | btrfs 子卷/快照保留/qgroup A/B |

@@ -8,8 +8,8 @@
 
 | 指标 | 实测 | 出处 |
 | --- | --- | --- |
-| 开机到服务就绪 | **2.114s**（kernel 1.294s + userspace 820ms） | [`docs/RUN-REPORT.md`](docs/RUN-REPORT.md) |
-| 桌面态空闲内存 | **592MB** / 3910MB（无头空载 273MB） | `docs/evidence/apps/free-idle.txt` |
+| 开机到服务就绪 | **2.260s**（kernel 1.421s + userspace 839ms） | [`docs/RUN-REPORT.md`](docs/RUN-REPORT.md) |
+| 桌面态空闲内存 | **592MB** / 3910MB（无头空载 p50 286MB / p95 295.5MB） | `docs/evidence/apps/free-idle.txt` |
 | 一条命令跑完六幕 | **332 秒**，exit code 0 | [`docs/RUN-REPORT.md`](docs/RUN-REPORT.md) |
 | 镜像 | 8.0GB 表观 / 3.5GB 实占 | [`docs/RELEASE.md`](docs/RELEASE.md) |
 

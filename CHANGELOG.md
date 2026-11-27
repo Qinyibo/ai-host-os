@@ -105,8 +105,8 @@
 ## [v0.1.0] 2026-11-24/25 — 底座（L0 + QEMU-CI）
 
 - **QEMU-CI 闭环**：一条命令构建镜像 → 起 4GB VM → 断言 → 截图/JSON；**开机 2.070s（首版）、空载 269MB**。
-- **冷启 KPI**：`Startup finished in 1.294s (kernel) + 820ms (userspace) = 2.114s`；无头空载 **273MB**
-  （7 次分布 p50=273 / p95=286.7，判据按分布定，不拍脑袋）。
+- **冷启 KPI（底座阶段，run `20261125T145227`）**：`Startup finished in 1.294s (kernel) + 820ms (userspace) = 2.114s`；无头空载 **273MB**
+  （7 次分布 p50=273 / p95=286.7）。**btrfs 数据卷之后现行口径为 2.260s / p50 286.0 / p95 295.5**（run `20261125T201213`，见 [D17](docs/RFC-DEVIATIONS.md)）。
 - **cgroups v2 三棵 slice**（core / ui / browser）+ zram（zstd）+ journald 上限，为 4GB 机型定量。
 - **A/B 回滚**：GRUB `boot_counter` + `ai-boot-health` 标记成功；回滚演练通过（`rollback-drill.json`）。
 - **镜像缓存**：内容哈希缓存 + `hot.sh` 热注入（**11 秒/轮**），改脚本不重打镜像。
@@ -118,7 +118,7 @@
 
 | 数字 | 出处 |
 | --- | --- |
-| 2.114s 冷启 / 273MB 空载 | `docs/RUN-REPORT.md` |
+| 2.260s 冷启 / p50 286.0 / p95 295.5 空载（run `20261125T201213`；底座阶段旧值 2.114s / 273MB 见 run `20261125T145227`） | `docs/RUN-REPORT.md`、`out/20261125T201213/{metrics,distribution}.json` |
 | 592MB 桌面态空闲 / 612MB 三窗口 / 685MB 四应用 | `docs/evidence/apps/free-idle.txt`、`docs/evidence/desktop/mem-desktop.txt`、`docs/evidence/apps/ps-peak.txt` |
 | 332 秒六幕 / exit 0 | `docs/RUN-REPORT.md`（run `demo-20261127-082243`） |
 | 8 个 MCP 工具 | `docs/specs/REMOTE.md` 第 4 节 + `docs/evidence/remote/mcp-tools-list.json` |

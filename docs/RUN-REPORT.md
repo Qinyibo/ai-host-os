@@ -85,9 +85,18 @@
 
 ### 开机耗时（systemd-analyze）
 
+**现行口径（run `20261125T201213`，2026-11-25 20:48，btrfs 数据卷之后）**：
+
 ```text
-Startup finished in 1.294s (kernel) + 820ms (userspace) = 2.114s
+Startup finished in 1.421s (kernel) + 839ms (userspace) = 2.260s
 ```
+
+- 证据：`out/20261125T201213/metrics.json`（`kernel_s` 1.421 / `userspace_s` 0.839）。
+- 与 Release 正文、`CHANGELOG.md` 口径一致。
+
+> 历史行：`Startup finished in 1.294s (kernel) + 820ms (userspace) = 2.114s`
+> —— 来自 run `20261125T145227`（btrfs 数据卷**之前**，`docs/evidence/l2-20261125T145227.json`）。
+> 该值已作废，仅留作对照，不再作为现行指标。
 
 > 口径已确认：CI 阶段只统计 kernel + userspace（OVMF 不提供 firmware/loader 计时）。
 
@@ -101,16 +110,19 @@ Startup finished in 1.294s (kernel) + 820ms (userspace) = 2.114s
 | + 三项减法（resolved 关闭等） | 264, 266, 270, 272, 273 | **270.0** | **272.8** | 264 | 273 |
 | B2 索引常驻（未做按需） | 302, 315（单次） | — | — | — | — |
 | + socket 激活 + 空闲退出（5 次） | 267, 272, 275, 278, 286 | **275.0** | **284.4** | 267 | 286 |
+| **btrfs 数据卷之后（7 次，run `20261125T201213`）** | 278, 280, 286, 286, 292, 292, 297 | **286.0** | **295.5** | 278 | 297 |
 
 - **口径**：RFC §1.3 的 `≤280MB` 按**典型值（p50）**理解；p95 允许轻微越线。
 - **原因**：用户态 PSS 仅 ~20MB（journald 8 / networkd 9 / logind 7 / udev 6 / ai-fused 2），
   其余是内核 ~110MB 不可回收；RFC §1.2 明确不自研内核，所以不做内核裁剪。
-- **门槛（2026-11-25 决议）**：**p50 ≤ 275、p95 ≤ 290**，采样 7 次
+- **现行门槛（D17，2026-11-25 决议）**：**p50 ≤ 295、p95 ≤ 305**，采样 7 次
   （`ci.sh --with-distribution` 直接读 `distribution.json` 断言）。
-  依据：RFC 原文典型值 ≤280MB，p50=275 仍满足原文；270 是本项目自加的收紧目标，
-  基于上一轮 264–273 的窄分布。B2 期间 `ai-workspaced` 曾让空载到 315MB（+45MB），
-  socket 激活改造后空闲常驻 0MB；剩余 5MB **不追**——5 次跨度 267–286（19MB）比这 5MB 还大，
-  **当前测量分辨率不足以判断 5MB**。详见 `docs/BLOCKERS.md` B7（已闭）。
+  依据：btrfs 数据卷把冷启空载 p50 从 275 顶到 286（+11MB），RFC 原文典型值 280 因此守不住，
+  按 [`RFC-DEVIATIONS.md`](RFC-DEVIATIONS.md) D17 上调门槛；若将来 p50 超过 295，
+  自动降级回 ext4 数据卷 + tar 快照后端（降级路径已在 D17 写死）。
+  本轮实测 286.0 / 295.5，在门槛内；B2 期间 `ai-workspaced` 曾让空载到 315MB（+45MB），
+  socket 激活改造后空闲常驻 0MB。详见 `docs/BLOCKERS.md` B7（已闭）。
+- 历史门槛：~~p50 ≤ 275、p95 ≤ 290~~（2026-11-25 早先决议，btrfs 之前），已被 D17 取代。
 - 以后每次改动都跑这条曲线对比，禁止用单次采样下结论。
 
 ## 内存（free -m，稳态，单次示例）
@@ -188,8 +200,8 @@ journal_err_lines=0    failed units: 无
 
 | KPI | 目标 | 实测 | 结论 | 说明 |
 | --- | --- | --- | --- | --- |
-| 冷启动到服务就绪 | ≤ 5s (SSD) | 2.114s（kernel+userspace） | PASS* | QEMU/KVM + virtio，非真机 SSD |
-| 无头空载内存（free -m used） | ≤ 280MB | 273MB | PASS* | 贴线；dsh 常驻后会超，见下 |
+| 冷启动到服务就绪 | ≤ 5s (SSD) | 2.260s（kernel 1.421 + userspace 0.839，run `20261125T201213`） | PASS* | QEMU/KVM + virtio，非真机 SSD |
+| 无头空载内存（free -m used） | ≤ 280MB（D17 上调：p50 ≤ 295 / p95 ≤ 305） | 286.0MB（p50，7 次，run `20261125T201213`） | PASS* | 按 D17 门槛；btrfs 数据卷后 +11MB，见 [`RFC-DEVIATIONS.md`](RFC-DEVIATIONS.md) D17 |
 | 交互态内存 | ≤ 420MB | 未测 | N/A | 合成器 Phase 3 |
 | 单 Chromium 底座 | 180–240MB | 未测 | N/A | Phase 2 |
 | 并发空间 2–4 活跃 + 10–15 冻结 | 不 OOM | 未测 | N/A | Phase 2 |

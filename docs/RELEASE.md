@@ -77,7 +77,7 @@ ai-fused               40f9ecef62b5f4fe21627884e5d88e5b92175558253f2e323684b289e
 - 对外接入：`/api/v1/{state,exec,screenshot,logs,apps,tasks,tokens,pair}` + MCP Streamable HTTP `/mcp`（8 个工具），
   配对码换长期 token、多客户端、可撤销；屏幕上直接给一行可复制的 MCP 地址 + 二维码。
 - 底座：8GB 根盘、nftables 默认 drop（只放行 LAN 的 22/8080）、lavapipe 软件 Vulkan、zram。
-- 实测：空闲 `used 592MB`、四应用同开 `used 693MB`、冷启动 `2.227s`、镜像 3.5GB 实占。
+- 实测：空闲 `used 592MB`、四应用同开 `used 693MB`、冷启动 `2.260s`（run `20261125T201213`）、镜像 3.5GB 实占。
 - 已知限制：QEMU 里没有绝对定位指针（真机正常）；办公套件按需下载；中文输入已打通但候选面板还没上屏、面板输入框有焦点 bug（两小项，见 `docs/OPEN-QUESTIONS.md` Q3b）。
 
 许可证：Apache-2.0（L0 内核与驱动沿用上游 GPLv2）。第三方组件与字体许可见 `docs/THIRD-PARTY.md`、`docs/LICENSES.md`。
