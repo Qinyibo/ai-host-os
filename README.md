@@ -13,15 +13,17 @@
 | 一条命令跑完六幕 | **332 秒**，exit code 0 | [`docs/RUN-REPORT.md`](docs/RUN-REPORT.md) |
 | 镜像 | 8.0GB 表观 / 3.5GB 实占 | [`docs/RELEASE.md`](docs/RELEASE.md) |
 
-## 三张图
+## 四张图
 
-| 真桌面（壁纸 + 4 个真图标 + AI 胶囊） | 一件事跑完（结果文件已落盘、正文可读） |
+| 真桌面（壁纸 + 4 个真图标 + AI 胶囊） | 人接管（AI 停在需要确认的页面） |
 | --- | --- |
-| ![真桌面](docs/evidence/demo-flow/01-desktop.png) | ![结果页](docs/evidence/demo-flow/06-done.png) |
+| ![真桌面](docs/evidence/demo-flow/01-desktop.png) | ![接管卡](docs/evidence/demo-flow/04-manual-card.png) |
 
-| 远程 MCP（从 Windows 侧独立客户端连上来，命令回显 + 桌面截图） |
-| --- |
-| ![远程控制台](docs/evidence/remote/console.png) |
+| 一件事跑完（结果文件已落盘、正文可读） | 远程 MCP（Windows 侧独立客户端连上来） |
+| --- | --- |
+| ![结果页](docs/evidence/demo-flow/06-done.png) | ![远程控制台](docs/evidence/remote/console.png) |
+
+中文输入的样子在 [`docs/evidence/demo-flow/02c-ime-candidates.png`](docs/evidence/demo-flow/02c-ime-candidates.png)（打 `hao` 出 9 个候选），这里不重复放图。
 
 ## 核心特性
 
