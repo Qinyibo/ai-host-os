@@ -1,0 +1,126 @@
+# CHANGELOG
+
+按阶段分组，从 149 个提交提炼。每条只写**结果和数字**，过程和踩坑在
+[`ARCHITECTURE.md`](ARCHITECTURE.md)「踩过的坑」与 [`docs/OPEN-QUESTIONS.md`](docs/OPEN-QUESTIONS.md)。
+
+版本口径：`v0.1.0 = Phase 2 可运行里程碑`（真桌面 + 六幕闭环 + 系统级中文 + 远程 MCP）。
+
+---
+
+## [v0.1.0] 2026-11-27 — 交付收尾
+
+- **六幕证据换成镜像原样产物**：`demo-flow.sh` 先比对镜像与仓库 sha256，一致就**跳过热注入**；
+  证据拍的就是 `.img` 本身。run `demo-20261127-082243`，**332 秒 / exit 0**，六张 sha16 全部登记。
+- **新增 `image-parity.sh`**：离线只读挂载镜像，9 项 sha256 逐文件比对（UI / 桌面脚本 / 两个 Rust 二进制），
+  发布前任何 DIFF 都不许交。
+- **修掉「双击用不了」的阻塞 bug**：`run-local.sh` 的 `-device virtio-vga` 让 guest 的 DRM 变成 `card1`，
+  而 kiosk 单元要求 `card0` → 桌面单元被跳过。改成 `-vga none -device virtio-gpu-pci` 后，
+  双击 `运行系统.cmd` 直接进真桌面（四张现场图 `docs/evidence/local-demo/`，distinct 1470/4077/4346/4825）。
+- **文档补齐**：`ARCHITECTURE.md`（进程模型/数据流/权限边界）、`DEVELOPMENT.md`、`CHANGELOG.md`、
+  `docs/DOCS-INDEX.md`、`docs/evidence/README.md`；README 重写（三张图 + 5 条带数字的特性 + 三步）。
+- 搜素框/AI 框关掉 `spellcheck`（成品图不再有红色波浪线）。
+
+## [v0.1.0] 2026-11-27 — 镜像 v14：把热注入的东西全部烘进 `.img`
+
+- **UI / `ai-desktop` / 面板 / 胶囊 / 图标 / 开始菜单 / 拼音层全部进镜像**（`PROVISION_VER` 13→14）：
+  开机 4 个真图标、单列、没有「未安装」。
+- **`/work` 能用**：真因不是目录不存在，而是 FUSE 没开 `allow_other`（root 挂载、桌面以 `ai-shell` 运行 → EACCES）。
+  三处修：`MountOption::AllowOther` + `/etc/fuse.conf` + `tmpfiles.d`，并在空池里放 `说明.txt`。
+- **指针按设备名关加速**（`VirtualPS/2 VMware VMMouse` / `QEMU Virtio Tablet`），真机鼠标保持默认手感。
+- **QMP 点击改用 `abs` 事件**：Q35 的 PS/2 鼠标被当 VMMouse 后 QEMU 切绝对模式，`rel` 事件被丢弃，
+  指针一直停在 `(100,100)`——这才是「胶囊点不开 / 双击要两次」的真因。
+- 三点复核（`usability-fixed-verify.sh`）：4 真图标 / `/work` 能进 / 点胶囊出面板 + 候选条；
+  镜像 sha256 `92bfc20d…9811`。
+
+## [v0.1.0] 2026-11-27 — 用户视角走查（找自己的毛病）
+
+- 只用 QMP 真鼠标键盘走"轻办公"路径，**首轮只走通 2 步**就卡住：镜像里是旧界面、`/work` 报 not valid。
+- 5 条问题写进 `docs/evidence/usability/findings.md`；其中 3 条当轮修掉，2 条留真机阶段（慢双击阈值、pcmanfm 同目录开双窗）。
+- 两处**自我更正**：`/work` 不是"目录不存在"（是 FUSE 权限）；"双击要两次"不是产品 bug（是验收工具用两次慢点击凑双击）。
+
+## [v0.1.0] 2026-11-26 — 交付物与发布清单
+
+- **干净状态端到端**：一条命令 268 秒跑完六幕（当时含热注入），exit 0。
+- **README 从零走查**：补版本要求表、失败怎么办表；`install-deps.sh` + `build-image.sh` 按原文能跑通。
+- **发布清单逐条实跑**：证据 sha16 逐张一致、`schemas/validate.py --selftest` **42 通过 / 0 失败**、
+  许可证抽查 mpv/mesa/fcitx5/sway/foot/artcraft 版本全对、OPPO Sans 字体 sha 与台账一致。
+- **正文实色**：交付截图发白的真因是 `.capsule` 的 `display:flex` 压掉 `[hidden]`（92% 白纱铺在面板上），
+  修法 + 「胶囊遮罩采样 0/20」断言；同时把「正文必须实色」写成硬约束。
+
+## [v0.1.0] 2026-11-26 — 远程接入（REST + MCP）
+
+- **远程控制台 v1**：浏览器零安装，socket 激活（没人连时零进程），配对码 5 分钟有效、失败 5 次锁定；
+  状态块 / 命令框 / 输出区 / 桌面截图四件齐。
+- **v2 加 MCP**：`POST /mcp` Streamable HTTP，**8 个工具**（state/exec/logs/apps_list/apps_launch/task_new/tasks_list/screenshot）。
+- **外部客户端验收**：Windows 侧独立 curl 打 `127.0.0.1:8088`，`initialize` / `tools/list` / `exec`（`rc=0`）/
+  `logs` / `screenshot`（1280×800）全通；无 token 一律 401。
+- 客户端注意事项写进规格：PowerShell 的 `--data-binary '$body'` 会丢引号 → 用 `@req.json`。
+
+## [v0.1.0] 2026-11-26 — 输入法闭环（Q3b / Q3c）
+
+- **Q3b 已解决**：实测在 Chromium 里打出「你好」。根因三步：缺 `--enable-features=WaylandTextInputV3`、
+  上下文当前输入法是 `keyboard-us` 需 `fcitx5-remote -s pinyin`、QMP 第一发按键被焦点切换吃掉。
+  作废两条旧结论（"Playwright 构建裁剪"、"sway 不转发 IM 激活"）。
+- **页面内拼音兜底**：只作用于自家搜索框与「跟 AI 说」，`hao` → 候选条 `1好 2号 …9毫` → 按 1 上屏；
+  一次点击就能打字（`pointerdown` 补 `focus()`）。
+- **Q3c 定性**：系统候选面板在 sway 下不上屏（fcitx5 确实在画，sway 1.9/wlroots 不映射
+  `zwp_input_popup_surface_v2`，原生 Wayland 的 foot 一样看不到）。三条路留拍板。
+
+## [v0.1.0] 2026-11-26 — 真桌面与六幕
+
+- **真桌面**：`ai-desktop` 作为 wlr-layer-shell 背景层画壁纸 + 图标（RSS 17.9MB），应用窗口默认浮动、
+  级联错位，三窗口同开壁纸仍占 54.9%。
+- **胶囊/面板是真窗口**：收起 420×64、展开 900×620，几何由 `ai-panel.sh` 四步固定顺序经 sway IPC 改。
+- **六幕按真桌面重排**：语义断言为主（CDP 读真实 DOM），像素只防同帧（三级阈值 50000/5000/20000）；
+  六幕含 `waiting → manual → running → done` 全链路 + `result.txt · 41 字节`。
+- 开始菜单不再被面板底边裁掉（内部滚动 + 「还有 N 个 · 滚动查看」）。
+
+## [v0.1.0] 2026-11-26 — 应用栈与镜像
+
+- 一次装齐基础应用：PCManFM / mpv / imv / foot / xarchiver / ArtCraft Launcher（12 条 `.desktop`）。
+- **lavapipe**（LLVM 软件 Vulkan）：ArtCraft 的 wgpu 必需，否则 `vkCreateInstance: Found no drivers!`。
+- **nftables 默认 drop**：放行 LAN 22/8080 + 出站 established/DNS/80/443；实测 `https443=200`、`tcp25=BLOCKED`。
+- 镜像瘦身：裁 `/usr/share/doc`、`apt lists`（111MB）、非 lavapipe 的 Vulkan ICD；预生成 `ld.so.cache`。
+- **双击入口**：`运行系统.cmd` → `run-local.sh`（无窗口/`--gtk`/`--vnc` 三种模式）。
+
+## [v0.1.0] 2026-11-25 — 浏览器池与文件子系统
+
+- **浏览器池**：共享 Chromium + CDP 多空间，`/ai/browser/{pool,new_space,spaces/<id>}`；
+  真实站点 snapshot、evict/重开、**Cookie 域名隔离零泄漏**；空间级限流 + 指纹隔离 + 挑战检测。
+- **内存账**：20 个 context 三层样本实测（`docs/spikes/browser-memory.md`），4GB 定 2–3 个重站点。
+- **`/work` 闸门**：深度/名字/配额（200MB、2000 inode）/TTL；正反例进 `files-b2.json`。
+- **`/ai/files` 三件套**：SQLite WAL 索引 + 查询 DSL + 反扫盘检测；`ai-workspaced` 改 socket 激活
+  （空载 45MB → 0），夜间增量对账。
+- **btrfs 数据卷**：`@state` / `@work` / `@artifacts` 子卷，root 保持 ext4；快照 O(1) + reflink 回滚，
+  沿保留 5 个/24h TTL；没有数据盘时**不阻塞开机**。
+
+## [v0.1.0] 2026-11-25 — 任务状态机与接管
+
+- **六态任务机**：`waiting / running / paused / manual / done / cancelled`，`/ai/tasks/new` 创建，
+  `<id>/{status,log,ctl}` 读写；`manual` 态 AI 写入一律 `manual_locked`。
+- **L1 自动放行 / L2 人工审批**：`approve` 必须由人带 token 执行，AI 自批一律拒绝；
+  `handoff_token` 只在服务端读取，不下发页面。
+- **接管链路端到端**：`takeover → manual → handback(token + tab_origin) → running`，接手后结果文件按 running 就可见。
+
+## [v0.1.0] 2026-11-24/25 — 底座（L0 + QEMU-CI）
+
+- **QEMU-CI 闭环**：一条命令构建镜像 → 起 4GB VM → 断言 → 截图/JSON；**开机 2.070s（首版）、空载 269MB**。
+- **冷启 KPI**：`Startup finished in 1.294s (kernel) + 820ms (userspace) = 2.114s`；无头空载 **273MB**
+  （7 次分布 p50=273 / p95=286.7，判据按分布定，不拍脑袋）。
+- **cgroups v2 三棵 slice**（core / ui / browser）+ zram（zstd）+ journald 上限，为 4GB 机型定量。
+- **A/B 回滚**：GRUB `boot_counter` + `ai-boot-health` 标记成功；回滚演练通过（`rollback-drill.json`）。
+- **镜像缓存**：内容哈希缓存 + `hot.sh` 热注入（**11 秒/轮**），改脚本不重打镜像。
+- **契约先行**：`schemas/` 30 条 `/ai` 路径 + JSON Schema + 正反例，`validate.py --selftest` 42 项。
+
+---
+
+## 数字出处
+
+| 数字 | 出处 |
+| --- | --- |
+| 2.114s 冷启 / 273MB 空载 | `docs/RUN-REPORT.md` |
+| 592MB 桌面态空闲 / 612MB 三窗口 / 685MB 四应用 | `docs/evidence/apps/free-idle.txt`、`docs/evidence/desktop/mem-desktop.txt`、`docs/evidence/apps/ps-peak.txt` |
+| 332 秒六幕 / exit 0 | `docs/RUN-REPORT.md`（run `demo-20261127-082243`） |
+| 8 个 MCP 工具 | `docs/specs/REMOTE.md` 第 4 节 + `docs/evidence/remote/mcp-tools-list.json` |
+| 11 秒/轮热注入 | 提交 `67e6c57`（`hot.sh` 实测） |
+| 42 项契约自检 | `python3 schemas/validate.py --selftest` |
