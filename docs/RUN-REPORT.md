@@ -25,7 +25,7 @@
 | 命令 | `bash tools/qemu-ci/demo-flow.sh`（一条命令：前置自检 → 起 VM → **比对镜像/仓库 → 跳过热注入** → 六幕 → 断言 → 截图 + JSON） |
 | run-id | `demo-20261127-082243` |
 | 前置状态 | **干净**：无 VM、无残留锁（`flock -n` 可拿）、端口 2224 空闲（开跑时间 08:22:43） |
-| 结果 | **exit 0**；**整轮 332 秒（5 分 32 秒）**；六幕本身 08:24:24–08:28:13 = **3 分 49 秒**；跑完自动清 VM、2224 释放 |
+| 结果 | **exit 0**；**整轮 333 秒（5 分 33 秒）**；六幕本身 08:23:56–08:27:42 = **3 分 46 秒**；跑完自动清 VM、2224 释放 |
 | 证据目录 | `out/demo-20261127-082243/`；六张图与 JSON 同时发布到 `docs/evidence/demo-flow/` 与 `docs/evidence/demo-flow.json` |
 | 加速器 / 内存 | `kvm` / 4096 MB / 2 vCPU（`mem_used_mb_at_end=638`） |
 | 镜像 | 8.0GB 表观 / **3.5GB 实占**（`/srv/ai-host-os/images/ai-host-os-demo.img`） |
@@ -34,12 +34,12 @@
 
 | 幕 | 语义断言（CDP 读真实 DOM / sway 树） | 挂钟 |
 | --- | --- | --- |
-| 01 桌面 | 面板 `rect=420×64 @ (848,728)`、`floating=true`、`fullscreen=0`；**桌面图标 4/4**；`distinct=1545`、主色 6.1%（<95%）—— 是桌面，不是待机看板 | 08:24:24 |
-| 02 面板展开 | `rect=900×620 @ (190,90)`；桌面图标仍 **4/4**；开始菜单 15 磁贴 + AI 输入框；菜单溢出提示「还有 10 个 · 滚动查看 ↓」；拼音候选条 `1好2号…9毫`（输入框已关 spellcheck） | 08:24:50 |
-| 03 建任务 | `waiting` + `DEMO_ORDER` + 「等你确认」 | 08:26:43 |
-| 04 人接管 | `manual` + 「你在操作」+ 「交还 AI 继续」 | 08:27:12 |
-| 05 交还 | `running` + 结果区已显示 `result.txt · 41 字节`，空态 `hidden=true / display=none / 文案长度=0` | 08:27:41 |
-| 06 完成 | `done` + `result.txt · 41 字节` + 正文 `order submitted after human verification` | 08:28:13 |
+| 01 桌面 | 面板 `rect=420×64 @ (848,728)`、`floating=true`、`fullscreen=0`；**桌面图标 4/4**；`distinct=1545`、主色 6.1%（<95%）—— 是桌面，不是待机看板 | 08:23:56 |
+| 02 面板展开 | `rect=900×620 @ (190,90)`；桌面图标仍 **4/4**；开始菜单 15 磁贴 + AI 输入框；菜单溢出提示「还有 10 个 · 滚动查看 ↓」；拼音候选条 `1好2号…9毫`（输入框已关 spellcheck） | 08:24:25 |
+| 03 建任务 | `waiting` + `DEMO_ORDER` + 「等你确认」 | 08:26:03 |
+| 04 人接管 | `manual` + 「你在操作」+ 「交还 AI 继续」 | 08:26:44 |
+| 05 交还 | `running` + 结果区已显示 `result.txt · 41 字节`，空态 `hidden=true / display=none / 文案长度=0` | 08:27:13 |
+| 06 完成 | `done` + `result.txt · 41 字节` + 正文 `order submitted after human verification` | 08:27:42 |
 
 相邻幕像素闸门（`pixel-stats.py`，三级阈值：整屏 >50000 / 容器内 >5000 / 其他 >20000）：
 

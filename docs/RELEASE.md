@@ -15,7 +15,7 @@
 | 六幕证据 | `docs/evidence/demo-flow/*.png` + `demo-flow.json` | 6 张，共 ~410KB | 每张 sha16 见 `docs/RUN-REPORT.md` |
 | 许可证台账 | `docs/LICENSES.md` + `docs/licenses/`（14 份原文） | — | 逐条可复核 |
 | 第三方声明 | `docs/THIRD-PARTY.md` | — | OPPO Sans / ArtCraft 必须显著声明 |
-| 一键 demo | `tools/qemu-ci/demo-flow.sh` | — | 自带前置自检，缺什么报什么；干净状态实测 **4 分 28 秒 / exit 0** |
+| 一键 demo | `tools/qemu-ci/demo-flow.sh` | — | 自带前置自检，缺什么报什么；干净状态实测 **333 秒 / exit 0**（镜像原样，跳过热注入） |
 | 远程 MCP 验收 | `docs/specs/REMOTE.md` + `docs/evidence/remote/mcp-screenshot-external.png` | — | **外部客户端实测**（Windows 侧独立 curl），截屏 sha16 `3b09a8d31dafa7bb` |
 
 镜像 sha256：
@@ -53,7 +53,7 @@ ai-fused               40f9ecef62b5f4fe21627884e5d88e5b92175558253f2e323684b289e
 
 ## 3. 验收清单（发包前逐条勾；`[x]` 的行为 2026-11-26 22:55 实测）
 
-- [x] `bash tools/qemu-ci/demo-flow.sh` → **exit 0**，日志里六幕语义断言全过 —— **镜像原样跑（跳过热注入：镜像与仓库 sha256 一致）**，干净状态 **332 秒**，run `demo-20261127-082243`
+- [x] `bash tools/qemu-ci/demo-flow.sh` → **exit 0**，日志里六幕语义断言全过 —— **镜像原样跑（跳过热注入：镜像与仓库 sha256 一致）**，干净状态 **333 秒**，run `demo-20261127-082243`
 - [x] `docs/evidence/demo-flow/` 六张图与 `out/demo-20261127-082243/` 的 sha16 一致（**镜像真实产物**，不是热注入的）—— 六张逐一比对全 `OK`（`57a54ad9f8a7c320` / `7d148a3927791ebd` / `9c1ef0ae5c29cea8` / `ba7bdc33235f088a` / `cf6b1228e2c42a99` / `f8dbd3cb14bfed8a`）
 - [x] `docs/evidence/demo-flow.json` 里 `non_app_windows=0`、`app_windows=3`、`no_sandbox_flags=0`
 - [x] `python3 schemas/validate.py --selftest` 通过 —— **42 通过 / 0 失败**
