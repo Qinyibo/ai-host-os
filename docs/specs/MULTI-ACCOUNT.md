@@ -347,6 +347,12 @@ T1/T2 只在"进程拓扑"上不同，**对 AI 暴露的契约不变**（`/ai/br
 A1 与 A3 都要 profile 表，A2 独立；**H2 已跑通**（per-context 出口可用且 fail-closed），
 所以「4GB 只能单店」不再由出口逼出来——4GB 的容量上限只由内存决定（见 §4.4）。
 
+**落地状态（2026-11-27）**：A1（localStorage 导出/回灌）与 A3（§2.3 三条要点）已落进
+`services/browser-pool/ai-browserd.mjs`，**默认关**，`AI_BROWSER_FINGERPRINT_STRICT=1` 才开
+（不动已发布行为）。验证：flag 开六项断言全过、flag 关六幕无回归
+（[`a1a3-implementation.json`](../evidence/a1a3-implementation.json)）。
+`profiles/<id>` 目录模型（A0）与出口路由（A2）**仍未动**。
+
 ---
 
 ## 9. 待拍板

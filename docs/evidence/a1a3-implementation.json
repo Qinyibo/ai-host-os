@@ -1,0 +1,163 @@
+{
+  "title": "A1+A3 最小落地：localStorage 持久化 + 指纹严格模式（flag 默认关）",
+  "at": "2026-11-27T10:40:28+08:00",
+  "flag": {
+    "name": "AI_BROWSER_FINGERPRINT_STRICT",
+    "default": "off（未设置 = 已发布行为）",
+    "turns_on": [
+      "A3-① 指纹在导航之前应用",
+      "A3-② setDeviceMetricsOverride 带 screenWidth/Height",
+      "A3-③ 时区表去掉 tzdata 别名",
+      "A1 驱逐时导出 localStorage、恢复时回灌"
+    ]
+  },
+  "code_changes": [
+    {
+      "file": "services/browser-pool/ai-browserd.mjs",
+      "what": "STRICT_FP 开关 + TZ_POOL（strict 用 Asia/Shanghai / Asia/Tokyo / Europe/Berlin）"
+    },
+    {
+      "file": "services/browser-pool/ai-browserd.mjs",
+      "what": "applyFingerprint: strict 下带 screenWidth/screenHeight"
+    },
+    {
+      "file": "services/browser-pool/ai-browserd.mjs",
+      "what": "handleNewSpace: strict 下先 attach+applyFingerprint 再 Page.navigate；记录 origins"
+    },
+    {
+      "file": "services/browser-pool/ai-browserd.mjs",
+      "what": "exportLocalStorage: 三条驱逐路径（ctl evict / LRU / 水位阀）都在 dispose 前导出到 spaces/<sid>.localstorage.json"
+    },
+    {
+      "file": "services/browser-pool/ai-browserd.mjs",
+      "what": "restore: strict 下重建 context 后重新应用指纹 → 导航回原 URL → DOMStorage 回灌 → reload"
+    },
+    {
+      "file": "tools/qemu-ci/a1a3-verify.sh",
+      "what": "flag 开端到端验证（new_space → 写 localStorage → evict → restore → 页面内采集）"
+    },
+    {
+      "file": "tools/qemu-ci/guest/h1h3/a1a3-e2e.mjs",
+      "what": "断言脚本（走真实 /ai/browser 路径，CDP 只用来读页面内值）"
+    }
+  ],
+  "flag_on": {
+    "run_id": "a1a3-20261127T102542",
+    "image_sha256": "13cdb0077bd9aa92a0aca9500e2d8160f966743c2968cb55a4c7a07962aa083c",
+    "elapsed_s": 59,
+    "env_seen_in_process": true,
+    "e2e_rc": 0,
+    "assertions": {
+      "language_ok": true,
+      "screen_ok": true,
+      "timezone_ok": true,
+      "localstorage_restored": true,
+      "localstorage_exported_file": true,
+      "stable_across_rebuild": true
+    },
+    "expected": {
+      "language": "zh-Hans-CN",
+      "screen": "1366x768",
+      "timezone": "Asia/Tokyo"
+    },
+    "observed_after_restore": {
+      "ua": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/129.0.6668.70 Safari/537.36",
+      "lang": "zh-Hans-CN",
+      "languages": "zh-Hans-CN,zh;q=0.9",
+      "tz": "Asia/Tokyo",
+      "screen": "1366x768",
+      "ls": "LS-A1",
+      "origin": "http://127.0.0.1:18090"
+    },
+    "observed_before_evict": {
+      "ua": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/129.0.6668.70 Safari/537.36",
+      "lang": "zh-Hans-CN",
+      "languages": "zh-Hans-CN,zh;q=0.9",
+      "tz": "Asia/Tokyo",
+      "screen": "1366x768",
+      "ls": "LS-A1",
+      "origin": "http://127.0.0.1:18090"
+    },
+    "localstorage_file": {
+      "path": "/var/lib/ai-host/browser/spaces/sp_b725dd77.localstorage.json",
+      "exists": true,
+      "content": {
+        "space_id": "sp_b725dd77",
+        "url": "http://127.0.0.1:18090/h1?mode=read",
+        "saved_at": 1795746395,
+        "origins": {
+          "http://127.0.0.1:18090": [
+            [
+              "a1_probe",
+              "LS-A1"
+            ]
+          ]
+        }
+      }
+    },
+    "meta_after_create": {
+      "space_id": "sp_b725dd77",
+      "url": "http://127.0.0.1:18090/h1?mode=read",
+      "title": "",
+      "mode": "headless",
+      "mode_reason": "explicit",
+      "pinned": false,
+      "account_id": null,
+      "egress_id": null,
+      "fingerprint": {
+        "userAgent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/129.0.6668.70 Safari/537.36",
+        "acceptLanguage": "zh-Hans-CN,zh;q=0.9",
+        "timezoneId": "Asia/Tokyo",
+        "width": 1366,
+        "height": 768
+      },
+      "visible": false,
+      "owner_task_id": "t01",
+      "lease_id": "lease_62d0cf73",
+      "state": "warm-headless",
+      "lease_expires_at": 1795746453,
+      "created_at": 1795746393,
+      "last_active_at": 1795746393
+    },
+    "ok": true
+  },
+  "flag_off_regression": {
+    "run_id": "demo-20261127-103401",
+    "run_dir": "out/demo-20261127-103401",
+    "inject": "DEMO_FORCE_INJECT=1（镜像 parity 不含 ai-browserd.mjs，必须强制注入才测到新池子代码）",
+    "inject_log_line": "热注入当前构建（ai-fused / ui / browser-pool / units）",
+    "elapsed_s_approx": 344,
+    "exit_code": 0,
+    "non_app_windows": 0,
+    "app_windows": 3,
+    "no_sandbox_flags": 0,
+    "mem_used_mb_at_end": 647,
+    "summary_states": {
+      "cancelled": 0,
+      "done": 2,
+      "manual": 0,
+      "paused": 0,
+      "running": 0,
+      "waiting": 0
+    },
+    "screenshots": [
+      "01-desktop.png",
+      "02-panel.png",
+      "02b-one-click-typing.png",
+      "02c-ime-candidates.png",
+      "02d-ime-committed.png",
+      "03-scope-text.png",
+      "03-task-window.png",
+      "04-manual-card.png",
+      "05-handback-running.png",
+      "06-done.png",
+      "06-result-text.png"
+    ],
+    "note": "六幕逐条 PASS（01 桌面 / 02 面板 / 03 任务窗 / 04 接管卡 / 05 交还 / 06 结果页），相邻幕 changed_px 全过；flag 关 = 默认行为不变"
+  },
+  "found_this_round": [
+    "restore 后没有重新应用指纹：strict 下恢复流程新建了 context/target，页面回到默认 en-US@posix / UTC / 800x600 —— 这是本轮 e2e 抓到的「CDP 参数在创建时生效、在重建时丢失」，已在 restore 里补 applyFingerprint 后复测通过。",
+    "镜像 parity 不比对 ai-browserd.mjs，demo-flow 默认会「镜像=仓库，跳过热注入」→ 池子代码改动其实没进 VM。本轮改用 DEMO_FORCE_INJECT=1 才真正测到新代码（这条要记进 DEVELOPMENT 的坑）。"
+  ],
+  "verdict": "A1+A3 落地通过：flag 关六幕无回归（rc=0，non_app=0 / app=3 / no_sandbox=0）；flag 开六项断言全过（language / screen / timezone / localStorage 回灌 / 导出文件 / 重建后一致）。默认关，已发布行为不变。"
+}

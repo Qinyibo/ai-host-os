@@ -104,6 +104,7 @@
 | [`h2-context-proxy.json`](h2-context-proxy.json) | **H2**：per-context 出口代理（`Target.createBrowserContext{proxyServer}`）可用且 fail-closed；run `h2-20261127T100252`，Chromium 131.0.6778.33，原始件在 `out/h2-20261127T100252/` |
 | [`h1-login-state.json`](h1-login-state.json) | **H1**：登录态四层在「驱逐→重建」后的存活（cookie 能保 / localStorage 可补 / sessionStorage+IDB+SW 丢）；run `h1h3-20261127T101458`，原始件在 `out/h1h3-20261127T101458/h1-raw.json` |
 | [`h3-fingerprint.json`](h3-fingerprint.json) | **H3**：指纹按 `profile_id` 派生后页面内 9 项稳定 + 三条实现要点（导航前应用 / screenWidth / 时区别名）；同一 run `h1h3-20261127T101458`，原始件 `out/h1h3-20261127T101458/h3-raw.json` |
+| [`a1a3-implementation.json`](a1a3-implementation.json) | **A1+A3 落地**（flag 默认关）：flag 开六项断言（language/screen/timezone/localStorage/导出文件/重建一致）+ flag 关六幕回归（rc=0、non_app=0/app=3/no_sandbox=0）；含本轮抓到的 restore 丢指纹 |
 | `schema-check.txt` | 契约自检输出（`validate.py --selftest`） |
 
 ## 怎么新增一条证据

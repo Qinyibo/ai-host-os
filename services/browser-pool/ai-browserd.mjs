@@ -67,6 +67,11 @@ function audit(action, detail = {}) {
 const spaces = new Map();
 // new_space 幂等表：request_id -> 首次返回的 reply（上限 MEMO_MAX，超出淘汰最旧）
 const REQUEST_MEMO = new Map();
+// A1+A3 严格模式（默认关，不动已发布行为）：
+//   A3-① 指纹在导航之前应用；A3-② setDeviceMetricsOverride 必带 screenWidth/Height；
+//   A3-③ 时区表去掉 tzdata 别名；A1 驱逐时把 localStorage 导出到磁盘、恢复时回灌。
+// 依据：docs/evidence/{h1-login-state,h3-fingerprint}.json + docs/specs/MULTI-ACCOUNT.md §2.1/§2.3
+const STRICT_FP = process.env.AI_BROWSER_FINGERPRINT_STRICT === "1";
 // 池容量与同域限流（D 阶段：LRU 自动驱逐 + 同域并发 ≤N）
 const MAX_SPACES = Number(process.env.BROWSER_MAX_SPACES || 12);
 const DOMAIN_MAX = Number(process.env.BROWSER_DOMAIN_MAX || 3);
@@ -134,11 +139,17 @@ async function paceSpace(s) {
 
 // 指纹隔离：每空间独立的 UA/语言/时区/屏幕尺寸（确定性，由 space_id 派生）。
 // 不碰 canvas/WebGL——只做基础画像，12 个账号共用一份画像等于自己举报自己。
+// A3-③（strict）：时区表不再用 tzdata 别名（Asia/Harbin、Asia/Chongqing 会被 ICU 规范化成
+// Asia/Shanghai，等于三个空间共用两个时区且无法验证），换成可直接验证的独立时区。
+const TZ_POOL = STRICT_FP
+  ? ["Asia/Shanghai", "Asia/Tokyo", "Europe/Berlin"]
+  : ["Asia/Shanghai", "Asia/Chongqing", "Asia/Harbin"];
+
 function fingerprintFor(space_id) {
   const h = crypto.createHash("sha256").update(space_id).digest();
   const uaVersions = ["131.0.6778.33", "130.0.6723.58", "129.0.6668.70"];
   const langs = ["zh-CN,zh;q=0.9", "zh-CN,zh;q=0.8,en;q=0.6", "zh-Hans-CN,zh;q=0.9"];
-  const tzs = ["Asia/Shanghai", "Asia/Chongqing", "Asia/Harbin"];
+  const tzs = TZ_POOL;
   const sizes = [[1366, 768], [1440, 900], [1536, 864], [1920, 1080], [1600, 900]];
   const pick = (arr, i) => arr[h[i] % arr.length];
   const ver = pick(uaVersions, 0);
@@ -156,10 +167,14 @@ async function applyFingerprint(fingerprint, sessionId) {
     userAgent: fingerprint.userAgent, acceptLanguage: fingerprint.acceptLanguage,
   }, sessionId).catch(() => {});
   await send("Emulation.setTimezoneOverride", { timezoneId: fingerprint.timezoneId }, sessionId).catch(() => {});
-  await send("Emulation.setDeviceMetricsOverride", {
+  const metrics = {
     width: fingerprint.width, height: fingerprint.height,
     deviceScaleFactor: 1, mobile: false,
-  }, sessionId).catch(() => {});
+  };
+  // A3-②：不带 screenWidth/screenHeight 时页面 screen 仍是 800x600（只有视口变了），
+  // 这会让"UA 说 1920×1080、screen 说 800×600"变成新的矛盾信号。
+  if (STRICT_FP) { metrics.screenWidth = fingerprint.width; metrics.screenHeight = fingerprint.height; }
+  await send("Emulation.setDeviceMetricsOverride", metrics, sessionId).catch(() => {});
 }
 
 // 内存水位阀（4GB 目标）：used > 70% 就提前驱逐最久未用的非钉住空间，
@@ -185,6 +200,7 @@ async function watermarkEvict() {
   if (!cand) return null;
   const [sid, s] = cand;
   await paceSpace(s);
+  await exportLocalStorage(sid, s);   // A1：必须在 dispose 之前、页面还在时导出
   await saveStorageState(sid, s);
   if (s.browserContextId) {
     await send("Target.disposeBrowserContext", { browserContextId: s.browserContextId }).catch(() => {});
@@ -204,6 +220,7 @@ async function lruEvictIfNeeded() {
   if (!cand) return null;
   const [sid, s] = cand;
   const idle = now() - (s.last_active_at || s.created_at);
+  await exportLocalStorage(sid, s);   // A1：LRU 驱逐同样要先导出 localStorage
   await saveStorageState(sid, s);
   if (s.browserContextId) {
     await send("Target.disposeBrowserContext", { browserContextId: s.browserContextId }).catch(() => {});
@@ -506,6 +523,94 @@ async function restoreStorageState(sid, s) {
   }
 }
 
+// ---------- A1：localStorage 持久化（仅在 STRICT_FP 下启用）----------
+// 依据 H1 实测（docs/evidence/h1-login-state.json）：
+//   cookie 能保；localStorage 原生丢失，但 DOMStorage.getDOMStorageItems 导出 + 回灌可恢复；
+//   sessionStorage / IndexedDB / ServiceWorker 驱逐即丢（CDP 无 IndexedDB 域），本轮不碰。
+const LS_FILE = (sid) => path.join(SPACES, `${sid}.localstorage.json`);
+
+async function waitLoad(sessionId, tries = 60) {
+  // 先让导航真的开始，否则会读到上一页的 complete
+  await new Promise((r) => setTimeout(r, 250));
+  for (let i = 0; i < tries; i++) {
+    try {
+      const r = await send("Runtime.evaluate", { expression: "document.readyState", returnByValue: true }, sessionId);
+      if (r?.result?.value === "complete") return true;
+    } catch { /* 导航过程中 evaluate 可能失败，继续轮询 */ }
+    await new Promise((r) => setTimeout(r, 100));
+  }
+  return false;
+}
+
+async function originOf(sessionId) {
+  try {
+    const r = await send("Runtime.evaluate", { expression: "location.origin", returnByValue: true }, sessionId);
+    const v = r?.result?.value;
+    return typeof v === "string" && v !== "null" && v !== "about:blank" ? v : null;
+  } catch { return null; }
+}
+
+// 导出必须在 dispose **之前**、页面还在时做：DOMStorage 需要目标活着
+async function exportLocalStorage(sid, s) {
+  if (!STRICT_FP || !s.targetId) return 0;
+  try {
+    const { sessionId } = await send("Target.attachToTarget", { targetId: s.targetId, flatten: true });
+    await send("DOMStorage.enable", {}, sessionId).catch(() => {});
+    const origins = new Set(s.origins || []);
+    const cur = await originOf(sessionId);
+    if (cur) origins.add(cur);
+    const out = {};
+    for (const origin of origins) {
+      try {
+        const { entries } = await send("DOMStorage.getDOMStorageItems",
+          { storageId: { securityOrigin: origin, isLocalStorage: true } }, sessionId);
+        if (entries && entries.length) out[origin] = entries;
+      } catch (e) {
+        audit("space.localstorage_export_failed", { space_id: sid, origin, error: e.message });
+      }
+    }
+    const items = Object.values(out).reduce((n, e) => n + e.length, 0);
+    if (items) writeJsonAtomic(LS_FILE(sid), { space_id: sid, url: s.url ?? null, saved_at: now(), origins: out });
+    audit("space.localstorage_exported", { space_id: sid, origins: Object.keys(out), items });
+    return items;
+  } catch (e) {
+    audit("space.localstorage_export_failed", { space_id: sid, error: e.message });
+    return 0;
+  }
+}
+
+// 回灌：必须在 origin 的 storage area 已经存在之后（先导航 → setDOMStorageItem → reload 让页面读到）
+async function restoreLocalStorage(sid, s) {
+  if (!STRICT_FP || !s.sessionId) return 0;
+  const p = LS_FILE(sid);
+  if (!fs.existsSync(p)) return 0;
+  let doc;
+  try { doc = JSON.parse(fs.readFileSync(p, "utf8")); } catch { return 0; }
+  const origins = Object.keys(doc.origins || {});
+  if (!origins.length) return 0;
+  const sessionId = s.sessionId;
+  await send("DOMStorage.enable", {}, sessionId).catch(() => {});
+  let items = 0;
+  for (const origin of origins) {
+    for (const [k, v] of doc.origins[origin]) {
+      try {
+        await send("DOMStorage.setDOMStorageItem",
+          { storageId: { securityOrigin: origin, isLocalStorage: true }, key: k, value: v }, sessionId);
+        items++;
+      } catch (e) {
+        audit("space.localstorage_restore_failed", { space_id: sid, origin, key: k, error: e.message });
+      }
+    }
+  }
+  if (items) {
+    await send("Page.reload", {}, sessionId).catch(() => {});
+    await waitLoad(sessionId);
+  }
+  s.origins = [...new Set([...(s.origins || []), ...origins])];
+  audit("space.localstorage_restored", { space_id: sid, origins, items });
+  return items;
+}
+
 // ---------- 浏览器策略（BROWSER-POLICY.md）----------
 // 模式判定必须是「事前」：撞到挑战后再换有头，标签已经贴上，晚了。
 // 默认 headed（安全优先）；只有明确命中「只读、无登录、单步」才降级 headless。
@@ -632,9 +737,22 @@ async function handleNewSpace(req) {
     space_id, url, mode: decided.mode, mode_reason: decided.reason, domain: host || null,
     task_id: req.owner_task_id ?? null,
   });
+  const spaceFp = fingerprintFor(space_id);
   const { browserContextId } = await send("Target.createBrowserContext", { disposeOnDetach: false });
   const { targetId } = await send("Target.createTarget", { url: "about:blank", browserContextId });
 
+  // A3-①（strict）：指纹必须在导航之前应用。H3 实测：导航后才应用时 navigator.language 不生效
+  // （UA 会生效，所以只看 UA 会把"没生效"误判成"已生效"）。
+  let challenge = null;
+  let navSessionId = null;
+  if (STRICT_FP) {
+    try {
+      navSessionId = (await send("Target.attachToTarget", { targetId, flatten: true })).sessionId;
+      await applyFingerprint(spaceFp, navSessionId);
+    } catch (e) {
+      audit("space.fingerprint_preapply_failed", { space_id, error: e.message });
+    }
+  }
   // 登录态最小投影：profile=main-clone 时只注入白名单域名的 cookie（RFC §5.1/§10.1）
   let injected = 0;
   if (req.profile === "main-clone") {
@@ -651,12 +769,9 @@ async function handleNewSpace(req) {
     }
   }
 
-  let challenge = null;
-  let navSessionId = null;
   if (url && url !== "about:blank") {
     try {
-      const r = await send("Target.attachToTarget", { targetId, flatten: true });
-      navSessionId = r.sessionId;
+      if (!navSessionId) navSessionId = (await send("Target.attachToTarget", { targetId, flatten: true })).sessionId;
       await send("Page.navigate", { url }, navSessionId);
     } catch (e) {
       audit("space.navigate_failed", { space_id, url, error: e.message });
@@ -672,7 +787,8 @@ async function handleNewSpace(req) {
     pinned: req.pin === true,
     account_id: req.account_id ?? null,
     egress_id: req.egress_id ?? null,
-    fingerprint: fingerprintFor(space_id),
+    fingerprint: spaceFp,
+    origins: [],
     last_action_at: 0,
   });
   flush();
@@ -680,7 +796,12 @@ async function handleNewSpace(req) {
   if (url && url !== "about:blank") {
     const s2 = spaces.get(space_id);
     if (s2 && !s2.sessionId && navSessionId) s2.sessionId = navSessionId;
-    if (s2 && s2.fingerprint && navSessionId) await applyFingerprint(s2.fingerprint, navSessionId);
+    // 非 strict 保持已发布行为（导航后再应用）；strict 已在导航前应用过，不再重复
+    if (!STRICT_FP && s2 && s2.fingerprint && navSessionId) await applyFingerprint(s2.fingerprint, navSessionId);
+    if (s2 && navSessionId) {
+      const origin = await originOf(navSessionId);
+      if (origin) s2.origins = [...new Set([...(s2.origins || []), origin])];
+    }
     challenge = await detectChallenge(space_id, s2);
   }
   const reply = {
@@ -797,6 +918,7 @@ async function handleCtl(space_id, cmd) {
         return { ok: false, space_id, error: "PINNED", hint: "钉住的空间不会被 LRU 驱逐；要驱逐先 unpin 或 force" };
       }
       await paceSpace(s);
+      await exportLocalStorage(space_id, s);   // A1：dispose 之前导出
       await saveStorageState(space_id, s);
       if (s.browserContextId) {
         await send("Target.disposeBrowserContext", { browserContextId: s.browserContextId }).catch(() => {});
@@ -814,9 +936,23 @@ async function handleCtl(space_id, cmd) {
       const { targetId } = await send("Target.createTarget", { url: "about:blank", browserContextId });
       s.targetId = targetId;
       s.state = "warm-headless";
+      let lsRestored = 0;
+      if (STRICT_FP) {
+        // 恢复要能验证 localStorage，就必须先把页面开回原 URL（否则没有该 origin 的 storage area）
+        let back = s.url;
+        try { back = JSON.parse(fs.readFileSync(LS_FILE(space_id), "utf8")).url || back; } catch { /* 没有导出文件 */ }
+        // 恢复是新建了一个 context/target，指纹必须重新应用（否则页面回到 en-US@posix / UTC / 800x600）
+        s.sessionId = (await send("Target.attachToTarget", { targetId, flatten: true })).sessionId;
+        if (s.fingerprint) await applyFingerprint(s.fingerprint, s.sessionId);
+        if (back && back !== "about:blank") {
+          await send("Page.navigate", { url: back }, s.sessionId).catch(() => {});
+          await waitLoad(s.sessionId);
+        }
+        lsRestored = await restoreLocalStorage(space_id, s);
+      }
       flush();
-      audit("space.restored", { space_id, cookies: restored });
-      return { ok: true, space_id, state: "warm-headless", restored };
+      audit("space.restored", { space_id, cookies: restored, localstorage: lsRestored });
+      return { ok: true, space_id, state: "warm-headless", restored, localstorage: lsRestored };
     }
     case "close": {
       if (s.browserContextId) {
