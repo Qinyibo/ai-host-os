@@ -1,0 +1,152 @@
+{
+  "title": "H2 spike：per-context 出口代理（Target.createBrowserContext.proxyServer）与 fail-closed",
+  "run_id": "h2-20261127T100252",
+  "at": "2026-11-27T10:03:57+08:00",
+  "elapsed_s": 47,
+  "image": {
+    "path": "/srv/ai-host-os/images/ai-host-os-hot.img",
+    "sha256": "13cdb0077bd9aa92a0aca9500e2d8160f966743c2968cb55a4c7a07962aa083c"
+  },
+  "proxy_protocol": "socks5://127.0.0.1:18080",
+  "guest": {
+    "chrome_version": "Chromium 131.0.6778.33",
+    "node": "v24.22.3",
+    "cdp_browser": {
+      "Browser": "HeadlessChrome/131.0.6778.33",
+      "ProtocolVersion": "1.3",
+      "userAgent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/131.0.6778.33 Safari/537.36"
+    }
+  },
+  "per_context_proxy": {
+    "proxyServer_accepted": true,
+    "create_with_proxy": {
+      "ok": true,
+      "browserContextId": "1DCDE2600F2A5C912040E1C01718B70C"
+    },
+    "create_control": {
+      "ok": true,
+      "browserContextId": "13C276B25EBE6EBBBD55E8D639E19D00"
+    },
+    "routing_proven": true,
+    "a_proxied_ok": true,
+    "b_proxied_ok": false,
+    "a_error": null,
+    "b_error": "net::ERR_NAME_NOT_RESOLVED",
+    "proxy_log_hits": {
+      "h2-probe-a.test": 1,
+      "h2-probe-g.test": 1
+    },
+    "note": "A 用不可解析域名 h2-probe-a.test（只有代理能到本地固定内容源）；B 同源对照直连必 DNS 失败。A 命中且 B 不命中才证明 per-context 而非全局。proxy_log_hits 里没有 h2-probe-a.test 即请求从未到达代理。",
+    "fail_closed": {
+      "control_network_ok": true,
+      "proxied_context_loaded_after_proxy_death": false,
+      "silent_direct_fallback": false,
+      "evidence_control": {
+        "url": "http://example.com/",
+        "browserContextId": "13C276B25EBE6EBBBD55E8D639E19D00",
+        "errorText": null,
+        "page": {
+          "title": "Example Domain",
+          "body": "This domain is for use in documentation examples without needing permission. This is not a service; avoid relying on it ",
+          "href": "http://example.com/",
+          "ready": "loading"
+        },
+        "loaded": true,
+        "proxied_ok": false,
+        "example_ok": true
+      },
+      "evidence_proxied": {
+        "url": "http://example.com/",
+        "browserContextId": "1DCDE2600F2A5C912040E1C01718B70C",
+        "errorText": "net::ERR_PROXY_CONNECTION_FAILED",
+        "page": {
+          "title": "",
+          "body": "",
+          "href": "chrome-error://chromewebdata/",
+          "ready": "complete"
+        },
+        "loaded": false,
+        "proxied_ok": false,
+        "example_ok": false
+      },
+      "conclusion": "PASS"
+    }
+  },
+  "probe_self_check": {
+    "why": "先用进程级 --proxy-server 证明「记账代理 + 固定内容源 + 探针域名」这条链路本身通，否则 per-context 的负结果可能是探针自己坏了。",
+    "probe_chain_ok": true,
+    "step": {
+      "url": "http://h2-probe-g.test/",
+      "browserContextId": null,
+      "errorText": null,
+      "page": {
+        "title": "PROXIED-OK",
+        "body": "PROXIED-OK",
+        "href": "http://h2-probe-g.test/",
+        "ready": "complete"
+      },
+      "loaded": true,
+      "proxied_ok": true,
+      "example_ok": false
+    }
+  },
+  "process_level_proxy": {
+    "launch_arg": "--proxy-server=socks5://127.0.0.1:18080",
+    "probe_chain_ok": true,
+    "probe_step": {
+      "url": "http://h2-probe-g.test/",
+      "browserContextId": null,
+      "errorText": null,
+      "page": {
+        "title": "PROXIED-OK",
+        "body": "PROXIED-OK",
+        "href": "http://h2-probe-g.test/",
+        "ready": "complete"
+      },
+      "loaded": true,
+      "proxied_ok": true,
+      "example_ok": false
+    },
+    "fail_closed_after_proxy_death": true,
+    "silent_direct_fallback": false,
+    "evidence": {
+      "url": "http://example.com/",
+      "browserContextId": null,
+      "errorText": "net::ERR_PROXY_CONNECTION_FAILED",
+      "page": {
+        "title": "",
+        "body": "",
+        "href": "chrome-error://chromewebdata/",
+        "ready": "complete"
+      },
+      "loaded": false,
+      "proxied_ok": false,
+      "example_ok": false
+    }
+  },
+  "fallback_one_process_per_store": null,
+  "verdict": "通：per-context 出口代理可用且 fail-closed",
+  "artifacts": {
+    "dir": "out/h2-20261127T100252",
+    "files": [
+      "chrome-g.log",
+      "chrome-p.log",
+      "guest-chrome-version.txt",
+      "guest-node-version.txt",
+      "phase1.json",
+      "phase1.stderr",
+      "phase1.stdout",
+      "phase2-g.json",
+      "phase2-g.stderr",
+      "phase2-g.stdout",
+      "phase2-p.json",
+      "phase2-p.stderr",
+      "phase2-p.stdout",
+      "probe-global.json",
+      "probe-global.stderr",
+      "probe-global.stdout",
+      "proxy-killed.txt",
+      "proxy.log"
+    ]
+  }
+}

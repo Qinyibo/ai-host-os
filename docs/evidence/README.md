@@ -101,6 +101,7 @@
 | `files-b2.json` | `/work` 闸门（深度/命名/配额）正反例 |
 | `c-stage.json` | C 阶段（快照/恢复/promote）验收 |
 | `metrics.json` / `ai-system-info.json` / `ai-tasks-summary.json` | 基础指标与 `/ai/system/info` 现场 |
+| [`h2-context-proxy.json`](h2-context-proxy.json) | **H2**：per-context 出口代理（`Target.createBrowserContext{proxyServer}`）可用且 fail-closed；run `h2-20261127T100252`，Chromium 131.0.6778.33，原始件在 `out/h2-20261127T100252/` |
 | `schema-check.txt` | 契约自检输出（`validate.py --selftest`） |
 
 ## 怎么新增一条证据

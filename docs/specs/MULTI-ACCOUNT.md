@@ -74,10 +74,14 @@
 1. **出口描述**：`/var/lib/ai-host/egress/<egress_id>.json`
    `{ type: http|socks5, host, port, credential_ref, country, asn, note }`
    凭据只放 `credential_ref`（指向 secret 文件），**配置文件里不出现明文密码**。
-2. **路由**（二选一，H2 先验）：
-   - 优先：`Target.createBrowserContext{ proxyServer, proxyBypassList: [] }` —— CDP 实验参数，
-     **镜像里的 Chromium 131 是否支持待实测**，支持则共享底座不变、每空间独立出口；
-   - 回退：一出口一 Chromium 进程（`--proxy-server`），即 T2；4GB 下只能 1–2 个。
+2. **路由**（二选一，H2 已验）：
+   - 优先：`Target.createBrowserContext{ proxyServer, proxyBypassList: [] }` —— **已实测可用**（2026-11-27，
+     run `h2-20261127T100252`，Chromium 131.0.6778.33）：参数被接受且真正生效（带代理 context 命中代理、
+     同实例不带代理的 context 直连必失败），代理挂掉后该 context 报 `ERR_PROXY_CONNECTION_FAILED`
+     而对照 context 仍能打开 → **fail-closed**。证据 [`h2-context-proxy.json`](../evidence/h2-context-proxy.json)。
+     共享底座不变、每空间独立出口，**4GB 档不必退化成「一店一进程」**；
+   - 回退（仅当将来 Chromium 升级后回归时）：一出口一 Chromium 进程（`--proxy-server`），即 T2；4GB 下只能 1–2 个。
+   - 边界：本次验的是 HTTP 明文经 SOCKS5；HTTPS 走同一条 SOCKS5 CONNECT 通道（协议层相同），**未单独验 TLS 端到端**。
 3. **fail-closed 三重**（缺一条就等于没做）：
    - **网络层**：nftables 出网只放行代理地址（现有基线已是 `default drop`，只放行 LAN 22/8080）
      → 直连在物理上不通，而不是"代码里记得别直连"；
@@ -224,6 +228,9 @@
 沿用 [`HARDWARE.md`](HARDWARE.md) §1b 判据——「1 个 AI 任务 + 2 个重站点空间同时跑，不 OOM、AI 任务不失败」。
 这条比"能开十几个店"重要；内存紧张时的牺牲顺序仍是**先弃网页，绝不弃 AI**（水位阀 70% + OOM 保护已有）。
 
+**出口已不再是容量否决项**：H2 通过（per-context 代理可用）意味着不必为出口退化成一店一进程，
+4GB 的容量上限只由内存决定——即上表的「1–2 个重店 + 其余磁盘态」。
+
 ---
 
 ## 5. 复用现有池（不新造第二套浏览器管理）
@@ -265,6 +272,13 @@ T1/T2 只在"进程拓扑"上不同，**对 AI 暴露的契约不变**（`/ai/br
   ① 断言两空间出口 IP 不同；② 黑洞出口空间创建即失败 `egress_unavailable`；③ nftables 计数 + 出口侧日志证明 **0 次直连**；④ 运行中杀掉代理 → 空间被 dispose、profile `cooling`。
 - **判定**：100 次请求 **0 次直连泄漏**；失效出口 **100% 拒绝且不回落**；
   `proxyServer` 不被支持 → 直接转 T2，4GB 档容量相应下降（1–2 个进程）。
+- **实测结果（2026-11-27，run `h2-20261127T100252`，47s，hot VM + Chromium 131.0.6778.33）**：**通**。
+  ① 参数被接受；② A（带代理 context，不可解析域名）拿到 `PROXIED-OK` 且代理日志命中 1 次，
+  B（同实例对照 context）`net::ERR_NAME_NOT_RESOLVED`、代理日志 0 次 → 证明是 per-context 而非全局；
+  ③ 杀代理后：带代理 context 报 `ERR_PROXY_CONNECTION_FAILED`，对照 context 正常打开 `example.com`
+  → **fail-closed，无静默直连回落**。探针自证（进程级 `--proxy-server` 同样拿到 `PROXIED-OK`）也通过，
+  排除「探针自己坏了」。
+  证据：[`h2-context-proxy.json`](../evidence/h2-context-proxy.json)；探针脚本 `tools/qemu-ci/h2-context-proxy.sh`。
 
 ### H3：指纹稳定且自洽吗
 
@@ -291,9 +305,10 @@ T1/T2 只在"进程拓扑"上不同，**对 AI 暴露的契约不变**（`/ai/br
 | A0 | profile 表 + 目录 + 不变量（纯数据层，不改行为） | 无 | 目录/锁/审计字段就位，现有六幕不回归 |
 | A1 | 登录态：路径迁移 + localStorage 导出导入 + pin 策略 | A0 | H1 判定通过 |
 | A3 | 指纹固化到 `profile_id` | A0 | H3 判定通过 |
-| A2 | 出口：描述文件 + 路由 + fail-closed 三重 | A0、H2 先验 | H2 判定通过 |
+| A2 | 出口：描述文件 + 路由 + fail-closed 三重 | A0；**H2 已于 2026-11-27 通过** | H2 判定通过（已完成，`h2-context-proxy.json`） |
 
-A1 与 A3 都要 profile 表，A2 独立但风险最高——**H2 先跑，跑不通就直接决定 16GB 才上多店**。
+A1 与 A3 都要 profile 表，A2 独立；**H2 已跑通**（per-context 出口可用且 fail-closed），
+所以「4GB 只能单店」不再由出口逼出来——4GB 的容量上限只由内存决定（见 §4.4）。
 
 ---
 
