@@ -49,6 +49,14 @@
   遮罩命中 0/20）；相邻幕 changed_px 三级阈值全过；`/api/ctl` pause/resume/complete + 401 过；app 窗口 3 / 非 app 0 /
   无 `--no-sandbox`；结束时 `free -m used` 642MB / 3910MB。证据已更新到 `docs/evidence/demo-flow/` 与 `docs/evidence/demo-flow.json`。
 - **实测水位**：release `ai-fused` / `ai-desktop` 各 1.3MB；release `ai-fused` 空载 VmRSS **3.8MB**（WSL 真起 FUSE + 47 项 HTTP 断言全过）。
+- **前端（`os-image/ui/` 三件套，2026-12-20 打磨）**：任务卡改为完全由后端 `actions` 驱动（approve→批准并开始、takeover→我来接管、
+  handback→交还 AI 继续、pause/resume/complete/stop，失败在按钮上回显错误）；补 L2 审批卡（`需要你批准` + 允许范围 + 有效期，
+  过期不再给批准按钮）；接管卡按 `has_handoff/manual` 区分「等你接管 / 你在操作」；结果区大文件按需走 `/api/result_file`
+  预览/下载（文本 `<pre>`、图片 `<img>`、其余下载）；新增「系统」只读页（`/api/system`）；轮询 2.5s、胶囊态不拉结果区；
+  `:root` 补齐 `--accent-hover/--shadow`；其余既有回归钩子（`#tasks/#docs/#docs-empty/#sm-input/#ime-bar/#capsule/#ambient`、
+  `window.toggleStart`、一次点击聚焦、拼音候选条、`hidden` 强制 `display:none !important`）全部保留。
+  重建镜像后六幕复跑：run `demo-20261220-021138`，**281 秒 exit 0**，结束时 `free -m used` 646MB / 3910MB；
+  03 幕按钮为 `我来接管/停止`、04 幕 `交还 AI 继续/标记完成/停止`（全部来自后端 `actions`）。
 
 ---
 

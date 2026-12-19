@@ -1,7 +1,7 @@
 :root{
   --paper:#f5f3ea; --panel:#f7f5ed; --field:#eeede3; --ink:#28342c; --muted:#586256;
-  --accent:#355749; --sage:#64795e; --line:#d0cfc1; --highlight:#e4e7da; --warning:#86510d;
-  --radius:15px; --bar:51px;
+  --accent:#355749; --accent-hover:#29483b; --sage:#64795e; --line:#d0cfc1; --highlight:#e4e7da; --warning:#86510d;
+  --radius:15px; --bar:51px; --shadow:0 16px 36px #171c1839, 0 2px 8px #171c1820;
 }
 *{box-sizing:border-box}
 html,body{height:100%;margin:0}
@@ -233,3 +233,19 @@ body.layer .bar{padding:0 14px}
 body.capsule-mode .desk,body.capsule-mode .shortcuts,body.capsule-mode .bar,
 body.capsule-mode .startmenu,body.capsule-mode .deskicons,body.capsule-mode .ambient{display:none!important}
 body.capsule-mode{padding-bottom:0;overflow:hidden}
+
+/* ================= 2026-12-20 前端打磨：审批卡 / 结果预览 / 系统页 ================= */
+.panel{box-shadow:0 10px 28px rgba(40,52,44,.08)}
+.docs[hidden],.sys[hidden]{display:none !important}
+.sys-body{display:flex;flex-direction:column;gap:4px}
+.sys-body .kv{margin-top:0}
+.approval-card{border-left:3px solid var(--warning)}
+.doc-load{margin-top:8px;display:inline-block;text-decoration:none}
+.doc-img{display:block;max-width:100%;max-height:220px;margin-top:8px;border:1px solid var(--line);border-radius:8px;background:#fff}
+button.shortcut{background:var(--panel);font-family:inherit;cursor:pointer}
+button.shortcut:hover{border-color:var(--accent);color:var(--accent)}
+.act:hover{background:var(--highlight)}
+.act.primary:hover{background:var(--accent-hover)}
+.ho-btn:hover{background:var(--accent-hover)}
+/* 细滚动条：面板内容区（任务/结果/系统）不出现粗大的系统滚动条 */
+.desk{max-height:calc(100vh - var(--bar) - 8px);overflow-y:auto;scrollbar-width:thin}

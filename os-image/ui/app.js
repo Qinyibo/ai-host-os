@@ -55,8 +55,16 @@ function bindCapsule() {
 }
 window.addEventListener('resize', applyCapsule);
 
+// ---------------------------------------------------------------- 任务（后端 actions 驱动）
 const STEP_DEFS = ['批准', 'AI 执行', '等你确认', '完成'];
-// 步骤条的当前位置完全由真实状态推出：waiting 带 handoff（tab_origin）才是「等你确认」，
+const STATE_ZH = { waiting: '待处理', running: '运行中', paused: '已暂停', manual: '你在操作', done: '已完成', cancelled: '已停止' };
+const ACTION_LABEL = {
+  approve: '批准并开始', takeover: '我来接管', handback: '交还 AI 继续',
+  pause: '暂停', resume: '继续执行', complete: '标记完成', stop: '停止',
+};
+const ACTION_PRIMARY = new Set(['approve', 'takeover', 'resume', 'complete', 'handback']);
+
+// 步骤条的当前位置完全由真实状态推出：waiting 带 handoff 才是「等你确认」，
 // 不带 handoff 的 waiting 是「等你批准」。
 function stepIndex(state, hasHandoff) {
   if (state === 'done') return 3;
@@ -74,12 +82,36 @@ function stepList(state, hasHandoff) {
   }).join('') + '</div>';
 }
 
-function renderTasks(summary) {  const list = $('tasks');
+async function taskAction(taskId, op, btn) {
+  if (btn) btn.disabled = true;
+  try {
+    const r = await fetch('/api/ctl', {
+      method: 'POST',
+      headers: authHeaders({'Content-Type': 'application/json'}),
+      body: JSON.stringify({task_id: taskId, op}),
+    });
+    const j = await r.json().catch(() => ({}));
+    if (!j.ok) throw new Error(j.error || ('HTTP ' + r.status));
+    tick();
+  } catch (e) {
+    if (btn) {
+      btn.disabled = false;
+      const msg = String(e.message || e);
+      btn.title = msg;
+      btn.textContent = '失败：' + msg.slice(0, 22);
+    }
+  }
+}
+
+function renderTasks(summary) {
+  const list = $('tasks');
   const states = summary.states || {};
   const running = states.running || 0;
-  // manual 也是「等人」：状态栏和看板都要算进待接管，否则 manual 时显示「0 项运行中 · 0 待接管」
-  const waiting = (states.waiting || 0) + (states.manual || 0);
-  $('status').textContent = running + ' 项运行中' + (waiting ? ' · ' + waiting + ' 项待接管' : '');
+  // 待接管 = AI 已请求交接的 waiting + 人在操作的 manual；「待批准」不算待接管
+  const waitHandoff = typeof summary.waiting_handoff === 'number' ? summary.waiting_handoff : (states.waiting || 0);
+  const waiting = waitHandoff + (states.manual || 0);
+  const statusText = running + ' 项运行中' + (waiting ? ' · ' + waiting + ' 项待接管' : '');
+  $('status').textContent = statusText;
   $('amb-running').textContent = running;
   $('amb-waiting').textContent = '待接管 ' + waiting;
 
@@ -90,78 +122,78 @@ function renderTasks(summary) {  const list = $('tasks');
     const li = document.createElement('li');
     li.className = 'task';
     const scopes = Array.isArray(t.scopes) ? t.scopes : [];
+    const hasHandoff = !!t.has_handoff;
+    const manual = t.state === 'manual';
+    const approvalPending = t.state === 'waiting' && !hasHandoff && t.approval && t.approval.state === 'pending';
+    const approvalExpired = t.state === 'waiting' && !hasHandoff && t.approval && t.approval.state === 'expired';
+    const zh = STATE_ZH[t.state] || '';
+    const badge = document.createElement('span');
+    badge.className = 'badge ' + String(t.state || '');
+    badge.textContent = zh ? (t.state + ' · ' + zh) : String(t.state || '');
     li.innerHTML =
-      '<span class="badge ' + esc(t.state) + '">' + esc(t.state) + '</span>' +
       '<span class="label">' + esc(t.label) + '</span>' +
       '<span class="meta">' + esc(t.step || '') + ' · ' + esc(t.elapsed_sec || 0) + 's</span>' +
-      stepList(t.state, !!t.tab_origin) +
+      stepList(t.state, hasHandoff) +
       '<div class="kv"><span>允许读取</span><b>' +
         (scopes.length ? scopes.map(esc).join(' · ') : '—') + '</b></div>' +
       '<div class="kv"><span>保存位置</span><b>' + esc(t.results_dir || '—') + '</b></div>' +
       (t.prompt ? '<div class="kv"><span>任务说明</span><b>' + esc(t.prompt) + '</b></div>' : '');
-    if (t.state === 'manual' || t.state === 'waiting') {
+    li.insertBefore(badge, li.firstChild);
+
+    const skip = new Set();
+    if (manual || (t.state === 'waiting' && hasHandoff)) {
       li.classList.add('manual-locked');
-      const manual = t.state === 'manual';
       const card = document.createElement('div');
       card.className = 'handoff-card';
+      const origin = t.tab_origin || (t.handoff && t.handoff.tab_origin) || '(未知域名)';
       card.innerHTML =
         '<div class="ho-title">浏览器 · ' + (manual ? '你在操作' : '等你接管') + '</div>' +
-        '<div class="ho-origin">' + esc(t.tab_origin || '(未知域名)') + '</div>' +
-        (manual ? '' : '<div class="ho-hint">AI 停在需要人确认的页面，处理完点这里继续</div>') +
-        '<button class="ho-btn" type="button">' + (manual ? '交还 AI 继续' : '我来接管') + '</button>';
-      card.querySelector('button').addEventListener('click', async () => {
-        const btn = card.querySelector('button');
-        btn.disabled = true;
-        try {
-          const r = await fetch('/api/handback', {
-            method: 'POST', headers: authHeaders({'Content-Type': 'application/json'}),
-            body: JSON.stringify({task_id: t.id}),
-          });
-          const j = await r.json();
-          if (!j.ok) throw new Error(j.error || 'handback failed');
-          btn.textContent = '已交还（' + j.state + '）';
-          tick();
-        } catch (e) {
-          btn.disabled = false;
-          btn.textContent = '失败：' + e.message;
-        }
-      });
+        '<div class="ho-origin">' + esc(origin) + '</div>' +
+        (manual ? '' : '<div class="ho-hint">AI 停在需要人确认的页面，处理完点这里继续</div>');
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'ho-btn';
+      btn.textContent = manual ? '交还 AI 继续' : '我来接管';
+      btn.addEventListener('click', () => taskAction(t.id, manual ? 'handback' : 'takeover', btn));
+      card.appendChild(btn);
+      li.appendChild(card);
+      skip.add(manual ? 'handback' : 'takeover');
+    } else if (approvalPending || approvalExpired) {
+      li.classList.add('manual-locked');
+      const card = document.createElement('div');
+      card.className = 'handoff-card approval-card';
+      const ap = t.approval || {};
+      const apScopes = Array.isArray(ap.scopes) ? ap.scopes : scopes;
+      const until = ap.expires_at ? (' · 有效期至 ' + fmtHM(ap.expires_at)) : '';
+      card.innerHTML =
+        '<div class="ho-title">' + (approvalPending ? '需要你批准' : '审批已过期') + '</div>' +
+        '<div class="ho-origin">' +
+          (approvalPending ? '这次任务需要你确认后才会开始' + until : '已超过有效期，任务不会启动；可以停止它') +
+        '</div>' +
+        '<div class="ho-hint">允许范围：' + (apScopes.length ? apScopes.map(esc).join(' · ') : '—') + '</div>';
+      if (approvalPending) {
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'ho-btn';
+        btn.textContent = ACTION_LABEL.approve;
+        btn.addEventListener('click', () => taskAction(t.id, 'approve', btn));
+        card.appendChild(btn);
+        skip.add('approve');
+      }
       li.appendChild(card);
     }
-    // 动作按钮：按真实状态给可用动作，全部走真接口（handback / ctl），点错会有错误回显
-    const actions = [];
-    if (t.state === 'running') actions.push(['暂停', 'ctl', 'pause']);
-    if (t.state === 'paused') actions.push(['继续执行', 'ctl', 'resume']);
-    if (t.state === 'waiting' || t.state === 'manual') actions.push(['交还 AI 继续', 'handback', '']);
-    if (t.state === 'manual' || t.state === 'paused') actions.push(['完成', 'ctl', 'complete']);
-    if (t.state === 'done' || t.state === 'cancelled') actions.push(['查看结果', 'docs', '']);
-    if (actions.length) {
+
+    // 动作按钮完全由后端 actions 驱动（顺序即推荐顺序）；卡片上已有的主操作不重复渲染
+    const acts = Array.isArray(t.actions) ? t.actions.filter((a) => ACTION_LABEL[a] && !skip.has(a)) : [];
+    if (acts.length) {
       const row = document.createElement('div');
       row.className = 'action-row';
-      for (const [label, kind, op] of actions) {
+      for (const op of acts) {
         const b = document.createElement('button');
         b.type = 'button';
-        b.className = kind === 'docs' ? 'act' : 'act primary';
-        b.textContent = label;
-        b.addEventListener('click', async () => {
-          b.disabled = true;
-          try {
-            if (kind === 'docs') { await openDocs(true); b.disabled = false; return; }
-            const url = kind === 'handback' ? '/api/handback' : '/api/ctl';
-            const body = kind === 'handback' ? {task_id: t.id} : {task_id: t.id, op};
-            const r = await fetch(url, {
-              method: 'POST', headers: authHeaders({'Content-Type': 'application/json'}),
-              body: JSON.stringify(body),
-            });
-            const j = await r.json();
-            if (!j.ok) throw new Error(j.error || (kind === 'handback' ? 'handback failed' : 'ctl failed'));
-            b.textContent = label + ' ✓';
-            tick();
-          } catch (e) {
-            b.disabled = false;
-            b.textContent = '失败：' + e.message;
-          }
-        });
+        b.className = 'act' + (ACTION_PRIMARY.has(op) ? ' primary' : '');
+        b.textContent = ACTION_LABEL[op];
+        b.addEventListener('click', () => taskAction(t.id, op, b));
         row.appendChild(b);
       }
       li.appendChild(row);
@@ -183,6 +215,16 @@ function fmtClock() {
   const d = new Date();
   return String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0');
 }
+function fmtHM(ts) {
+  if (!ts) return '';
+  const d = new Date(ts * 1000);
+  if (serverTz) {
+    try {
+      return new Intl.DateTimeFormat('zh-CN', {timeZone: serverTz, hour: '2-digit', minute: '2-digit', hour12: false}).format(d);
+    } catch (e) { /* fallthrough */ }
+  }
+  return String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0');
+}
 
 // 远程控制台：屏幕上就要看到「打开什么地址 + 配对码」，用户零安装
 let pairInfo = null;
@@ -200,20 +242,22 @@ async function refreshPair() {
 
 async function tick() {
   // 失同步兜底：菜单已经被别的路径关掉、但 body 上还留着 start-on 类时清掉。
-  // （2026-11-26：这个类曾经长期留存，配合 CSS 的整页降透明度，把 03/04/06 交付截图弄成半透明。）
   if (document.body.classList.contains('start-on') && !startOpen()) {
     document.body.classList.remove('start-on');
   }
+  if (document.hidden) return;
   try {
     const s = await api('/api/tasks');
     if (s && s.tz) serverTz = s.tz;
     renderTasks(s);
   } catch (e) { $('status').textContent = '读取失败: ' + e.message; }
   $('clock').textContent = fmtClock();
-  // 项目资料跟着数据走，不等任务 done：真实使用里结果文件可能随时落地，
-  // 用户要的是「AI 到底干成了没有」随时看得见（05 幕曾经文件已 41 字节、界面还写
-  // 「这个任务还没有产出文件」，这就是本项目要解决的那个问题本身）。
-  try { await refreshDocs(); } catch (e) { /* 结果区刷新失败不阻塞时钟/状态 */ }
+  // 胶囊态 / 子页只做轻量刷新；面板态每 2.5s 对齐结果区与系统页（老机 CPU/内存带宽友好）
+  if (!capsuleMode()) {
+    // 项目资料跟着数据走，不等任务 done：结果文件可能随时落地。
+    try { await refreshDocs(); } catch (e) { /* 结果区刷新失败不阻塞时钟/状态 */ }
+    if ($('sys') && !$('sys').hidden) { try { await renderSystem(); } catch (e) {} }
+  }
   // 胶囊态也要能一眼看出在跑什么
   const capMeta = $('capsule-meta');
   if (capMeta) {
@@ -238,7 +282,11 @@ async function refreshMcp() {
       if (!line.dataset.bound) {
         line.dataset.bound = '1';
         line.addEventListener('click', () => {
-          try { navigator.clipboard.writeText(m.line); line.style.background = 'rgba(53,87,73,.12)'; setTimeout(() => { line.style.background = ''; }, 600); } catch (e) { /* 没有剪贴板权限就手动选 */ }
+          try {
+            navigator.clipboard.writeText(m.line);
+            line.style.background = 'rgba(53,87,73,.12)';
+            setTimeout(() => { line.style.background = ''; }, 600);
+          } catch (e) { /* 没有剪贴板权限就手动选 */ }
         });
       }
     }
@@ -251,16 +299,14 @@ async function refreshMcp() {
 }
 refreshMcp();
 setInterval(refreshMcp, 60000);
-// 默认是桌面（系统栏 + 任务面板）；待机看板只在「空闲 60s」或用户按 Esc 时出现，
-// 任何键鼠交互立刻回桌面。
-const FORCE_DESKTOP = new URLSearchParams(location.search).has("desktop");
+
+// 默认是桌面（系统栏 + 任务面板）；待机看板只在「空闲 3 分钟且无运行中任务」或用户按 B/Esc 时出现
+const FORCE_DESKTOP = new URLSearchParams(location.search).has('desktop');
 const IDLE_MS = 180000; // 默认桌面；空闲 3 分钟且无任务时才切待机看板（demo 首屏必须是桌面）
 let idleTimer = null;
 function showAmbient(show) {
   const amb = $('ambient');
   if (amb) amb.hidden = !show;
-  // 看板是「另一层」而不是桌面上的叠字：进看板时把任务面板/启动面板/快捷方式/系统栏一起藏掉，
-  // 但保留 body 的壁纸渐变（主色占比仍远低于 95% 硬线）。
   document.body.classList.toggle('board-on', !!show);
 }
 function armIdle() {
@@ -287,6 +333,7 @@ document.addEventListener('keydown', (e) => {
   // 单字母快捷键只在不在输入框里时生效，否则打字会把 's'/'r'/'b' 当成快捷键
   if (!typing && (e.key === 's' || e.key === 'S')) { toggleScreen(); wakeDesktop(); return; }
   if (!typing && (e.key === 'r' || e.key === 'R')) { openDocs(); wakeDesktop(); return; }
+  if (!typing && (e.key === 'g' || e.key === 'G')) { openSystem(); wakeDesktop(); return; }
   // 开始菜单：Super / F1 开合；打开时方向键选中、回车启动、Esc 收起
   if (e.key === 'Meta' || e.key === 'OS' || e.key === 'F1') {
     e.preventDefault();
@@ -327,18 +374,39 @@ document.addEventListener('pointerdown', (e) => {
 bindCapsule();
 wakeDesktop();
 tick();
-setInterval(tick, 3000);
+setInterval(tick, 2500);
 
 // ---- 项目资料：真读 /api/results（后端直接读 /var/lib/ai-host/work/<task>/results）----
-// tick 每 3 秒调 refreshDocs：结果区永远反映「磁盘上现在有什么」，而不是「上次打开时有什么」。
-// docsSeq 是「最后一次渲染才写 DOM」的序号：tick 的定时刷新和点「项目资料」可能并发，
-// 不加这个会出现「空态文案 + 文件列表同时显示」的半新半旧状态（05 幕实测遇到过）。
+// tick 定时调 refreshDocs：结果区永远反映「磁盘上现在有什么」；docsSeq 防并发写旧 DOM。
 let docsBusy = false;
 let docsSeq = 0;
+const docLoaded = new Map(); // "task/name" -> {kind:'text'|'image'|'file', text?, url?}
 async function refreshDocs() {
   if (docsBusy) return; // 上一轮还没回来就不叠加请求
   docsBusy = true;
   try { await renderDocs(); } finally { docsBusy = false; }
+}
+function appendLoaded(li, f, loaded) {
+  if (loaded.kind === 'text') {
+    const pre = document.createElement('pre');
+    pre.className = 'doc-body';
+    pre.textContent = loaded.text;
+    li.appendChild(pre);
+  } else if (loaded.kind === 'image') {
+    const img = document.createElement('img');
+    img.className = 'doc-img';
+    img.alt = f.name;
+    img.src = loaded.url;
+    li.appendChild(img);
+  }
+  if (loaded.kind === 'image' || loaded.kind === 'file') {
+    const a = document.createElement('a');
+    a.className = 'act doc-load';
+    a.href = loaded.url;
+    a.download = f.name;
+    a.textContent = '下载 ' + f.name;
+    li.appendChild(a);
+  }
 }
 async function renderDocs() {
   const my = ++docsSeq;
@@ -350,8 +418,6 @@ async function renderDocs() {
   ul.innerHTML = '';
   const files = data.files || [];
   // 空态文案与文件列表**互斥**，双保险：既设 hidden，也把文案清空。
-  // 只靠 hidden 不够——05 幕实测出现过「result.txt 已显示 + 还说『这个任务还没有产出文件』」
-  // 同屏并存；用户要的是「AI 到底干成了没有」一眼看清，两句话打架就是这个项目要解决的问题本身。
   const emptyEl = $('docs-empty');
   if (files.length > 0) {
     emptyEl.hidden = true;
@@ -372,6 +438,41 @@ async function renderDocs() {
       pre.className = 'doc-body';
       pre.textContent = f.content;
       li.appendChild(pre);
+    } else if (f.size > 0) {
+      const key = (data.task_id || '') + '/' + f.name;
+      if (docLoaded.has(key)) {
+        appendLoaded(li, f, docLoaded.get(key));
+      } else {
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'act doc-load';
+        btn.textContent = '预览 / 下载 ' + f.name;
+        btn.addEventListener('click', async () => {
+          btn.disabled = true;
+          btn.textContent = '读取中…';
+          try {
+            const r = await fetch('/api/result_file?task_id=' + encodeURIComponent(data.task_id) +
+              '&name=' + encodeURIComponent(f.name), {headers: authHeaders(), cache: 'no-store'});
+            if (!r.ok) throw new Error('HTTP ' + r.status);
+            const ct = (r.headers.get('content-type') || '').toLowerCase();
+            let loaded;
+            if (ct.startsWith('text/') || ct.includes('json')) {
+              loaded = {kind: 'text', text: await r.text()};
+            } else if (ct.startsWith('image/')) {
+              loaded = {kind: 'image', url: URL.createObjectURL(await r.blob())};
+            } else {
+              loaded = {kind: 'file', url: URL.createObjectURL(await r.blob())};
+            }
+            docLoaded.set(key, loaded);
+            btn.remove();
+            appendLoaded(li, f, loaded);
+          } catch (e) {
+            btn.disabled = false;
+            btn.textContent = '失败：' + String(e.message || e).slice(0, 28);
+          }
+        });
+        li.appendChild(btn);
+      }
     }
     ul.appendChild(li);
   }
@@ -380,9 +481,62 @@ async function openDocs(show) {
   const docs = $('docs');
   const want = (show === undefined) ? docs.hidden : show;
   docs.hidden = !want;
-  if (want) await renderDocs();
+  if (want) {
+    const sys = $('sys');
+    if (sys) sys.hidden = true;
+    await renderDocs();
+  }
 }
 $('open-docs').addEventListener('click', (e) => { e.stopPropagation(); openDocs(); });
+
+// ---- 系统页：/api/system 只读快照 ----
+async function renderSystem() {
+  const box = $('sys-body');
+  if (!box) return;
+  try {
+    const s = await api('/api/system');
+    const info = s.info || {}, host = info.host || {}, cpu = info.cpu || {}, mem = info.memory || {};
+    const disk = info.disk || {}, power = s.power || {}, net = s.network || {};
+    const rows = [];
+    rows.push(['主机', (host.hostname || '—') + (host.model ? ' · ' + host.model : '')]);
+    rows.push(['内核', info.kernel || '—']);
+    rows.push(['CPU', (cpu.model || '—') + (cpu.cores ? ' · ' + cpu.cores + ' 核' : '')]);
+    rows.push(['内存', mem.used_mb != null
+      ? (mem.used_mb + ' / ' + mem.total_mb + ' MB（可用 ' + mem.available_mb + ' MB）')
+      : '—']);
+    if (disk && Object.keys(disk).length) {
+      rows.push(['磁盘', disk.total_mb != null
+        ? (disk.used_mb != null ? disk.used_mb + ' / ' + disk.total_mb + ' MB' : disk.total_mb + ' MB')
+        : JSON.stringify(disk)]);
+    }
+    if (info.thermal && info.thermal.temp_c != null) rows.push(['温度', info.thermal.temp_c + ' °C']);
+    rows.push(['电源', (power.mode || '—') + ' · 合盖 ' + (power.lid_policy || '—')]);
+    const links = Array.isArray(net.links) ? net.links : [];
+    rows.push(['网络', links.length
+      ? links.map((l) => (l.name || '') + ' · ' + (l.kind || '') + (l.up ? ' 在线' : ' 离线')).join(' / ')
+      : '—']);
+    box.innerHTML = rows.map(([k, v]) => '<div class="kv"><span>' + esc(k) + '</span><b>' + esc(v) + '</b></div>').join('');
+  } catch (e) {
+    box.textContent = '读取失败: ' + e.message;
+  }
+}
+async function openSystem(show) {
+  const el = $('sys');
+  if (!el) return;
+  const want = (show === undefined) ? el.hidden : show;
+  el.hidden = !want;
+  if (want) {
+    const docs = $('docs');
+    if (docs) docs.hidden = true;
+    await renderSystem();
+  }
+}
+$('open-sys').addEventListener('click', (e) => { e.stopPropagation(); openSystem(); });
+$('open-tasks').addEventListener('click', (e) => {
+  e.stopPropagation();
+  const docs = $('docs'); if (docs) docs.hidden = true;
+  const sys = $('sys'); if (sys) sys.hidden = true;
+});
 
 // ---- 开始菜单 / 桌面图标：数据全部来自 /api/apps（真扫 .desktop）----
 let appList = [];
@@ -399,13 +553,12 @@ async function loadApps() {
 
 const CATS = ['办公', '创作', '系统'];
 // 没装应用的分组也显示出来，摆「点击安装」占位：让用户一眼看到这个系统将来有什么
-const CAT_HINT = { 办公: '文档 / 表格 / 演示', 创作: '图像 / 音视频 / 开发', 系统: '终端 / 设置 / 工具' };
-// ArtCraft Launcher 的 .desktop id（办公组三个占位都绑到它，按需下载 WordCraft/GridCraft/DeckCraft）
 const ART_LAUNCHER_ID = 'ai.storyteller.artcraft-launcher.desktop';
 function renderStartApps() {
   const box = $('sm-apps');
   if (!box) return;
   box.innerHTML = '';
+  smItems = [];
   for (const cat of CATS) {
     const items = appList.filter((a) => a.category === cat);
     const h = document.createElement('div');
@@ -413,8 +566,7 @@ function renderStartApps() {
     h.textContent = cat;
     box.appendChild(h);
     if (!items.length) {
-      // 「办公」不预装套件（LibreOffice 约 400MB，4GB 机吃不消）：
-      // 三个占位直接绑到 ArtCraft Launcher，点了就打开 launcher，由它按需下载 WordCraft/GridCraft/DeckCraft。
+      // 「办公」不预装套件：三个占位直接绑到 ArtCraft Launcher，点了就打开 launcher，由它按需下载
       const OFFICE = [
         { name: '文档', hint: 'WordCraft' },
         { name: '表格', hint: 'GridCraft' },
@@ -464,13 +616,8 @@ function updateMenuMore() {
   const box = $('sm-apps');
   const more = $('sm-more');
   if (!box || !more) return;
-  // 等一次布局再做测量（renderStartApps/toggleStart 刚改完 DOM）；
-  // 用定时器而不是 requestAnimationFrame：菜单从 hidden 变显示时 rAF 有时还在旧布局上取高度
   setTimeout(() => {
-    // 菜单还 hidden 时所有 offsetHeight 都是 0，量不了（首次 loadApps 就发生在 hidden 状态）
     if (!box.clientHeight) return;
-    // ① 先让 CSS 决定自然高度，再把滚动区收口到「整行边界」：底边不许切在图标中间
-    //    （2026-11-26：02 幕里「系统」那一行被裁在一半，看起来像 bug）
     box.style.height = '';
     box.style.flex = '';
     const avail = box.clientHeight;
@@ -484,7 +631,6 @@ function updateMenuMore() {
       box.style.height = Math.ceil(boundary) + 'px';
       box.style.flex = '0 0 auto';
     }
-    // ② 用收口后的可视高度数「还有几个」
     const bottom = box.clientHeight;
     const tiles = Array.from(box.querySelectorAll('.sm-app'));
     const hidden = tiles.filter((t) => (t.offsetTop + t.offsetHeight - box.offsetTop) > bottom + 1).length;
@@ -502,8 +648,6 @@ $('sm-apps') && $('sm-apps').addEventListener('scroll', updateMenuMore);
 // ---- 页面内拼音兜底（Q3b）：系统输入法在这两个框里用不了，就自己给一层 ----
 // 边界：只作用于 #sm-input（搜索）和 #ai-input（跟 AI 说），不碰第三方应用。
 // 数据按需加载：第一次在这两个框里打字母时才去取 pinyin-table.js（14KB）。
-// 实测背景：Chromium 131（Playwright 构建）即使带 --enable-wayland-ime、输入框真聚焦，
-// WAYLAND_DEBUG 里也没有一次 zwp_text_input_manager_v3.get_text_input —— 系统 IME 这条路走不通。
 let pyTable = null;
 let pyLoading = null;
 let imeState = null;
@@ -600,7 +744,7 @@ function bindImeFallback() {
 }
 bindImeFallback();
 
-// 桌面 6 个图标：按名字/Exec 从同一个应用列表里挑，缺的显示「未安装」
+// 桌面 6 个图标：按名字/Exec 从同一个应用列表里挑，缺的跳过
 const DESK_SLOTS = [
   { name: '文件', keys: ['文件', 'Files', 'Nautilus', 'Thunar', 'org.gnome.Nautilus'] },
   { name: '浏览器', keys: ['浏览器', 'Chromium', 'Firefox', 'Web'] },
@@ -628,7 +772,7 @@ function renderDeskIcons() {
   box.innerHTML = '';
   for (const slot of DESK_SLOTS) {
     const app = findApp(slot.keys);
-    // 未安装的不上桌面（不在桌面上放半成品）；要装什么看开始菜单的占位分组
+    // 未安装的不上桌面；要装什么看开始菜单的占位分组
     if (!app) continue;
     const b = document.createElement('button');
     b.type = 'button';
@@ -697,8 +841,6 @@ function toggleStart(show) {
   if (want) {
     $('sm-input').focus();
     if (!appList.length) loadApps();
-    // 菜单刚显示时才有真实布局：滚动提示必须在这时候重算
-    // （首次 loadApps 发生在菜单还是 hidden 的时候，那时所有 offsetHeight 都是 0）
     updateMenuMore();
   }
 }
@@ -732,14 +874,10 @@ async function runSearch(q) {
       smItems.push({ el: b, action: r.__act, kind: 'search' });
     }
   };
-  for (const a of data.apps || []) {
-    a.__act = () => launchApp(a.id, a.name);
-  }
-  for (const f of data.files || []) {
-    f.__act = () => { $('ai-state').textContent = '文件：' + (f.path || f.name || ''); };
-  }
+  for (const a of data.apps || []) a.__act = () => launchApp(a.id, a.name);
+  for (const f of data.files || []) f.__act = () => { $('ai-state').textContent = '文件：' + (f.path || f.name || ''); };
   add('应用', data.apps || [], (a) => '<b>' + esc(a.name) + '</b><span class="sm-hint">' + esc(a.exec || '') + '</span>');
-  add('文件', data.files || [], (f) => '<b>' + esc(f.name || f.path || '') + '</b><span class="sm-hint">' + esc(f.path || '') + '</span>');
+  add('文件', data.files || [], (f) => '<b>' + esc(f.name || (f.path || '').split('/').pop() || '') + '</b><span class="sm-hint">' + esc(f.path || '') + '</span>');
   if (!smItems.length) {
     const p = document.createElement('div');
     p.className = 'sm-empty';

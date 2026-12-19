@@ -1,5 +1,5 @@
 {
-  "generated_at": 1797702463,
+  "generated_at": 1797704179,
   "screenshots": [
     "01-desktop.png",
     "02-panel.png",
@@ -29,35 +29,35 @@
       {
         "actions": [],
         "approval": {
-          "approved_at": 1797702334,
+          "approved_at": 1797704051,
           "approved_scopes": [
             "http://127.0.0.1:8899"
           ],
-          "expires_at": 1797703234,
-          "requested_at": 1797702334,
+          "expires_at": 1797704951,
+          "requested_at": 1797704051,
           "scopes": [
             "http://127.0.0.1:8899"
           ],
           "state": "approved",
           "ttl_s": 900
         },
-        "created_at": 1797702334,
-        "elapsed_sec": 128,
+        "created_at": 1797704051,
+        "elapsed_sec": 127,
         "goal": "提交一笔订单",
         "handoff": {
           "reason": "captcha",
-          "requested_at": 1797702339,
-          "returned_at": 1797702401,
+          "requested_at": 1797704056,
+          "returned_at": 1797704117,
           "tab_origin": "127.0.0.1",
-          "taken_at": 1797702372
+          "taken_at": 1797704088
         },
         "has_handoff": true,
-        "id": "tmxupjz2od1c18e",
+        "id": "tmxuqkres37590b",
         "kind": "browser",
         "label": "DEMO_ORDER",
         "level": "L2",
         "prompt": "提交一笔订单",
-        "results_dir": "/work/tmxupjz2od1c18e/results",
+        "results_dir": "/work/tmxuqkres37590b/results",
         "scopes": [
           "http://127.0.0.1:8899"
         ],
@@ -66,33 +66,33 @@
         "state": "done",
         "step": "0/0",
         "tab_origin": "127.0.0.1",
-        "updated_at": 1797702429
+        "updated_at": 1797704145
       },
       {
         "actions": [],
         "approval": {
-          "approved_at": 1797702461,
+          "approved_at": 1797704177,
           "approved_scopes": [
             "http://127.0.0.1:8899"
           ],
-          "expires_at": 1797702761,
-          "requested_at": 1797702461,
+          "expires_at": 1797704477,
+          "requested_at": 1797704177,
           "scopes": [
             "http://127.0.0.1:8899"
           ],
           "state": "approved",
           "ttl_s": 300
         },
-        "created_at": 1797702461,
+        "created_at": 1797704177,
         "elapsed_sec": 1,
         "goal": "ctl 验证任务",
         "has_handoff": false,
-        "id": "tmxupmowg7ca35c",
+        "id": "tmxuqngz1108f5f",
         "kind": "browser",
         "label": "CTL_TEST",
         "level": "L2",
         "prompt": "ctl 验证任务",
-        "results_dir": "/work/tmxupmowg7ca35c/results",
+        "results_dir": "/work/tmxuqngz1108f5f/results",
         "scopes": [
           "http://127.0.0.1:8899"
         ],
@@ -100,16 +100,16 @@
         "stage_total": 0,
         "state": "done",
         "step": "0/0",
-        "updated_at": 1797702461
+        "updated_at": 1797704177
       }
     ],
     "tz": "Asia/Shanghai",
-    "updated_at": 1797702462,
+    "updated_at": 1797704178,
     "waiting_approval": 0,
     "waiting_handoff": 0
   },
   "audit_state_changed": 0,
   "audit_challenge": 1,
-  "mem_used_mb_at_end": 642,
+  "mem_used_mb_at_end": 646,
   "mem_total_mb": 3910
 }

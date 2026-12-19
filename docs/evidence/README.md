@@ -10,18 +10,18 @@
 
 | 文件 | 是什么 | 验收 / run | 备注 |
 | --- | --- | --- | --- |
-| `demo-flow/01-desktop.png` | 开机第一屏：壁纸 + 4 个真图标 + AI 胶囊 | run `demo-20261220-014309`，274 秒 exit 0（后端 API 打磨 + 老机优化后全量回归） | sha16 `57a54ad9f8a7c320`；distinct 1545、主色 6.1% |
-| `demo-flow/02-panel.png` | 面板展开 900×620 + 开始菜单 | 同上 | sha16 `18cf8ecc8ebe2d4a` |
-| `demo-flow/02b-one-click-typing.png` | 点一下搜索框就能打字（`activeElement=sm-input`） | 同上（语义断言原始值在 `out/.../02b-one-click-focus.json`） | sha16 `a837183a8fc20a96`；修法：`pointerdown` 补 `focus()` |
-| `demo-flow/02c-ime-candidates.png` | 打 `hao` 出候选条 `1好 2号 …9毫` | 同上（`02c-candidates.json`） | 页面内候选层，不依赖系统 IME |
-| `demo-flow/02d-ime-committed.png` | 按 1 上屏「好」 | 同上（`02d-committed.json`） | |
-| `demo-flow/03-task-window.png` | 任务卡：等待确认 + 允许读取 + 保存位置 + 任务说明 | 同上 | sha16 `33ad8064bd933495` |
-| `demo-flow/03-scope-text.png` | 03 里「允许读取 / 保存位置」区域 2 倍放大 | 同上 | 用来肉眼验正文可读性 |
-| `demo-flow/04-manual-card.png` | 人接管：`manual` + 「你在操作」+「交还 AI 继续」 | 同上 | sha16 `158fab02f7ab8137` |
-| `demo-flow/05-handback-running.png` | 交还后 `running`，结果文件已显示 | 同上 | sha16 `5272138a557d8917`；`result.txt · 41 字节` |
-| `demo-flow/06-done.png` | 完成：结果页正文可读 | 同上 | sha16 `c81e954e00b85de5` |
-| `demo-flow/06-result-text.png` | 06 结果正文区域 2 倍放大 | 同上 | |
-| `demo-flow.json` | 本轮汇总：窗口数、内存、任务摘要（含新 API 的 `goal/approval/handoff/actions`）、截图清单 | 同上 | `non_app_windows=0 / app_windows=3 / no_sandbox_flags=0`；结束时 `free used 642MB / 3910MB` |
+| `demo-flow/01-desktop.png` | 开机第一屏：壁纸 + 4 个真图标 + AI 胶囊 | run `demo-20261220-021138`，281 秒 exit 0（新前端 + 后端 API 打磨 + 老机优化全量回归） | sha16 `57a54ad9f8a7c320`；distinct 1545、主色 6.1% |
+| `demo-flow/02-panel.png` | 面板展开 900×620 + 开始菜单 | 同上 | sha16 `9872ccf79dc90a24` |
+| `demo-flow/02b-one-click-typing.png` | 点一下搜索框就能打字（`activeElement=sm-input`） | 同上（语义断言原始值在 `out/.../02b-one-click-focus.json`） | sha16 `3124ef0a9c679222`；修法：`pointerdown` 补 `focus()` |
+| `demo-flow/02c-ime-candidates.png` | 打 `hao` 出候选条 `1好 2号 …9毫` | 同上（`02c-candidates.json`） | sha16 `ecfd0e38a089aec7`；页面内候选层，不依赖系统 IME |
+| `demo-flow/02d-ime-committed.png` | 按 1 上屏「好」 | 同上（`02d-committed.json`） | sha16 `361324bb967c709d` |
+| `demo-flow/03-task-window.png` | 任务卡：等你接管 + 允许读取 + 保存位置 + 任务说明（按钮由后端 `actions` 驱动） | 同上 | sha16 `3afda0abedf847e2` |
+| `demo-flow/03-scope-text.png` | 03 里「允许读取 / 保存位置」区域 2 倍放大 | 同上 | sha16 `7751f16cc6b32a9f`；用来肉眼验正文可读性 |
+| `demo-flow/04-manual-card.png` | 人接管：`manual · 你在操作` +「交还 AI 继续」+ 标记完成/停止 | 同上 | sha16 `ea40f9a16d5caf18` |
+| `demo-flow/05-handback-running.png` | 交还后 `running`，结果文件已显示 | 同上 | sha16 `2e1f60b3bceaa990`；`result.txt · 41 字节` |
+| `demo-flow/06-done.png` | 完成：结果页正文可读 | 同上 | sha16 `2e134174efae280d` |
+| `demo-flow/06-result-text.png` | 06 结果正文区域 2 倍放大 | 同上 | sha16 `4e0254363887302e` |
+| `demo-flow.json` | 本轮汇总：窗口数、内存、任务摘要（含新 API 的 `goal/approval/handoff/actions`）、截图清单 | 同上 | `non_app_windows=0 / app_windows=3 / no_sandbox_flags=0`；结束时 `free used 646MB / 3910MB` |
 
 ## 一键 demo（`local-demo/`，双击 `运行系统.cmd` 的真路径）
 

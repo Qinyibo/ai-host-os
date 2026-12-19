@@ -25,12 +25,12 @@
 
 <section class="shortcuts">
   <button class="shortcut" type="button" id="open-docs">项目资料</button>
-  <span class="shortcut">任务</span>
-  <span class="shortcut">系统</span>
+  <button class="shortcut" type="button" id="open-tasks">任务</button>
+  <button class="shortcut" type="button" id="open-sys">系统</button>
 </section>
 
 <main class="desk">
-  <section class="panel">
+  <section class="panel" id="tasks-panel">
     <h1>任务</h1>
     <ul id="tasks" class="tasks"></ul>
     <p id="empty" class="empty" hidden>还没有任务</p>
@@ -41,6 +41,11 @@
     <p class="empty" id="docs-empty" hidden>这个任务还没有产出文件</p>
     <ul class="docs-files" id="docs-files"></ul>
   </section>
+
+  <section class="panel sys" id="sys" hidden>
+    <h1>系统</h1>
+    <div id="sys-body" class="sys-body"></div>
+  </section>
 </main>
 
 <section class="deskicons" id="deskicons"></section>
@@ -50,7 +55,8 @@
   <input id="sm-input" class="sm-search" placeholder="搜索应用、文件…" autocomplete="off" spellcheck="false" autocorrect="off" autocapitalize="off">
   <div class="sm-results" id="sm-results" hidden></div>
   <div class="sm-apps" id="sm-apps"></div>
-  <div class="sm-more" id="sm-more" hidden></div>  <div class="sm-ai">
+  <div class="sm-more" id="sm-more" hidden></div>
+  <div class="sm-ai">
     <div class="sm-ai-title">跟 AI 说</div>
     <input id="ai-input" class="sm-ai-input" placeholder="例如：整理本周订单" autocomplete="off" spellcheck="false" autocorrect="off" autocapitalize="off">
     <div class="sm-ai-state" id="ai-state">最近任务：—</div>
