@@ -10,18 +10,18 @@
 
 | 文件 | 是什么 | 验收 / run | 备注 |
 | --- | --- | --- | --- |
-| `demo-flow/01-desktop.png` | 开机第一屏：壁纸 + 4 个真图标 + AI 胶囊 | run `demo-20261127-082243`，332 秒 exit 0 | sha16 `57a54ad9f8a7c320`；distinct 1545、主色 6.1% |
-| `demo-flow/02-panel.png` | 面板展开 900×620 + 开始菜单 | 同上 | sha16 `7d148a3927791ebd` |
-| `demo-flow/02b-one-click-typing.png` | 点一下搜索框就能打字（`activeElement=sm-input`） | 同上（语义断言原始值在 `out/.../02b-one-click-focus.json`） | 修法：`pointerdown` 补 `focus()` |
+| `demo-flow/01-desktop.png` | 开机第一屏：壁纸 + 4 个真图标 + AI 胶囊 | run `demo-20261220-014309`，274 秒 exit 0（后端 API 打磨 + 老机优化后全量回归） | sha16 `57a54ad9f8a7c320`；distinct 1545、主色 6.1% |
+| `demo-flow/02-panel.png` | 面板展开 900×620 + 开始菜单 | 同上 | sha16 `18cf8ecc8ebe2d4a` |
+| `demo-flow/02b-one-click-typing.png` | 点一下搜索框就能打字（`activeElement=sm-input`） | 同上（语义断言原始值在 `out/.../02b-one-click-focus.json`） | sha16 `a837183a8fc20a96`；修法：`pointerdown` 补 `focus()` |
 | `demo-flow/02c-ime-candidates.png` | 打 `hao` 出候选条 `1好 2号 …9毫` | 同上（`02c-candidates.json`） | 页面内候选层，不依赖系统 IME |
 | `demo-flow/02d-ime-committed.png` | 按 1 上屏「好」 | 同上（`02d-committed.json`） | |
-| `demo-flow/03-task-window.png` | 任务卡：等待确认 + 允许读取 + 保存位置 | 同上 | sha16 `9c1ef0ae5c29cea8` |
+| `demo-flow/03-task-window.png` | 任务卡：等待确认 + 允许读取 + 保存位置 + 任务说明 | 同上 | sha16 `33ad8064bd933495` |
 | `demo-flow/03-scope-text.png` | 03 里「允许读取 / 保存位置」区域 2 倍放大 | 同上 | 用来肉眼验正文可读性 |
-| `demo-flow/04-manual-card.png` | 人接管：`manual` + 「你在操作」+「交还 AI 继续」 | 同上 | sha16 `ba7bdc33235f088a` |
-| `demo-flow/05-handback-running.png` | 交还后 `running`，结果文件已显示 | 同上 | `result.txt · 41 字节` |
-| `demo-flow/06-done.png` | 完成：结果页正文可读 | 同上 | sha16 `f8dbd3cb14bfed8a` |
+| `demo-flow/04-manual-card.png` | 人接管：`manual` + 「你在操作」+「交还 AI 继续」 | 同上 | sha16 `158fab02f7ab8137` |
+| `demo-flow/05-handback-running.png` | 交还后 `running`，结果文件已显示 | 同上 | sha16 `5272138a557d8917`；`result.txt · 41 字节` |
+| `demo-flow/06-done.png` | 完成：结果页正文可读 | 同上 | sha16 `c81e954e00b85de5` |
 | `demo-flow/06-result-text.png` | 06 结果正文区域 2 倍放大 | 同上 | |
-| `demo-flow.json` | 本轮汇总：窗口数、内存、任务摘要、截图清单 | 同上 | `non_app_windows=0 / app_windows=3 / no_sandbox_flags=0` |
+| `demo-flow.json` | 本轮汇总：窗口数、内存、任务摘要（含新 API 的 `goal/approval/handoff/actions`）、截图清单 | 同上 | `non_app_windows=0 / app_windows=3 / no_sandbox_flags=0`；结束时 `free used 642MB / 3910MB` |
 
 ## 一键 demo（`local-demo/`，双击 `运行系统.cmd` 的真路径）
 

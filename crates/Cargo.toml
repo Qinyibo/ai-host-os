@@ -6,3 +6,14 @@ resolver = "2"
 version = "0.1.0"
 edition = "2021"
 license = "Apache-2.0"
+
+# 老机（4GB 内存 + 慢速内存/存储）发布构建：
+#   thin LTO + codegen-units=1 → 跨 crate 内联，指令更少、i-cache / page cache 更省；
+#   strip → 去符号表，二进制更小；
+#   不设 target-cpu（保持 x86-64 基线，老 CPU 也能跑）；不设 panic=abort
+#   （ai-fused 是 FUSE 守护进程，保留 unwind 才能在异常路径走完卸载，少留死挂载）。
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 1
+strip = true

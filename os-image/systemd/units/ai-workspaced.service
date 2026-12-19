@@ -14,6 +14,8 @@ Environment=AI_WORK_ROOT=/var/lib/ai-host/work
 Environment=AI_INDEX_DB=/var/lib/ai-host/index/files.db
 # 4GB 机的每一 MB 都要算：索引守护是按需进程，V8 堆压到够用即可
 Environment=NODE_OPTIONS=--max-old-space-size=32 --max-semi-space-size=2
+# glibc 默认按 CPU 数开 arena（20 核就是 20 份），老机小内存上白白多占几 MB
+Environment=MALLOC_ARENA_MAX=2
 # 空闲 60s 自己 exit(0)；socket 仍由 systemd 持有，下一次连接自动拉起
 Environment=AI_IDLE_SECS=60
 ExecStartPre=/bin/mkdir -p /var/lib/ai-host/index/spool /var/lib/ai-host/index/replies

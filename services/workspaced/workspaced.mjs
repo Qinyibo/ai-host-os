@@ -75,6 +75,9 @@ db.exec(`
 PRAGMA journal_mode=WAL;
 PRAGMA synchronous=NORMAL;
 PRAGMA busy_timeout=5000;
+-- 4GB 机：页缓存固定 1MB（默认 2MB）；索引始终热在 page cache，不靠 SQLite 自己囤
+PRAGMA cache_size=-1000;
+PRAGMA mmap_size=0;
 CREATE TABLE IF NOT EXISTS files(
   path TEXT PRIMARY KEY,
   inode INTEGER DEFAULT 0,

@@ -20,9 +20,10 @@ apt-get install -y --no-install-recommends \
   podman uidmap slirp4netns containers-storage crun \
   debootstrap \
   python3-jsonschema python3-jinja2 \
-  python3-pip \
+  python3-pip python3-pil \
   file xz-utils zstd cpio \
   dosfstools e2fsprogs uuid-runtime \
+  grub-common grub-efi-amd64-bin \
   netcat-openbsd iproute2 procps \
   less vim-tiny
 echo "=== install-deps done $(date -Is) ==="

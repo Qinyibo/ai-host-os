@@ -27,7 +27,28 @@
   新增 `services/workspaced/task-state.test.mjs`（23 条断言，真起服务走 unix socket，ALL PASS）。
 - **Rust 单测**：`crates/ai-fused/src/main.rs` 增加 `#[cfg(test)]` 7 条：任务投影不泄露 token、actions 表、
   expired 审批无 approve、result_mime、result_file 路径穿越拒绝、中文提示词 label 合法。
-- **文档**：新增 `docs/API-UI.md`（HTTP API 唯一口径 + 自动化 DOM 钩子）与 `docs/FRONTEND-PROMPT.md`（给 Gemini 的前端重做提示词）。
+- **文档**：新增 `docs/API-UI.md`（HTTP API 唯一口径 + 自动化 DOM 钩子）与 `docs/FRONTEND-PROMPT.md`（给 Gemini 的前端重做提示词，
+  含「老机性能预算」硬约束：轮询降频/退避、无空闲动画、数据没变不重建 DOM、blob URL 复用与 revoke、定时器个位数）。
+- **老机内存/性能优化**（小内存 + 慢内存/慢 CPU/慢盘，全链路只做低风险、可验证的项）：
+  - **Rust 发布构建**（`crates/Cargo.toml`）：`lto="thin" + codegen-units=1 + strip`，`ai-fused`/`ai-desktop` 各 1.3MB；
+    不开 `target-cpu` 以上指令集（兼容老 CPU）；不设 `panic=abort`（ai-fused 是 FUSE 守护进程，保留 unwind 以走优雅卸载）。
+  - **`ai-fused`**：去掉 `/api/icon`、静态文件响应的 `Box::leak`（原来每个请求泄漏一段堆上的 Content-Type 字符串）；
+    HTTP 连接线程显式 512KB 栈（accept 线程 256KB），不再按默认 2MB 虚拟栈映射。
+  - **`ai-browserd`**：`measureChromePssMb()` 加 5s 缓存（原来每次 `flush()` 都扫 `/proc` + 每个 Chrome 的 `smaps_rollup`）；
+    空闲队列轮询从固定 500ms 改为 `fs.watch(inotify)` 立即唤醒 + 1s 兜底（有新请求立刻扫，空闲唤醒减半）；
+    unit 加 `NODE_OPTIONS=--max-old-space-size=160 --max-semi-space-size=2` 与 `MALLOC_ARENA_MAX=2`（给 V8/glibc 封顶）。
+  - **`ai-workspaced`**：SQLite `cache_size=-1000`（1MB，默认 2MB）+ `mmap_size=0`；unit 加 `MALLOC_ARENA_MAX=2`。
+  - **`sysctl.d/99-ai-host.conf`**：加 `vm.dirty_background_bytes=16MB` / `vm.dirty_bytes=64MB`（默认按 20% 内存≈700MB，
+    老机慢盘回写会卡整机；同时少挤占 zram 可用的 page cache）。
+- **环境复刻修复**：`install-deps.sh` 补 `grub-common grub-efi-amd64-bin python3-pil`（空 WSL 首跑 `build-image.sh` 实测缺
+  `grub-mkimage` 与 Pillow）；`build-image.sh` 的 GitHub release 资产下载改为多镜像前缀顺序回退 + `--http1.1`
+  （gh-proxy.com SSL 断、ghproxy.net 慢时仍能拿到 ArtCraft Launcher / ouch）。
+- **全量回归（2026-12-20，新 WSL 环境从零复刻）**：重建 `ai-host-os-demo.img`（8.0G 表观 / 3.4G 实占，GRUB EFI 688K）→
+  `demo-flow.sh` 六幕 **274 秒 exit 0**（run `demo-20261220-014309`；镜像=仓库 9 项 sha256 一致、跳过热注入）：
+  01 桌面图标 4/4；02 磁贴 15 个可滚；02b 一次点击聚焦；02c/02d 拼音候选上屏；03/04/06 可读性（主色对比度 11.87 / 11.04、
+  遮罩命中 0/20）；相邻幕 changed_px 三级阈值全过；`/api/ctl` pause/resume/complete + 401 过；app 窗口 3 / 非 app 0 /
+  无 `--no-sandbox`；结束时 `free -m used` 642MB / 3910MB。证据已更新到 `docs/evidence/demo-flow/` 与 `docs/evidence/demo-flow.json`。
+- **实测水位**：release `ai-fused` / `ai-desktop` 各 1.3MB；release `ai-fused` 空载 VmRSS **3.8MB**（WSL 真起 FUSE + 47 项 HTTP 断言全过）。
 
 ---
 

@@ -1931,7 +1931,7 @@ fn local_tz_name() -> String {
 
 /// /api/icon?id=xxx.desktop：把 .desktop 里的 Icon= 解析成真实图片文件
 /// 找不到返回 404（前端保留首字母占位，不阻塞渲染）
-fn ui_icon_bytes(id: &str) -> Option<(String, Vec<u8>)> {
+fn ui_icon_bytes(id: &str) -> Option<(&'static str, Vec<u8>)> {
     if id.is_empty() || id.contains('/') || id.contains("..") {
         return None;
     }
@@ -1969,7 +1969,7 @@ fn ui_icon_bytes(id: &str) -> Option<(String, Vec<u8>)> {
                             "xpm" => "image/x-xpixmap",
                             _ => "image/png",
                         };
-                        return Some((ct.to_string(), b));
+                        return Some((ct, b));
                     }
                 }
             }
@@ -1980,7 +1980,7 @@ fn ui_icon_bytes(id: &str) -> Option<(String, Vec<u8>)> {
                     "xpm" => "image/x-xpixmap",
                     _ => "image/png",
                 };
-                return Some((ct.to_string(), b));
+                return Some((ct, b));
             }
         }
     }
@@ -1992,7 +1992,7 @@ fn ui_icon_bytes(id: &str) -> Option<(String, Vec<u8>)> {
     for n in &names {
         let p = ui_root().join("icons").join(format!("{n}.png"));
         if let Ok(b) = std::fs::read(&p) {
-            return Some(("image/png".to_string(), b));
+            return Some(("image/png", b));
         }
     }
     None
@@ -2257,7 +2257,7 @@ fn http_read_request(stream: &mut std::net::TcpStream) -> Vec<u8> {
     buf
 }
 
-fn ui_static(name: &str) -> Option<(String, Vec<u8>)> {
+fn ui_static(name: &str) -> Option<(&'static str, Vec<u8>)> {
     // 白名单：只允许这三个文件，杜绝路径穿越
     let (file, ctype) = match name {
         "index.html" => ("index.html", "text/html; charset=utf-8"),
@@ -2268,7 +2268,7 @@ fn ui_static(name: &str) -> Option<(String, Vec<u8>)> {
         _ => return None,
     };
     let body = std::fs::read(ui_root().join(file)).ok()?;
-    Some((ctype.to_string(), body))
+    Some((ctype, body))
 }
 
 fn ui_handle(mut stream: std::net::TcpStream, token: &str) {
@@ -2487,7 +2487,7 @@ fn ui_handle(mut stream: std::net::TcpStream, token: &str) {
                 .unwrap_or("")
                 .to_string();
             match ui_icon_bytes(&id) {
-                Some((ct, body)) => (200, Box::leak(ct.into_boxed_str()), body),
+                Some((ct, body)) => (200, ct, body),
                 None => (404, "application/json", b"{\"error\":\"no icon\"}".to_vec()),
             }
         }
@@ -2560,7 +2560,7 @@ fn ui_handle(mut stream: std::net::TcpStream, token: &str) {
                 .replace("__BR_TOKEN__", &br_tok);
             body = html.into_bytes();
         }
-        (200, Box::leak(ct.into_boxed_str()), body)
+        (200, ct, body)
     } else {
         (404, "application/json", b"{\"error\":\"not found\"}".to_vec())
     };
@@ -2603,12 +2603,20 @@ fn ui_server() {
         "ui: 桌面 shell http://127.0.0.1:{port}/（token 在 /run/ai-host/ui.token，仅 X-Ai-Token 头；root={}）",
         ui_root().display()
     );
-    std::thread::spawn(move || {
-        for stream in listener.incoming().flatten() {
-            let tok = token.clone();
-            std::thread::spawn(move || ui_handle(stream, &tok));
-        }
-    });
+    // 每连接一个短命线程即可；显式给小栈（512KB），accept 线程 256KB：
+    // 默认 2MB 虚拟栈在 4GB 老机上没意义，也省掉大栈映射的页表/清零开销。
+    let _ = std::thread::Builder::new()
+        .name("ui-accept".into())
+        .stack_size(256 * 1024)
+        .spawn(move || {
+            for stream in listener.incoming().flatten() {
+                let tok = token.clone();
+                let _ = std::thread::Builder::new()
+                    .name("ui-http".into())
+                    .stack_size(512 * 1024)
+                    .spawn(move || ui_handle(stream, &tok));
+            }
+        });
 }
 
 // ---- 生命周期：信号 → 优雅卸载 → 退出 ----

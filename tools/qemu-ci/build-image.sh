@@ -144,16 +144,27 @@ else
   # 走 gh-proxy 镜像；已有缓存就不重复下载（sha 记在 apps/SHA256SUMS）。
   APPS_CACHE="${APPS_CACHE:-$CACHE/apps}"
   mkdir -p "$APPS_CACHE"
-  GH_PROXY="${GH_PROXY:-https://gh-proxy.com/}"
+  # GitHub release 直连在本机被断流；镜像代理也不稳定（2026-12-20 实测 gh-proxy.com SSL 断、
+  # ghproxy.net 可用但很慢、v6.gh-proxy.com 最快）。按顺序尝试多个前缀，全部失败才放弃；
+  # 可用 GH_PROXY 显式指定单个前缀。--http1.1：部分代理对 HTTP/2 会 INTERNAL_ERROR。
+  GH_PROXY="${GH_PROXY:-}"
+  GH_PROXIES=()
+  if [ -n "$GH_PROXY" ]; then
+    GH_PROXIES=("$GH_PROXY")
+  else
+    GH_PROXIES=("https://v6.gh-proxy.com/" "https://ghproxy.net/" "https://gh-proxy.com/" "")
+  fi
   fetch_asset() { # fetch_asset <url> <out>
-    local url="$1" out="$2" i
+    local url="$1" out="$2" i prefix
     [ -s "$out" ] && return 0
-    for i in 1 2 3; do
-      if curl -fSL --retry 2 --retry-delay 2 --connect-timeout 20 --max-time 600 \
-           -o "$out.part" "$GH_PROXY$url" && [ -s "$out.part" ]; then
-        mv "$out.part" "$out"; return 0
-      fi
-      log "下载失败（第 $i 次）: $url"
+    for prefix in "${GH_PROXIES[@]}"; do
+      for i in 1 2; do
+        if curl -fSL --http1.1 -C - --retry 2 --retry-delay 2 --connect-timeout 20 --max-time 900 \
+             -o "$out.part" "${prefix}${url}" && [ -s "$out.part" ]; then
+          mv "$out.part" "$out"; return 0
+        fi
+        log "下载失败（${prefix:-direct} 第 $i 次）: $url"
+      done
     done
     return 1
   }

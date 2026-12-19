@@ -51,6 +51,8 @@ async function buildResolverRules() {
   return maps.join(",");
 }
 const POLL_MS = Number(process.env.POLL_MS ?? 500);
+// 有 fs.watch(inotify) 时新请求会立刻唤醒；空闲兜底轮询放宽到 1s（原来 500ms 空转一次）。
+const IDLE_POLL_MS = Number(process.env.IDLE_POLL_MS ?? 1000);
 const CDP_TIMEOUT_MS = Number(process.env.CDP_TIMEOUT_MS ?? 30000);
 
 for (const d of [STATE, QUEUE, SPACES, path.dirname(AUDIT)]) fs.mkdirSync(d, { recursive: true });
@@ -427,7 +429,12 @@ function domainMatches(cookieDomain, allowed) {
   const a = String(allowed ?? "").replace(/^\./, "").toLowerCase();
   return !!c && !!a && (c === a || c.endsWith("." + a));
 }
+let pssCache = { at: 0, mb: 0 };
 function measureChromePssMb() {
+  // 慢机优化：扫整个 /proc + 每个 headless_shell 的 smaps_rollup 不便宜；
+  // flush() 常被连续调用，5s 内复用上一次的测量结果。
+  const t = Date.now();
+  if (pssCache.at && t - pssCache.at < 5000) return pssCache.mb;
   let totKb = 0;
   try {
     for (const pid of fs.readdirSync("/proc")) {
@@ -442,7 +449,8 @@ function measureChromePssMb() {
       } catch {}
     }
   } catch {}
-  return Math.round((totKb / 1024) * 10) / 10;
+  pssCache = { at: t, mb: Math.round((totKb / 1024) * 10) / 10 };
+  return pssCache.mb;
 }
 
 function poolDoc() {
@@ -981,9 +989,37 @@ function requeueStale() {
 }
 
 let lastWatermarkCheck = 0;
+// 慢机优化：空闲时不再每 500ms 醒一次扫队列目录。有 fs.watch(inotify) 时新请求立刻唤醒
+// （延迟更低，空闲唤醒更少）；watch 不可用退回 POLL_MS 轮询。
+let wakeLoop = null;
+let dirWatcher = null;
+function setupQueueWatch() {
+  try {
+    dirWatcher = fs.watch(QUEUE, () => {
+      if (wakeLoop) { const w = wakeLoop; wakeLoop = null; w(); }
+    });
+    dirWatcher.on("error", () => { try { dirWatcher.close(); } catch {} dirWatcher = null; });
+  } catch { dirWatcher = null; }
+}
+function waitForWork() {
+  const ms = dirWatcher ? IDLE_POLL_MS : POLL_MS;
+  return new Promise((resolve) => {
+    let done = false;
+    const finish = () => {
+      if (done) return;
+      done = true;
+      clearTimeout(timer);
+      if (wakeLoop === finish) wakeLoop = null;
+      resolve();
+    };
+    const timer = setTimeout(finish, ms);
+    wakeLoop = finish;
+  });
+}
 
 async function loop() {
   fs.mkdirSync(path.join(QUEUE, "replies"), { recursive: true });
+  setupQueueWatch();
   for (;;) {
     const files = fs.readdirSync(QUEUE).filter((f) => f.endsWith(".json"));
     for (const name of files) {
@@ -1016,7 +1052,8 @@ async function loop() {
       lastWatermarkCheck = Date.now();
       try { await watermarkEvict(); } catch (e) { audit("watermark.failed", { error: e.message }); }
     }
-    await new Promise((r) => setTimeout(r, POLL_MS));
+    // 这一轮有活就立刻再扫（不留 500ms 空档）；空闲才等事件唤醒 / 兜底计时
+    if (files.length === 0) await waitForWork();
   }
 }
 

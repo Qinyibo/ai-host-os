@@ -48,6 +48,13 @@
    - 一次点击聚焦：#sm-input 必须支持「点一下就能打字」（pointerdown 捕获阶段补 focus，沿用现有做法）。
    - 空态互斥：有结果文件时 #docs-empty 必须 hidden=true 且文本清空（或至少不显示「这个任务还没有产出文件」）；无文件时显示空态文案。
 
+8. 老机性能预算（目标机是 4GB 内存 + 慢速内存/慢 CPU/慢存储的老笔记本或千元迷你主机）：
+   - 轮询 `/api/tasks` 间隔 1–2s；`document.hidden` 或胶囊态（<600px）时放慢到 5s；连续失败指数退避（上限 15s）但不停止重试。
+   - 不要常驻 CSS 动画 / requestAnimationFrame 循环；只允许交互瞬间的短过渡（且不能留在未结束状态，可读性断言会查）。时钟 1s 粒度就够，且值没变时不要写 `textContent`。
+   - 轮询响应内容没变时不要整块重建 DOM / innerHTML（先比对或只更新变化的节点），避免慢机上的重排 + GC 抖动；避免每次轮询 `JSON.stringify` 全量数据或重复解码 base64 图片。
+   - 图标与结果图片用 `URL.createObjectURL` 缓存，切换/刷新后 `revokeObjectURL`；不要在轮询里重复 fetch 不变的东西（`/api/apps` 打开菜单时才取并缓存；`/api/system` 打开时取 + 10s 刷新；`/api/pair` 30s、`/api/mcp` 60s）。
+   - 所有 `setInterval` 回调要能在页面隐藏时跳过重活；定时器数量保持个位数；事件监听器一次性绑定，不要在每次渲染里重复 addEventListener 到常驻节点上。
+
 【后端接口速查（完整字段/错误语义以 docs/API-UI.md 为准）】
 认证：所有 /api/* 带 X-Ai-Token；401 → 页面展示可读错误提示（不要白屏）。动作类 POST 失败通常是 HTTP 200 + {ok:false,error}，必须检查 j.ok。
 - GET /api/tasks → {states:{waiting,running,paused,manual,done,cancelled}, waiting_approval, waiting_handoff, tasks:[任务对象], updated_at, tz}

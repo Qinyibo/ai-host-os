@@ -13,6 +13,9 @@ Slice=ai-browser.slice
 User=ai-shell
 Group=ai-shell
 Environment=PATH=/opt/node/bin:/usr/local/bin:/usr/bin:/bin
+# 4GB 老机：给 V8 老生代/新生代与 glibc arena 设硬上限（封顶最坏情况，不是降瞬时 RSS）
+Environment=NODE_OPTIONS=--max-old-space-size=160 --max-semi-space-size=2
+Environment=MALLOC_ARENA_MAX=2
 Environment=BROWSER_STATE=/var/lib/ai-host/browser
 Environment=CDP_PORT=9334
 Environment=HOME=/var/lib/ai-shell
