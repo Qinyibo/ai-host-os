@@ -1016,11 +1016,13 @@ function promote(req) {
 // 状态落 /var/lib/ai-host/tasks/<id>/state.json（@state 子卷）。
 const TASKS_DIR = process.env.AI_TASKS_DIR || '/var/lib/ai-host/tasks';
 const TASK_STATES = ['waiting', 'running', 'paused', 'manual', 'done', 'cancelled'];
+// 与 docs/specs/DESKTOP-UI.md §3.2 对齐：paused / manual 也允许人确认完成；
+// approve 走 ctl 时与 /ai/tasks/<id>/approve 同一条闸门（必须带 req_id + actor=human）
 const TASK_TRANSITIONS = {
   waiting: { approve: 'running', takeover: 'manual', stop: 'cancelled' },
   running: { pause: 'paused', stop: 'cancelled', takeover: 'manual', complete: 'done', request_handoff: 'waiting' },
-  paused: { resume: 'running', stop: 'cancelled', takeover: 'manual' },
-  manual: { handback: 'running', stop: 'cancelled' },
+  paused: { resume: 'running', stop: 'cancelled', takeover: 'manual', complete: 'done' },
+  manual: { handback: 'running', stop: 'cancelled', complete: 'done' },
   done: {},
   cancelled: {},
 };
@@ -1127,6 +1129,30 @@ function taskCtl(req) {
     return { error: `EINVAL: 非法迁移 ${from} --${action}--> （允许：${Object.keys(TASK_TRANSITIONS[from] || {}).join('/') || '无，终态'}）` };
   }
 
+  const now = Math.floor(Date.now() / 1000);
+
+  // approve 经 ctl 走 L2 审批闸门：与 /ai/tasks/<id>/approve 同一条规则——
+  // 必须由人执行、必须带 req_id（= /ai/tasks/new 回执里的 req_id = approval.token）、不能过期。
+  // 之前 ctl 只查迁移表不查 token，AI 直接写 {"op":"approve"} 就能自批。
+  if (action === 'approve') {
+    if (actor !== 'human') {
+      taskAudit(id, 'approve_denied', st.scopes, 'denied', { from, action, reason: 'actor_not_human', actor });
+      return { error: 'EPERM: approve 只能由人执行（actor=human）' };
+    }
+    if (!st.approval) {
+      taskAudit(id, 'approve_denied', st.scopes, 'denied', { from, action, reason: 'no_approval' });
+      return { error: 'EINVAL: 该任务没有待审批单' };
+    }
+    if (st.approval.expires_at && now > st.approval.expires_at) {
+      taskAudit(id, 'approve_denied', st.scopes, 'denied', { from, action, reason: 'expired' });
+      return { error: 'EINVAL: 审批已过期' };
+    }
+    if (!req.req_id || req.req_id !== st.approval.token) {
+      taskAudit(id, 'approve_denied', st.scopes, 'denied', { from, action, reason: 'bad_req_id', actor });
+      return { error: 'EPERM: req_id 不匹配（approve 必须带 /ai/tasks/new 回执里的 req_id）' };
+    }
+  }
+
   // 接管 / 交还都是人的动作；交还还必须带 token（与接管时下发的一致）与 tab_origin
   if (action === 'request_handoff') {
     if (actor !== 'ai') {
@@ -1166,9 +1192,12 @@ function taskCtl(req) {
     }
   }
 
-  const now = Math.floor(Date.now() / 1000);
   st.state = target;
   st.updated_at = now;
+  if (action === 'approve' && st.approval) {
+    st.approval.approved_at = now;
+    st.approval.approved_scopes = Array.isArray(req.scopes) ? req.scopes.slice(0, 50).map(String) : st.approval.scopes;
+  }
   if (action === 'takeover') {
     if (!st.handoff_token) st.handoff_token = crypto.randomBytes(8).toString('hex');
     st.handoff = { ...(st.handoff || {}), taken_at: now, tab_origin: req.tab_origin || st.handoff?.tab_origin || null };

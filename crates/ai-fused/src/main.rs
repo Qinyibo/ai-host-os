@@ -1353,58 +1353,140 @@ fn ui_token_new() -> String {
     buf.iter().map(|b| format!("{b:02x}")).collect()
 }
 
-/// /api/tasks：六态计数 + 任务列表（真读 /var/lib/ai-host/tasks/*/state.json）
+/// 单个任务的 HTTP 投影（`/api/tasks` 列表项与 `/api/task` 详情共用）。
+///
+/// 只投影「给界面看」的字段：`approval.token` / `handoff_token` 永远不出现在这里。
+/// 需要令牌才能做的人的动作（approve / takeover / handback）由服务端读 state.json 代填。
+fn task_http_doc(name: &str, st: &serde_json::Value, now: i64) -> serde_json::Value {
+    let state = st.get("state").and_then(|v| v.as_str()).unwrap_or("running").to_string();
+    let created = st.get("created_at").and_then(|v| v.as_i64()).unwrap_or(now);
+    // 上游 taskNew 落盘写的是 goal（兼容老字段 prompt）；以前 UI 读 prompt 永远是空
+    let goal = st
+        .get("goal")
+        .or_else(|| st.get("prompt"))
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .to_string();
+    let mut doc = serde_json::json!({
+        "id": name,
+        "label": st.get("label").cloned().unwrap_or(serde_json::json!("TASK")),
+        "state": state,
+        "step": st.get("step").cloned().unwrap_or(serde_json::json!("0/0")),
+        "elapsed_sec": (now - created).max(0),
+        "created_at": created,
+        "updated_at": st.get("updated_at").and_then(|v| v.as_i64()).unwrap_or(created),
+        "goal": goal,
+        "prompt": goal,
+        "kind": st.get("kind").cloned().unwrap_or(serde_json::json!("files")),
+        "level": st.get("level").cloned().unwrap_or(serde_json::json!("L1")),
+        // 任务窗要显示「允许读取范围」和「保存位置」，都是真实字段，不做前端拼凑
+        "scopes": st.get("scopes").cloned().unwrap_or(serde_json::json!([])),
+        "results_dir": format!("/work/{name}/results"),
+    });
+    // 步骤：state.json 里有 steps 就用真的；stage 从 "0/3" 解析出来给任务窗画进度
+    if let Some(steps) = st.get("steps").and_then(|v| v.as_array()) {
+        let arr: Vec<serde_json::Value> = steps.iter().filter(|v| v.is_string()).cloned().collect();
+        if !arr.is_empty() {
+            doc["steps"] = serde_json::Value::Array(arr);
+        }
+    }
+    if let Some(step) = st.get("step").and_then(|v| v.as_str()) {
+        let mut it = step.split('/');
+        if let (Some(c), Some(t)) = (
+            it.next().and_then(|v| v.trim().parse::<u64>().ok()),
+            it.next().and_then(|v| v.trim().parse::<u64>().ok()),
+        ) {
+            doc["stage"] = serde_json::json!(c);
+            doc["stage_total"] = serde_json::json!(t);
+        }
+    }
+    // handoff：页面只需要域名/原因/时间线，handoff_token 不外带
+    let mut has_handoff = false;
+    if let Some(h) = st.get("handoff").and_then(|v| v.as_object()) {
+        let mut out = serde_json::Map::new();
+        for k in ["tab_origin", "reason", "requested_at", "taken_at", "returned_at"] {
+            if let Some(v) = h.get(k) {
+                out.insert(k.to_string(), v.clone());
+            }
+        }
+        has_handoff = out
+            .get("tab_origin")
+            .and_then(|v| v.as_str())
+            .map(|s| !s.is_empty())
+            .unwrap_or(false);
+        if !out.is_empty() {
+            doc["tab_origin"] = out.get("tab_origin").cloned().unwrap_or(serde_json::json!(""));
+            doc["handoff"] = serde_json::Value::Object(out);
+        }
+    }
+    // approval：只投影状态与范围；token 不出 HTTP（/api/ctl 的 approve 由服务端代填 req_id）
+    let mut approval_pending = false;
+    if let Some(a) = st.get("approval").and_then(|v| v.as_object()) {
+        let expires_at = a.get("expires_at").and_then(|v| v.as_i64()).unwrap_or(0);
+        let approved_at = a.get("approved_at").and_then(|v| v.as_i64());
+        let ap_state = if approved_at.is_some() {
+            "approved"
+        } else if expires_at > 0 && now > expires_at {
+            "expired"
+        } else {
+            approval_pending = true;
+            "pending"
+        };
+        let mut out = serde_json::Map::new();
+        out.insert("state".into(), serde_json::json!(ap_state));
+        for k in ["scopes", "ttl_s", "requested_at", "expires_at", "approved_at", "approved_scopes"] {
+            if let Some(v) = a.get(k) {
+                out.insert(k.to_string(), v.clone());
+            }
+        }
+        doc["approval"] = serde_json::Value::Object(out);
+    }
+    // 当前状态下人（界面）可执行的动作，顺序即推荐展示顺序；与 workspaced 的 TASK_TRANSITIONS 对齐。
+    let actions: Vec<&str> = match state.as_str() {
+        "waiting" => {
+            let mut v = Vec::new();
+            if !has_handoff {
+                if approval_pending {
+                    v.push("approve");
+                }
+                v.push("takeover");
+            } else {
+                v.push("takeover");
+            }
+            v.push("stop");
+            v
+        }
+        "running" => vec!["pause", "takeover", "complete", "stop"],
+        "paused" => vec!["resume", "takeover", "complete", "stop"],
+        "manual" => vec!["handback", "complete", "stop"],
+        _ => Vec::new(),
+    };
+    doc["actions"] = serde_json::json!(actions);
+    doc["has_handoff"] = serde_json::json!(has_handoff);
+    doc
+}
+
+/// `/api/tasks`：六态计数 + 任务列表（真读 /var/lib/ai-host/tasks/*/state.json）
 fn ui_tasks_json() -> Vec<u8> {
     let mut counts: std::collections::BTreeMap<String, u64> = std::collections::BTreeMap::new();
     for st in ["waiting", "running", "paused", "manual", "done", "cancelled"] {
         counts.insert(st.to_string(), 0u64);
     }
+    let mut waiting_approval = 0u64;
+    let mut waiting_handoff = 0u64;
     let mut tasks = Vec::new();
     let now = now_secs();
     for name in task_names() {
         if let Some(st) = task_state_raw(&name) {
-            let state = st.get("state").and_then(|v| v.as_str()).unwrap_or("running").to_string();
+            let doc = task_http_doc(&name, &st, now);
+            let state = doc["state"].as_str().unwrap_or("running").to_string();
             *counts.entry(state.clone()).or_insert(0) += 1;
-            let created = st.get("created_at").and_then(|v| v.as_i64()).unwrap_or(now);
-            let tab_origin = st
-                .get("handoff")
-                .and_then(|h| h.get("tab_origin"))
-                .and_then(|v| v.as_str())
-                .unwrap_or("")
-                .to_string();
-            let mut doc = serde_json::json!({
-                "id": name,
-                "label": st.get("label").cloned().unwrap_or(serde_json::json!("TASK")),
-                "state": state,
-                "step": st.get("step").cloned().unwrap_or(serde_json::json!("0/0")),
-                "elapsed_sec": (now - created).max(0),
-                // 任务窗要显示「允许读取范围」和「保存位置」，都是真实字段，不做前端拼凑
-                "scopes": st.get("scopes").cloned().unwrap_or(serde_json::json!([])),
-                "results_dir": format!("/work/{name}/results"),
-            });
-            if let Some(p) = st.get("prompt").and_then(|v| v.as_str()) {
-                doc["prompt"] = serde_json::Value::String(p.to_string());
-            }
-            // 步骤：state.json 里有 steps 就用真的；stage 从 "0/3" 解析出来给任务窗画进度
-            if let Some(steps) = st.get("steps").and_then(|v| v.as_array()) {
-                let arr: Vec<serde_json::Value> =
-                    steps.iter().filter(|v| v.is_string()).cloned().collect();
-                if !arr.is_empty() {
-                    doc["steps"] = serde_json::Value::Array(arr);
+            if state == "waiting" {
+                if doc["has_handoff"].as_bool().unwrap_or(false) {
+                    waiting_handoff += 1;
+                } else {
+                    waiting_approval += 1;
                 }
-            }
-            if let Some(step) = st.get("step").and_then(|v| v.as_str()) {
-                let mut it = step.split('/');
-                if let (Some(c), Some(t)) = (
-                    it.next().and_then(|v| v.trim().parse::<u64>().ok()),
-                    it.next().and_then(|v| v.trim().parse::<u64>().ok()),
-                ) {
-                    doc["stage"] = serde_json::json!(c);
-                    doc["stage_total"] = serde_json::json!(t);
-                }
-            }
-            if !tab_origin.is_empty() {
-                doc["tab_origin"] = serde_json::Value::String(tab_origin);
             }
             tasks.push(doc);
         }
@@ -1419,6 +1501,9 @@ fn ui_tasks_json() -> Vec<u8> {
             "done": counts.get("done").unwrap_or(&0),
             "cancelled": counts.get("cancelled").unwrap_or(&0),
         },
+        // waiting 拆成两种语义：待批准（无 handoff）/ 等你确认（AI 已请求交接）
+        "waiting_approval": waiting_approval,
+        "waiting_handoff": waiting_handoff,
         "tasks": tasks,
         "updated_at": now,
         "tz": local_tz_name(),
@@ -1638,35 +1723,118 @@ fn ui_search_json(q: &str) -> Vec<u8> {
     .unwrap_or_else(|_| b"{}".to_vec())
 }
 
-/// POST /api/task_new：开始菜单里的「AI 对话框」提交一句话任务。
-/// 走的是同一条 /ai/tasks/new 契约（FUSE），只是从页面触发；用外部进程写，
-/// 避免 ai-fused 自己读写自己的挂载点。
-fn ui_task_new(prompt: &str) -> Vec<u8> {
-    let label = prompt.chars().take(24).collect::<String>();
-    let payload = serde_json::json!({
-        "label": if label.is_empty() { "AI_CHAT" } else { label.as_str() },
-        "prompt": prompt,
-        "kind": "browser",
-        "scopes": [],
-        "ttl_s": 900,
-    })
-    .to_string();
-    let script = format!(
-        "printf '%s' '{}' > /ai/tasks/new && sleep 0.2 && cat /ai/tasks/new",
-        payload.replace('\'', "")
-    );
+/// 「AI 对话框」的一句话提示词 → 合法的任务短标签（workspaced 要求 ^[A-Z0-9_]{1,32}$）。
+fn task_label_from_prompt(prompt: &str) -> String {
+    let up: String = prompt
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric())
+        .map(|c| c.to_ascii_uppercase())
+        .take(24)
+        .collect();
+    if !up.is_empty() {
+        return up;
+    }
+    // 中文/符号提示词没有 ASCII 字母：用 FNV-1a 短哈希做稳定短标签
+    let mut h: u32 = 0x811c_9dc5;
+    for b in prompt.as_bytes() {
+        h ^= *b as u32;
+        h = h.wrapping_mul(0x0100_0193);
+    }
+    format!("AI_{:08X}", h)
+}
+
+/// POST /api/task_new：开始菜单里的「AI 对话框」提交任务（同 /ai/tasks/new 契约）。
+/// 必填 prompt；可选 label / kind / level / scopes（人点选的可读范围）/ ttl_s / result_dir。
+fn ui_task_new(doc: &serde_json::Value) -> Vec<u8> {
+    let prompt = doc
+        .get("prompt")
+        .or_else(|| doc.get("goal"))
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .trim()
+        .to_string();
+    if prompt.is_empty() {
+        return b"{\"ok\":false,\"error\":\"prompt required\"}".to_vec();
+    }
+    if prompt.chars().count() > 20_000 {
+        return b"{\"ok\":false,\"error\":\"prompt too long (max 20000 chars)\"}".to_vec();
+    }
+    let label = doc
+        .get("label")
+        .and_then(|v| v.as_str())
+        .map(|s| s.trim().to_uppercase())
+        .filter(|s| {
+            !s.is_empty()
+                && s.len() <= 32
+                && s.chars().all(|c| c.is_ascii_uppercase() || c.is_ascii_digit() || c == '_')
+        })
+        .unwrap_or_else(|| task_label_from_prompt(&prompt));
+    let kind = doc
+        .get("kind")
+        .and_then(|v| v.as_str())
+        .filter(|k| ["files", "browser", "shell", "mixed"].contains(k))
+        .unwrap_or("browser");
+    let scopes: Vec<String> = doc
+        .get("scopes")
+        .and_then(|v| v.as_array())
+        .map(|a| {
+            a.iter()
+                .filter_map(|x| x.as_str())
+                .take(50)
+                .map(|s| s.chars().take(512).collect::<String>())
+                .collect()
+        })
+        .unwrap_or_default();
+    let ttl_s = doc.get("ttl_s").and_then(|v| v.as_u64()).unwrap_or(900).clamp(60, 3600);
+    let mut payload = serde_json::json!({
+        "label": &label,
+        "prompt": &prompt,
+        "kind": kind,
+        "scopes": scopes,
+        "ttl_s": ttl_s,
+    });
+    if let Some(level) = doc
+        .get("level")
+        .and_then(|v| v.as_str())
+        .filter(|l| *l == "L1" || *l == "L2")
+    {
+        payload["level"] = serde_json::Value::String(level.to_string());
+    }
+    if let Some(rd) = doc.get("result_dir").and_then(|v| v.as_str()) {
+        if !rd.is_empty() && rd.len() <= 512 && rd.starts_with("/work/") {
+            payload["result_dir"] = serde_json::Value::String(rd.to_string());
+        }
+    }
+    let payload = payload.to_string();
+    // 经临时文件写进 /ai/tasks/new：提示词里带单引号/换行/百分号也不会被 shell 剥掉
+    let tmp = format!("/run/ai-host/task-new-{}.json", ui_token_new());
+    if std::fs::write(&tmp, payload.as_bytes()).is_err() {
+        return b"{\"ok\":false,\"error\":\"TASK_NEW_FAILED\"}".to_vec();
+    }
+    let script = format!("cat '{tmp}' > /ai/tasks/new && sleep 0.2 && cat /ai/tasks/new; rm -f '{tmp}'");
     let out = std::process::Command::new("sh").args(["-c", &script]).output();
     match out {
         Ok(o) if o.status.success() => {
             let reply = String::from_utf8_lossy(&o.stdout).to_string();
-            let tid = serde_json::from_str::<serde_json::Value>(&reply)
-                .ok()
-                .and_then(|v| v.get("task_id").and_then(|x| x.as_str()).map(|s| s.to_string()))
-                .unwrap_or_default();
-            serde_json::to_vec(&serde_json::json!({
-                "ok": true, "prompt": prompt, "task_id": tid, "reply": reply.trim()
-            }))
-            .unwrap_or_else(|_| b"{}".to_vec())
+            let rj = serde_json::from_str::<serde_json::Value>(&reply).ok();
+            let tid = rj
+                .as_ref()
+                .and_then(|v| v.get("task_id"))
+                .and_then(|x| x.as_str())
+                .unwrap_or("")
+                .to_string();
+            let ok = !tid.is_empty();
+            let mut out = serde_json::json!({
+                "ok": ok, "prompt": &prompt, "task_id": tid, "label": &label, "reply": reply.trim()
+            });
+            if !ok {
+                out["error"] = serde_json::json!(rj
+                    .as_ref()
+                    .and_then(|v| v.get("error"))
+                    .and_then(|x| x.as_str())
+                    .unwrap_or("TASK_NEW_REJECTED"));
+            }
+            serde_json::to_vec(&out).unwrap_or_else(|_| b"{}".to_vec())
         }
         _ => b"{\"ok\":false,\"error\":\"TASK_NEW_FAILED\"}".to_vec(),
     }
@@ -1891,6 +2059,204 @@ fn ui_results_json(query: &str) -> Vec<u8> {
     b"{\"ok\":true,\"task_id\":\"\",\"dir\":\"\",\"files\":[]}".to_vec()
 }
 
+/// 结果文件的 Content-Type（只按扩展名白名单；HTML 当纯文本发，防脚本执行）。
+fn result_mime(name: &str) -> &'static str {
+    let ext = name.rsplit('.').next().unwrap_or("").to_ascii_lowercase();
+    match ext.as_str() {
+        "txt" | "md" | "log" | "csv" | "tsv" | "yaml" | "yml" | "ini" | "conf" | "sh" | "py"
+        | "js" | "jsonl" | "html" | "htm" | "xml" => "text/plain; charset=utf-8",
+        "json" => "application/json; charset=utf-8",
+        "png" => "image/png",
+        "jpg" | "jpeg" => "image/jpeg",
+        "webp" => "image/webp",
+        "gif" => "image/gif",
+        "svg" => "image/svg+xml",
+        "pdf" => "application/pdf",
+        _ => "application/octet-stream",
+    }
+}
+
+/// `/api/result_file?task_id=..&name=..`：按需取结果文件原始字节（前端预览/下载）。
+/// 只允许 results 目录下的普通文件：拒绝 `/`、`\`、`..`、隐藏文件，单文件上限 32MB。
+fn ui_result_file(task_id: &str, name: &str) -> Option<(&'static str, Vec<u8>)> {
+    if task_id.is_empty() || name.is_empty() {
+        return None;
+    }
+    if task_id.contains('/') || task_id.contains('\\') || task_id.contains("..") {
+        return None;
+    }
+    if name.contains('/') || name.contains('\\') || name.contains("..") || name.starts_with('.') {
+        return None;
+    }
+    let p = format!("/var/lib/ai-host/work/{task_id}/results/{name}");
+    let meta = std::fs::metadata(&p).ok()?;
+    if !meta.is_file() || meta.len() > 32 * 1024 * 1024 {
+        return None;
+    }
+    let bytes = std::fs::read(&p).ok()?;
+    Some((result_mime(name), bytes))
+}
+
+/// `/api/task?id=..`：单个任务详情 = 列表项字段 + history + 日志末尾 + 结果文件清单。
+fn ui_task_detail_json(id: &str) -> Option<Vec<u8>> {
+    if id.is_empty() || id.contains('/') || id.contains('\\') || id.contains("..") {
+        return None;
+    }
+    let st = task_state_raw(id)?;
+    let now = now_secs();
+    let mut doc = task_http_doc(id, &st, now);
+    let history: Vec<serde_json::Value> = st
+        .get("history")
+        .and_then(|v| v.as_array())
+        .map(|h| h.iter().rev().take(50).rev().cloned().collect())
+        .unwrap_or_default();
+    doc["history"] = serde_json::Value::Array(history);
+    // 日志末尾（最多 16KB）；全文仍走 FUSE /ai/tasks/<id>/log
+    let log_path = tasks_root().join(id).join("log.txt");
+    match std::fs::read(&log_path) {
+        Ok(bytes) => {
+            let start = bytes.len().saturating_sub(16 * 1024);
+            doc["log_tail"] = serde_json::Value::String(String::from_utf8_lossy(&bytes[start..]).to_string());
+            doc["log_bytes"] = serde_json::json!(bytes.len());
+        }
+        Err(_) => {
+            doc["log_tail"] = serde_json::Value::String(String::new());
+            doc["log_bytes"] = serde_json::json!(0);
+        }
+    }
+    // 结果文件清单（不带正文；正文按需走 /api/results 或 /api/result_file）
+    let mut files = Vec::new();
+    if let Ok(rd) = std::fs::read_dir(format!("/var/lib/ai-host/work/{id}/results")) {
+        for e in rd.flatten() {
+            if let Ok(meta) = e.metadata() {
+                if meta.is_file() {
+                    let name = e.file_name().to_string_lossy().to_string();
+                    files.push(serde_json::json!({
+                        "name": name,
+                        "size": meta.len(),
+                        "content_type": result_mime(&name),
+                    }));
+                }
+            }
+        }
+    }
+    files.sort_by(|a, b| a["name"].as_str().cmp(&b["name"].as_str()));
+    doc["results"] = serde_json::Value::Array(files);
+    serde_json::to_vec(&serde_json::json!({"ok": true, "task": doc, "updated_at": now})).ok()
+}
+
+/// `/api/system`：给桌面「系统」页的只读快照（/ai/system/{info,power,network} 的同一份数据源）。
+fn ui_system_json() -> Vec<u8> {
+    let doc = serde_json::json!({
+        "ok": true,
+        "info": system_info(),
+        "power": system_power(),
+        "network": system_network(),
+        "tz": local_tz_name(),
+        "updated_at": now_secs(),
+    });
+    serde_json::to_vec(&doc).unwrap_or_else(|_| b"{}".to_vec())
+}
+
+/// workspaced 的错误回复是 `{"error":"..."}`（没有 ok 字段）；
+/// HTTP 层统一补成 `{"ok":false,"error":"..."}`，前端只认 `j.ok === true` 即可。
+fn normalize_ws_reply(r: String) -> Vec<u8> {
+    match serde_json::from_str::<serde_json::Value>(&r) {
+        Ok(mut v) => {
+            if v.get("ok").is_none() {
+                if let Some(obj) = v.as_object_mut() {
+                    let failed = obj.contains_key("error");
+                    obj.insert("ok".to_string(), serde_json::Value::Bool(!failed));
+                }
+            }
+            serde_json::to_vec(&v).unwrap_or_else(|_| r.into_bytes())
+        }
+        Err(_) => r.into_bytes(),
+    }
+}
+
+/// 以「人」（本地桌面 UI，已过 X-Ai-Token 校验）身份执行一次任务动作。
+/// 审批令牌 / handoff_token 只在服务端从 state.json 读取并代填，页面永远拿不到它们。
+fn human_task_action(task_id: &str, action: &str, tab_origin_in: Option<&str>) -> Vec<u8> {
+    let Some(st) = task_state_raw(task_id) else {
+        return b"{\"ok\":false,\"error\":\"TASK_NOT_FOUND\"}".to_vec();
+    };
+    let mut call = serde_json::json!({
+        "op": "task_ctl", "task_id": task_id, "action": action, "actor": "human",
+    });
+    match action {
+        "approve" => {
+            let tok = st
+                .get("approval")
+                .and_then(|a| a.get("token"))
+                .and_then(|t| t.as_str())
+                .unwrap_or("");
+            if tok.is_empty() {
+                return b"{\"ok\":false,\"error\":\"NO_APPROVAL_PENDING\"}".to_vec();
+            }
+            call["req_id"] = serde_json::Value::String(tok.to_string());
+        }
+        "takeover" | "handback" => {
+            if let Some(tok) = st.get("handoff_token").and_then(|t| t.as_str()) {
+                if !tok.is_empty() {
+                    call["token"] = serde_json::Value::String(tok.to_string());
+                }
+            }
+            let from_req = tab_origin_in.map(str::trim).filter(|s| !s.is_empty());
+            let from_state = st
+                .get("handoff")
+                .and_then(|h| h.get("tab_origin"))
+                .and_then(|t| t.as_str());
+            if let Some(o) = from_req.or(from_state) {
+                call["tab_origin"] = serde_json::Value::String(o.to_string());
+            }
+        }
+        _ => {}
+    }
+    match ws_call(&call.to_string(), Duration::from_secs(20)) {
+        Some(r) => normalize_ws_reply(r),
+        None => b"{\"ok\":false,\"error\":\"ETIMEDOUT\"}".to_vec(),
+    }
+}
+
+/// 读完整的一次 HTTP 请求（头 + Content-Length 指定的 body，上限 256KB）。
+/// 原来只 read 一次 8192 字节：超过 8KB 的提示词会被截断成非法 JSON。
+fn http_read_request(stream: &mut std::net::TcpStream) -> Vec<u8> {
+    use std::io::Read;
+    let mut buf: Vec<u8> = Vec::new();
+    let mut tmp = [0u8; 4096];
+    let mut want: Option<usize> = None;
+    loop {
+        match stream.read(&mut tmp) {
+            Ok(0) | Err(_) => break,
+            Ok(n) => buf.extend_from_slice(&tmp[..n]),
+        }
+        if want.is_none() {
+            if let Some(pos) = buf.windows(4).position(|w| w == b"\r\n\r\n") {
+                let head = String::from_utf8_lossy(&buf[..pos]).to_ascii_lowercase();
+                let cl = head
+                    .lines()
+                    .find_map(|l| {
+                        l.strip_prefix("content-length:")
+                            .and_then(|v| v.trim().parse::<usize>().ok())
+                    })
+                    .unwrap_or(0)
+                    .min(256 * 1024);
+                want = Some(pos + 4 + cl);
+            }
+        }
+        if let Some(total) = want {
+            if buf.len() >= total {
+                break;
+            }
+        }
+        if buf.len() > 256 * 1024 + 4096 {
+            break;
+        }
+    }
+    buf
+}
+
 fn ui_static(name: &str) -> Option<(String, Vec<u8>)> {
     // 白名单：只允许这三个文件，杜绝路径穿越
     let (file, ctype) = match name {
@@ -1906,13 +2272,9 @@ fn ui_static(name: &str) -> Option<(String, Vec<u8>)> {
 }
 
 fn ui_handle(mut stream: std::net::TcpStream, token: &str) {
-    use std::io::{Read, Write};
-    let mut buf = [0u8; 8192];
-    let n = match stream.read(&mut buf) {
-        Ok(n) => n,
-        Err(_) => return,
-    };
-    let req = String::from_utf8_lossy(&buf[..n]).to_string();
+    use std::io::Write;
+    let raw = http_read_request(&mut stream);
+    let req = String::from_utf8_lossy(&raw).to_string();
     let line = req.lines().next().unwrap_or("");
     let mut it = line.split_whitespace();
     let _method = it.next().unwrap_or("GET");
@@ -1930,8 +2292,9 @@ fn ui_handle(mut stream: std::net::TcpStream, token: &str) {
     // 只认 X-Ai-Token 头：token 不允许出现在 URL（会进地址栏/历史/referrer）。
     let authed = !token.is_empty() && htok == token;
 
-    // POST /api/handback：桌面 shell 的「交还 AI 继续」按钮。
-    // handoff token 只在服务端读取 state.json，不暴露给页面。
+    // POST /api/handback：旧 UI 的兼容入口（「我来接管」/「交还 AI 继续」共用一个入口）。
+    // 按任务当前状态分派：manual → handback；waiting（AI 已停在接管卡）→ takeover。
+    // 新前端请用 POST /api/ctl {task_id, op:"takeover"|"handback"}，语义更明确。
     if path == "/api/handback" && _method == "POST" {
         if !authed {
             let h = "HTTP/1.1 401 Unauthorized\r\nContent-Type: application/json\r\nContent-Length: 34\r\nConnection: close\r\n\r\n{\"error\":\"unauthorized: token required\"}";
@@ -1940,29 +2303,28 @@ fn ui_handle(mut stream: std::net::TcpStream, token: &str) {
             return;
         }
         let body_start = req.find("\r\n\r\n").map(|i| i + 4).unwrap_or(req.len());
-        let body = &req[body_start..];
+        let body = req.get(body_start..).unwrap_or("");
         let doc: serde_json::Value = serde_json::from_str(body).unwrap_or(serde_json::json!({}));
         let task_id = doc.get("task_id").and_then(|v| v.as_str()).unwrap_or("").to_string();
-        let mut resp: Vec<u8> = if task_id.is_empty() {
+        let tab_origin = doc.get("tab_origin").and_then(|v| v.as_str()).map(|s| s.to_string());
+        let resp: Vec<u8> = if task_id.is_empty() {
             b"{\"ok\":false,\"error\":\"task_id required\"}".to_vec()
         } else if let Some(st) = task_state_raw(&task_id) {
-            let tok = st.get("handoff_token").and_then(|v| v.as_str()).unwrap_or("").to_string();
-            let origin = st
-                .get("handoff")
-                .and_then(|h| h.get("tab_origin"))
-                .and_then(|v| v.as_str())
-                .unwrap_or("")
-                .to_string();
-            let mut call = serde_json::json!({
-                "op": "task_ctl", "task_id": task_id.clone(),
-                "action": "handback", "actor": "human", "token": tok, "tab_origin": origin,
-            });
-            if tok.is_empty() || origin.is_empty() {
-                call["token"] = serde_json::Value::String(tok.clone());
-            }
-            match ws_call(&call.to_string(), Duration::from_secs(20)) {
-                Some(r) => r.into_bytes(),
-                None => b"{\"ok\":false,\"error\":\"ETIMEDOUT\"}".to_vec(),
+            let state = st.get("state").and_then(|v| v.as_str()).unwrap_or("");
+            let action = if state == "manual" {
+                "handback"
+            } else if state == "waiting" {
+                "takeover"
+            } else {
+                ""
+            };
+            if action.is_empty() {
+                serde_json::to_vec(&serde_json::json!({
+                    "ok": false, "error": format!("当前状态 {state} 不能接管/交还（只有 waiting / manual 可以）")
+                }))
+                .unwrap_or_else(|_| b"{}".to_vec())
+            } else {
+                human_task_action(&task_id, action, tab_origin.as_deref())
             }
         } else {
             b"{\"ok\":false,\"error\":\"TASK_NOT_FOUND\"}".to_vec()
@@ -1988,12 +2350,7 @@ fn ui_handle(mut stream: std::net::TcpStream, token: &str) {
         let body_start = req.find("\r\n\r\n").map(|i| i + 4).unwrap_or(req.len());
         let doc: serde_json::Value =
             serde_json::from_str(req.get(body_start..).unwrap_or("")).unwrap_or(serde_json::json!({}));
-        let prompt = doc.get("prompt").and_then(|v| v.as_str()).unwrap_or("").to_string();
-        let resp = if prompt.trim().is_empty() {
-            b"{\"ok\":false,\"error\":\"prompt required\"}".to_vec()
-        } else {
-            ui_task_new(&prompt)
-        };
+        let resp = ui_task_new(&doc);
         let head = format!(
             "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
             resp.len()
@@ -2052,8 +2409,9 @@ fn ui_handle(mut stream: std::net::TcpStream, token: &str) {
         return;
     }
 
-    // POST /api/ctl：任务窗的动作按钮（暂停 / 继续 / 完成 / 停止）。
-    // 和写字面量 /ai/tasks/<id>/ctl 等价：同一套 task_ctl 协议，只是从页面触发。
+    // POST /api/ctl：任务窗的动作按钮，全部走 workspaced 的同一套 task_ctl 协议。
+    // op ∈ approve|takeover|handback|pause|resume|complete|stop；
+    // approve/takeover/handback 需要的令牌（req_id / handoff_token）由服务端从 state.json 代填。
     if path == "/api/ctl" && _method == "POST" {
         if !authed {
             // 没 token 必须是 401（之前这里是 200 + ok:false，curl 断言会误判通过）
@@ -2066,21 +2424,18 @@ fn ui_handle(mut stream: std::net::TcpStream, token: &str) {
         let body = req.get(body_start..).unwrap_or("");
         let doc: serde_json::Value = serde_json::from_str(body).unwrap_or(serde_json::json!({}));
         let task_id = doc.get("task_id").and_then(|v| v.as_str()).unwrap_or("").to_string();
-        let op = doc.get("op").and_then(|v| v.as_str()).unwrap_or("").to_string();
-        let allowed = ["pause", "resume", "complete", "stop", "cancelled"];
-        let mut resp: Vec<u8> = if task_id.is_empty() || !allowed.contains(&op.as_str()) {
-            b"{\"ok\":false,\"error\":\"task_id/op required (pause|resume|complete|stop)\"}".to_vec()
+        let mut op = doc.get("op").and_then(|v| v.as_str()).unwrap_or("").to_string();
+        if op == "cancel" || op == "cancelled" {
+            op = "stop".to_string();
+        }
+        let allowed = ["approve", "takeover", "handback", "pause", "resume", "complete", "stop"];
+        let tab_origin = doc.get("tab_origin").and_then(|v| v.as_str()).map(|s| s.to_string());
+        let resp: Vec<u8> = if task_id.is_empty() || !allowed.contains(&op.as_str()) {
+            b"{\"ok\":false,\"error\":\"task_id/op required (approve|takeover|handback|pause|resume|complete|stop)\"}".to_vec()
         } else if task_state_raw(&task_id).is_none() {
             b"{\"ok\":false,\"error\":\"TASK_NOT_FOUND\"}".to_vec()
         } else {
-            let call = serde_json::json!({
-                "op": "task_ctl", "task_id": task_id.clone(),
-                "action": op.clone(), "actor": "human",
-            });
-            match ws_call(&call.to_string(), Duration::from_secs(20)) {
-                Some(r) => r.into_bytes(),
-                None => b"{\"ok\":false,\"error\":\"ETIMEDOUT\"}".to_vec(),
-            }
+            human_task_action(&task_id, &op, tab_origin.as_deref())
         };
         let head = format!(
             "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
@@ -2142,6 +2497,38 @@ fn ui_handle(mut stream: std::net::TcpStream, token: &str) {
         } else {
             (401, "application/json", b"{\"error\":\"unauthorized: token required\"}".to_vec())
         }
+    } else if path == "/api/task" {
+        if !authed {
+            (401, "application/json", b"{\"error\":\"unauthorized: token required\"}".to_vec())
+        } else {
+            let id = query
+                .split('&')
+                .find_map(|kv| kv.strip_prefix("id="))
+                .map(url_decode)
+                .unwrap_or_default();
+            match ui_task_detail_json(&id) {
+                Some(body) => (200, "application/json", body),
+                None => (404, "application/json", b"{\"ok\":false,\"error\":\"TASK_NOT_FOUND\"}".to_vec()),
+            }
+        }
+    } else if path == "/api/result_file" {
+        if !authed {
+            (401, "application/json", b"{\"error\":\"unauthorized: token required\"}".to_vec())
+        } else {
+            let get = |k: &str| query.split('&').find_map(|kv| kv.strip_prefix(k)).map(url_decode);
+            let task_id = get("task_id=").unwrap_or_default();
+            let name = get("name=").unwrap_or_default();
+            match ui_result_file(&task_id, &name) {
+                Some((ct, body)) => (200, ct, body),
+                None => (404, "application/json", b"{\"ok\":false,\"error\":\"FILE_NOT_FOUND\"}".to_vec()),
+            }
+        }
+    } else if path == "/api/system" {
+        if authed {
+            (200, "application/json", ui_system_json())
+        } else {
+            (401, "application/json", b"{\"error\":\"unauthorized: token required\"}".to_vec())
+        }
     } else if path == "/api/apps" {
         if authed {
             (200, "application/json", ui_apps_json())
@@ -2178,8 +2565,15 @@ fn ui_handle(mut stream: std::net::TcpStream, token: &str) {
         (404, "application/json", b"{\"error\":\"not found\"}".to_vec())
     };
 
+    // 安全响应头（DESKTOP-UI §6）：HTML 只允许同源脚本/样式与本地 blob，禁一切外链；
+    // 允许 127.0.0.1 任意端口是给浏览器池帧流（/frame，另一个本地随机端口）用。
+    let csp = if ctype.starts_with("text/html") {
+        "Content-Security-Policy: default-src 'none'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self'; connect-src 'self' http://127.0.0.1:*; base-uri 'none'; form-action 'none'; frame-ancestors 'none'\r\nX-Content-Type-Options: nosniff\r\nReferrer-Policy: no-referrer\r\n"
+    } else {
+        "X-Content-Type-Options: nosniff\r\n"
+    };
     let head = format!(
-        "HTTP/1.1 {code} {}\r\nContent-Type: {ctype}\r\nContent-Length: {}\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n",
+        "HTTP/1.1 {code} {}\r\nContent-Type: {ctype}\r\n{csp}Content-Length: {}\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n",
         if code == 200 { "OK" } else if code == 401 { "Unauthorized" } else { "Not Found" },
         body.len()
     );
@@ -2431,4 +2825,118 @@ fn main() {
     }
     eprintln!("ai-fused: 退出（exit={}）", if ok { 0 } else { 1 });
     std::process::exit(if ok { 0 } else { 1 });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn base_state(state: &str) -> serde_json::Value {
+        serde_json::json!({
+            "task_id": "t1", "label": "DEMO_ORDER", "state": state, "step": "0/3",
+            "goal": "整理订单", "kind": "browser", "level": "L2",
+            "scopes": ["/work/demo"], "created_at": 1000, "updated_at": 1005
+        })
+    }
+
+    #[test]
+    fn task_doc_waiting_approval_actions_and_no_token_leak() {
+        let mut st = base_state("waiting");
+        st["approval"] = serde_json::json!({
+            "token": "SECRET_APPROVAL_TOKEN", "scopes": ["/work/demo"], "ttl_s": 300,
+            "requested_at": 1000, "expires_at": 9_999_999_999i64, "approved_at": null
+        });
+        let doc = task_http_doc("t1", &st, 1010);
+        let text = doc.to_string();
+        assert!(!text.contains("SECRET_APPROVAL_TOKEN"), "approval token leaked: {text}");
+        assert_eq!(doc["prompt"], "整理订单");
+        assert_eq!(doc["goal"], "整理订单");
+        assert_eq!(doc["approval"]["state"], "pending");
+        assert_eq!(doc["has_handoff"], false);
+        assert_eq!(doc["actions"], serde_json::json!(["approve", "takeover", "stop"]));
+        assert_eq!(doc["elapsed_sec"], 10);
+    }
+
+    #[test]
+    fn task_doc_expired_approval_has_no_approve_action() {
+        let mut st = base_state("waiting");
+        st["approval"] = serde_json::json!({
+            "token": "SECRET_APPROVAL_TOKEN", "scopes": [], "ttl_s": 300,
+            "requested_at": 1000, "expires_at": 1005, "approved_at": null
+        });
+        let doc = task_http_doc("t1", &st, 1010);
+        assert_eq!(doc["approval"]["state"], "expired");
+        assert_eq!(doc["actions"], serde_json::json!(["takeover", "stop"]));
+    }
+
+    #[test]
+    fn task_doc_handoff_hides_token_and_offers_takeover() {
+        let mut st = base_state("waiting");
+        st["handoff_token"] = serde_json::json!("SECRET_HANDOFF_TOKEN");
+        st["handoff"] = serde_json::json!({
+            "tab_origin": "example.com", "reason": "captcha", "requested_at": 1000
+        });
+        let doc = task_http_doc("t1", &st, 1010);
+        let text = doc.to_string();
+        assert!(!text.contains("SECRET_HANDOFF_TOKEN"), "handoff token leaked: {text}");
+        assert_eq!(doc["has_handoff"], true);
+        assert_eq!(doc["tab_origin"], "example.com");
+        assert_eq!(doc["handoff"]["reason"], "captcha");
+        assert!(doc["handoff"].get("handoff_token").is_none());
+        assert_eq!(doc["actions"], serde_json::json!(["takeover", "stop"]));
+    }
+
+    #[test]
+    fn task_doc_action_table_matches_state_machine() {
+        let expect = |state: &str, actions: serde_json::Value| {
+            let doc = task_http_doc("t1", &base_state(state), 1010);
+            assert_eq!(doc["actions"], actions, "state={state}");
+        };
+        expect("running", serde_json::json!(["pause", "takeover", "complete", "stop"]));
+        expect("paused", serde_json::json!(["resume", "takeover", "complete", "stop"]));
+        expect("manual", serde_json::json!(["handback", "complete", "stop"]));
+        expect("done", serde_json::json!([]));
+        expect("cancelled", serde_json::json!([]));
+    }
+
+    #[test]
+    fn result_mime_is_safe() {
+        assert_eq!(result_mime("a.html"), "text/plain; charset=utf-8");
+        assert_eq!(result_mime("a.JSON"), "application/json; charset=utf-8");
+        assert_eq!(result_mime("a.png"), "image/png");
+        assert_eq!(result_mime("a.svg"), "image/svg+xml");
+        assert_eq!(result_mime("a.bin"), "application/octet-stream");
+        assert_eq!(result_mime("noext"), "application/octet-stream");
+    }
+
+    #[test]
+    fn result_file_rejects_traversal() {
+        assert!(ui_result_file("t1", "../secret").is_none());
+        assert!(ui_result_file("t1", "a/b").is_none());
+        assert!(ui_result_file("t1", ".hidden").is_none());
+        assert!(ui_result_file("../etc", "passwd").is_none());
+        assert!(ui_result_file("", "x").is_none());
+    }
+
+    fn valid_label(s: &str) -> bool {
+        !s.is_empty()
+            && s.len() <= 32
+            && s.chars().all(|c| c.is_ascii_uppercase() || c.is_ascii_digit() || c == '_')
+    }
+
+    #[test]
+    fn prompt_label_is_contract_safe() {
+        // 旧实现直接拿提示词前 24 个字当 label，中文提示词会被 workspaced 的
+        // ^[A-Z0-9_]{1,32}$ 校验拒绝（UI 的「跟 AI 说」因此永远建不了任务）
+        let zh = task_label_from_prompt("整理本周订单");
+        assert!(valid_label(&zh), "bad label: {zh}");
+        assert!(zh.starts_with("AI_"));
+        let same = task_label_from_prompt("整理本周订单");
+        assert_eq!(zh, same);
+        let en = task_label_from_prompt("check order #42");
+        assert!(valid_label(&en), "bad label: {en}");
+        assert_eq!(en, "CHECKORDER42");
+        let long = task_label_from_prompt("a very long english prompt that goes beyond thirty two characters");
+        assert!(valid_label(&long) && long.len() <= 32);
+    }
 }

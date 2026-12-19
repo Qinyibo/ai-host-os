@@ -7,6 +7,30 @@
 
 ---
 
+## [未发布] 2026-12-20 — 后端 API 打磨 + 前端提示词
+
+- **任务人工动作闭环（`ai-fused` HTTP 层）**：`POST /api/ctl` 支持 `approve / takeover / handback / pause / resume / complete / stop`
+  （`cancel`/`cancelled` 归一到 `stop`）；审批 `req_id` 与 `handoff_token` 全部由服务端从 `state.json` 代填，页面拿不到令牌。
+  `POST /api/handback` 保留为旧 UI 兼容入口：`manual → handback`、`waiting → takeover`。
+- **`GET /api/tasks` 任务对象补全**：新增 `goal`（修了 UI 读 `prompt` 永远为空的老 bug）、`kind` `level` `created_at`
+  `updated_at` `approval`（无 token，`pending|approved|expired`）`handoff`（无 token）`has_handoff` `actions[]`
+  （服务端按状态算好的可执行动作）；顶层拆出 `waiting_approval` / `waiting_handoff`。
+- **新增端点**：`GET /api/task?id=`（详情：history / log_tail / results 清单）、
+  `GET /api/result_file?task_id=&name=`（原始字节，按扩展名白名单给 Content-Type，路径穿越拒绝，≤32MB）、
+  `GET /api/system`（info+power+network 合并）。
+- **`POST /api/task_new`**：支持可选 `label / kind / level / scopes / ttl_s / result_dir`；
+  修了中文提示词直接当 `label` 被 workspaced 拒掉（`^[A-Z0-9_]{1,32}$`）导致「跟 AI 说」建不了任务的问题；
+  改临时文件写 FUSE 避免 shell 引号剥离；HTTP 读取按 `Content-Length` 读满（256KB 上限），>8KB 提示词不再截断。
+- **HTML 响应安全头**：`index.html` 加 CSP（禁外链，`connect-src 'self' http://127.0.0.1:*`）、`X-Content-Type-Options: nosniff`、`Referrer-Policy: no-referrer`。
+- **任务状态机（`workspaced.mjs`）**：`paused → complete`、`manual → complete` 补齐（对齐 DESKTOP-UI §3.2）；
+  `ctl approve` 强制 `req_id` 匹配 + `actor=human`（修复 AI 直接写 `{"op":"approve"}` 绕过审批 token 自批的洞）；
+  新增 `services/workspaced/task-state.test.mjs`（23 条断言，真起服务走 unix socket，ALL PASS）。
+- **Rust 单测**：`crates/ai-fused/src/main.rs` 增加 `#[cfg(test)]` 7 条：任务投影不泄露 token、actions 表、
+  expired 审批无 approve、result_mime、result_file 路径穿越拒绝、中文提示词 label 合法。
+- **文档**：新增 `docs/API-UI.md`（HTTP API 唯一口径 + 自动化 DOM 钩子）与 `docs/FRONTEND-PROMPT.md`（给 Gemini 的前端重做提示词）。
+
+---
+
 ## [v0.1.0] 2026-11-27 — 交付收尾
 
 - **六幕证据换成镜像原样产物**：`demo-flow.sh` 先比对镜像与仓库 sha256，一致就**跳过热注入**；

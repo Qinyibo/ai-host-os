@@ -27,6 +27,8 @@
 | [`specs/MULTI-ACCOUNT.md`](specs/MULTI-ACCOUNT.md) | 多账号/多店铺设计稿 v1：三条硬前提、T1/T2 拓扑、profile 数据模型、容量外推、实验计划（**设计，未实现**） | 要做多店、或动 profile/出口/指纹 |
 | [`specs/REMOTE.md`](specs/REMOTE.md) | 远程控制台 v1→v2、REST + MCP 接口、外部客户端验收与踩坑 | 动远程/对外接口 |
 | [`specs/DESKTOP-UI.md`](specs/DESKTOP-UI.md) | 桌面规范 v1：布局、可读性硬约束、断言表 | 动界面 / 换皮 |
+| [`API-UI.md`](API-UI.md) | 桌面 shell 的本地 HTTP API 参考：端点 / 字段 / 任务 actions / 自动化 DOM 钩子 | 改前端、改 `/api/*` |
+| [`FRONTEND-PROMPT.md`](FRONTEND-PROMPT.md) | 给 Gemini 的前端重做提示词（整段复制 + 迭代模板） | 要把前端交给别的 Agent / 自己重画 |
 | [`RUN-REPORT.md`](RUN-REPORT.md) | 实测数字与判据实现，改完对照看有没有退化 | 每次改完 / 要复核结论 |
 
 ## 三、想知道为什么（决策、偏离、坑）
